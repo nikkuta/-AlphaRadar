@@ -130,6 +130,7 @@ def _call_deepseek(prompt: str) -> dict:
         ],
         "temperature": 0.3,
         "max_tokens": 200,
+        "thinking": {"type": "disabled"},  # V4-Pro 默认开启 thinking，关闭以获取纯 JSON
     }).encode("utf-8")
 
     for attempt in range(1, MAX_RETRIES + 1):
