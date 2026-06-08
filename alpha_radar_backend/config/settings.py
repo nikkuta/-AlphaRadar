@@ -1,0 +1,83 @@
+"""
+AlphaRadar V1 — 全局配置模块
+============================
+通过 python-dotenv 安全读取 .env 文件中的敏感变量。
+所有 API Token 一律从环境变量注入，严禁硬编码。
+
+使用前请确保：
+  1. 已将 .env.example 复制为同级目录下的 .env
+  2. 已在 .env 中填入真实的 TUSHARE_TOKEN
+"""
+
+import os
+import sys
+from pathlib import Path
+from dotenv import load_dotenv
+
+# ── 定位并加载 .env 文件 ──────────────────────────────────────────────────────
+# .env 与本文件 (settings.py) 位于同一目录：alpha_radar_backend/config/
+_ENV_PATH = Path(__file__).resolve().parent / ".env"
+
+if not _ENV_PATH.exists():
+    print(
+        f"[FATAL] 未找到环境配置文件：{_ENV_PATH}\n"
+        f"  → 请先将 .env.example 复制为 .env，并填入真实 Token。\n"
+        f"  → 示例命令：copy .env.example .env"
+    )
+    sys.exit(1)
+
+load_dotenv(dotenv_path=_ENV_PATH)
+
+
+# ── 安全读取函数 ───────────────────────────────────────────────────────────────
+def _require_env(key: str, hint: str = "") -> str:
+    """
+    从环境变量中读取必填项。
+    若缺失或为空，立即抛出带明确提示的异常，杜绝"带病运行"。
+    """
+    value = os.getenv(key, "").strip()
+    if not value:
+        raise EnvironmentError(
+            f"[配置缺失] 环境变量 '{key}' 未设置或为空。\n"
+            f"  → 请在 alpha_radar_backend/config/.env 中填入有效值。\n"
+            f"  → 提示：{hint}"
+        )
+    return value
+
+
+# ── 对外暴露的配置常量 ──────────────────────────────────────────────────────────
+
+# Tushare 官方 API Token（积分越高，可调用的接口越多）
+TUSHARE_TOKEN: str = _require_env(
+    "TUSHARE_TOKEN",
+    hint="前往 https://tushare.pro/register?reg=7 注册并获取 Token",
+)
+
+# DeepSeek API Key（可选，AI 打分模块使用）
+DEEPSEEK_API_KEY: str = os.getenv("DEEPSEEK_API_KEY", "").strip()
+DEEPSEEK_BASE_URL: str = os.getenv(
+    "DEEPSEEK_BASE_URL", "https://api.deepseek.com"
+).strip()
+DEEPSEEK_MODEL: str = os.getenv("DEEPSEEK_MODEL", "deepseek-chat").strip()
+
+# Supabase 云数据库配置（阶段三：数据同步 + 前端读取）
+SUPABASE_URL: str = os.getenv("SUPABASE_URL", "").strip()
+SUPABASE_KEY: str = os.getenv("SUPABASE_KEY", "").strip()
+
+# 知识星球爬虫配置（阶段三：私域数据抓取）
+STAR_CIRCLE_URL: str = os.getenv("STAR_CIRCLE_URL", "").strip()
+
+# ── 路径配置 ────────────────────────────────────────────────────────────────────
+
+# 项目根目录（alpha_radar_backend/）
+BACKEND_ROOT: Path = Path(__file__).resolve().parent.parent
+
+# 本地 CSV 缓存目录
+CACHE_DIR: Path = BACKEND_ROOT / "cache"
+
+# 确保缓存目录存在
+CACHE_DIR.mkdir(parents=True, exist_ok=True)
+
+# 新闻/情绪缓存目录
+NEWS_CACHE_DIR: Path = CACHE_DIR / "news"
+NEWS_CACHE_DIR.mkdir(parents=True, exist_ok=True)

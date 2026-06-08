@@ -1,0 +1,245 @@
+-- ============================================================
+-- AlphaRadar V1 — Supabase 建表脚本
+-- ============================================================
+-- 在 Supabase Dashboard → SQL Editor 中执行此文件全部内容。
+-- 幂等设计：IF NOT EXISTS，可重复执行。
+-- ============================================================
+
+-- ── 1. signals 个股信号表 ──────────────────────────────────────
+CREATE TABLE IF NOT EXISTS signals (
+    date                    TEXT NOT NULL,
+    ts_code                 TEXT NOT NULL,
+    name                    TEXT,
+    industry                TEXT,
+    -- 基础行情
+    open                    REAL,
+    high                    REAL,
+    low                     REAL,
+    close                   REAL,
+    vol                     REAL,
+    amount                  REAL,
+    pct_chg                 REAL,
+    -- 均线系统
+    ma5                     REAL,
+    ma10                    REAL,
+    ma20                    REAL,
+    ma60                    REAL,
+    vol_ma5                 REAL,
+    vol_ma10                REAL,
+    vol_ma20                REAL,
+    -- EMA + 乖离率
+    ema5                    REAL,
+    ema13                   REAL,
+    bias_ema5               REAL,
+    bias_ema13              REAL,
+    -- 量比 + 动量
+    vol_ratio               REAL,
+    rs_rating               REAL,
+    -- K线形态
+    body                    REAL,
+    upper_shadow            REAL,
+    lower_shadow            REAL,
+    amplitude               REAL,
+    is_doji                 INTEGER DEFAULT 0,
+    is_yang_doji            INTEGER DEFAULT 0,
+    is_big_yang             INTEGER DEFAULT 0,
+    is_limit_up             INTEGER DEFAULT 0,
+    volatility_contraction  INTEGER DEFAULT 0,
+    -- 策略判定
+    strategy                TEXT,
+    pattern_stage           TEXT,
+    confidence_score        REAL DEFAULT 0,
+    ai_reason               TEXT DEFAULT '',
+    -- V2.0 Master Agent 预留字段
+    financial_alert         TEXT DEFAULT '',
+    private_sentiment       TEXT DEFAULT '',
+    master_confidence       REAL DEFAULT 0,
+    is_hidden               BOOLEAN DEFAULT false,
+    -- VCP 形态特征
+    compression_ratio       REAL DEFAULT 0,
+    wyckoff_ratio           REAL DEFAULT 0,
+    is_higher_lows          INTEGER DEFAULT 0,
+    vol_dry_up_days         INTEGER DEFAULT 0,
+    base_high_resistance    REAL DEFAULT 0,
+    base_max_depth_pct      REAL DEFAULT 0,
+    pivot_low               REAL DEFAULT 0,
+    atr_5                   REAL DEFAULT 0,
+    atr_20                  REAL DEFAULT 0,
+    atr_60                  REAL DEFAULT 0,
+    closing_range_pct       REAL DEFAULT 0,
+    trade_plan              TEXT DEFAULT '{}',
+    technical_commentary    TEXT DEFAULT '',
+    PRIMARY KEY (date, ts_code)
+);
+
+-- ── 2. market_breadth 市场温度计 ──────────────────────────────
+CREATE TABLE IF NOT EXISTS market_breadth (
+    date             TEXT PRIMARY KEY,
+    valid_count      INTEGER,
+    above_ma20_count INTEGER,
+    above_ma20_pct   REAL,
+    above_ma50_count INTEGER,
+    above_ma50_pct   REAL,
+    new_high_100     INTEGER,
+    new_high_250     INTEGER,
+    advance_count    INTEGER,
+    decline_count    INTEGER,
+    flat_count       INTEGER,
+    advance_ratio    REAL,
+    avg_close        REAL,
+    width_50         REAL,
+    count_250y       INTEGER
+);
+
+-- ── 3. sector_strength 板块强度 ────────────────────────────────
+CREATE TABLE IF NOT EXISTS sector_strength (
+    date                TEXT NOT NULL,
+    industry            TEXT NOT NULL,
+    stock_count         INTEGER,
+    above_ma20_count    INTEGER,
+    above_ma20_pct      REAL,
+    new_high_100        INTEGER,
+    new_high_250        INTEGER,
+    avg_pct_chg_today   REAL,
+    avg_return_20       REAL,
+    total_amount        REAL,
+    PRIMARY KEY (date, industry)
+);
+
+-- ── 4. star_posts 知识星球帖子 ───────────────────────────────
+CREATE TABLE IF NOT EXISTS star_posts (
+    content_hash TEXT PRIMARY KEY,       -- MD5 哈希，唯一冲突键
+    content      TEXT NOT NULL,           -- 清洗后纯文本帖子
+    datetime     TEXT DEFAULT '',         -- 帖子发布时间 'YYYY-MM-DD HH:MM'
+    created_at   TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- ── 5. index_summary 指数摘要 ──────────────────────────────────
+CREATE TABLE IF NOT EXISTS index_summary (
+    date        TEXT NOT NULL,
+    ts_code     TEXT NOT NULL,
+    name        TEXT,
+    open        REAL,
+    high        REAL,
+    low         REAL,
+    close       REAL,
+    vol         REAL,
+    amount      REAL,
+    pct_chg     REAL,
+    ma5         REAL,
+    ma13        REAL,
+    ema5        REAL,
+    ema13       REAL,
+    PRIMARY KEY (date, ts_code)
+);
+
+-- ── 索引 ───────────────────────────────────────────────────────
+CREATE INDEX IF NOT EXISTS idx_signals_date ON signals(date);
+CREATE INDEX IF NOT EXISTS idx_signals_code ON signals(ts_code);
+CREATE INDEX IF NOT EXISTS idx_signals_strategy ON signals(strategy);
+CREATE INDEX IF NOT EXISTS idx_sector_date ON sector_strength(date);
+CREATE INDEX IF NOT EXISTS idx_index_date ON index_summary(date);
+CREATE INDEX IF NOT EXISTS idx_star_posts_datetime ON star_posts(datetime);
+
+-- ── RLS 策略 ───────────────────────────────────────────────────
+-- 启用行级安全
+ALTER TABLE signals ENABLE ROW LEVEL SECURITY;
+ALTER TABLE market_breadth ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sector_strength ENABLE ROW LEVEL SECURITY;
+ALTER TABLE star_posts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE index_summary ENABLE ROW LEVEL SECURITY;
+
+-- 公开读取策略: 匿名用户可读非隐藏数据
+CREATE POLICY "Public read visible signals" ON signals
+    FOR SELECT USING (is_hidden = false);
+
+CREATE POLICY "Public read market_breadth" ON market_breadth
+    FOR SELECT USING (true);
+
+CREATE POLICY "Public read sector_strength" ON sector_strength
+    FOR SELECT USING (true);
+
+CREATE POLICY "Public read star_posts" ON star_posts
+    FOR SELECT USING (true);
+
+CREATE POLICY "Public read index_summary" ON index_summary
+    FOR SELECT USING (true);
+
+-- service_role 拥有完整读写权限（默认已具备，此处显式确认）
+-- 通过 service_role key 写入数据时无需额外策略
+
+-- ── 迁移: 为已存在的 signals 表添加 VCP 列 ───────
+-- 在 Supabase SQL Editor 中执行以下 ALTER TABLE（幂等，已存在的列会报错但无影响）
+ALTER TABLE signals ADD COLUMN IF NOT EXISTS compression_ratio    REAL DEFAULT 0;
+ALTER TABLE signals ADD COLUMN IF NOT EXISTS wyckoff_ratio        REAL DEFAULT 0;
+ALTER TABLE signals ADD COLUMN IF NOT EXISTS is_higher_lows       INTEGER DEFAULT 0;
+ALTER TABLE signals ADD COLUMN IF NOT EXISTS vol_dry_up_days      INTEGER DEFAULT 0;
+ALTER TABLE signals ADD COLUMN IF NOT EXISTS base_high_resistance REAL DEFAULT 0;
+ALTER TABLE signals ADD COLUMN IF NOT EXISTS base_max_depth_pct   REAL DEFAULT 0;
+ALTER TABLE signals ADD COLUMN IF NOT EXISTS pivot_low            REAL DEFAULT 0;
+ALTER TABLE signals ADD COLUMN IF NOT EXISTS atr_5                REAL DEFAULT 0;
+ALTER TABLE signals ADD COLUMN IF NOT EXISTS atr_20               REAL DEFAULT 0;
+ALTER TABLE signals ADD COLUMN IF NOT EXISTS atr_60               REAL DEFAULT 0;
+ALTER TABLE signals ADD COLUMN IF NOT EXISTS closing_range_pct    REAL DEFAULT 0;
+ALTER TABLE signals ADD COLUMN IF NOT EXISTS trade_plan           TEXT DEFAULT '{}';
+ALTER TABLE signals ADD COLUMN IF NOT EXISTS technical_commentary TEXT DEFAULT '';
+
+-- ── 6. market_macro_daily 每日宏观快照 ───────────────────────
+CREATE TABLE IF NOT EXISTS market_macro_daily (
+    date                TEXT PRIMARY KEY,
+    index_close         REAL,
+    index_ma20          REAL,
+    index_ma60          REAL,
+    ma20_direction      TEXT,
+    ma60_direction      TEXT,
+    count_250y          INTEGER,
+    count_250y_ma10     REAL,
+    width_50            REAL,
+    traffic_climate     TEXT,
+    momentum_state      TEXT,
+    action_instruction  TEXT,
+    max_position_pct    INTEGER,
+    style_delta         REAL,
+    style_direction     TEXT,
+    style_stable        INTEGER,
+    width_50_extreme    TEXT
+);
+
+-- ── 7. top_100_history TOP100 历史 (霸榜值) ───────────────────
+CREATE TABLE IF NOT EXISTS top_100_history (
+    date        TEXT NOT NULL,
+    ts_code     TEXT NOT NULL,
+    name        TEXT,
+    amount      REAL,
+    pct_chg     REAL,
+    PRIMARY KEY (date, ts_code)
+);
+
+-- ── 8. ai_radar_reports AI 雷达报告 ────────────────────────────
+CREATE TABLE IF NOT EXISTS ai_radar_reports (
+    date                TEXT PRIMARY KEY,
+    market_summary      TEXT,
+    theme_clusters      TEXT,
+    traffic_light       TEXT,
+    style_analysis      TEXT,
+    generated_at        TEXT
+);
+
+-- ── 新增索引 ───────────────────────────────────────────────────
+CREATE INDEX IF NOT EXISTS idx_top100_date ON top_100_history(date);
+CREATE INDEX IF NOT EXISTS idx_top100_code ON top_100_history(ts_code);
+CREATE INDEX IF NOT EXISTS idx_macro_date ON market_macro_daily(date);
+
+-- ── RLS 策略 ───────────────────────────────────────────────────
+ALTER TABLE market_macro_daily ENABLE ROW LEVEL SECURITY;
+ALTER TABLE top_100_history ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ai_radar_reports ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "Public read market_macro_daily" ON market_macro_daily
+    FOR SELECT USING (true);
+
+CREATE POLICY "Public read top_100_history" ON top_100_history
+    FOR SELECT USING (true);
+
+CREATE POLICY "Public read ai_radar_reports" ON ai_radar_reports
+    FOR SELECT USING (true);

@@ -1,0 +1,562 @@
+"""
+AlphaRadar V1 — SQLite 数据库模块
+===================================
+主存储层：单文件数据库 cache/alpha_radar.db
+Python 内置 sqlite3，零依赖。
+
+提供：
+  - init_db()           : 初始化数据库，创建表和索引
+  - get_connection()    : 获取数据库连接
+  - upsert_xxx()        : 各表的 UPSERT 操作
+  - export_table_csv()  : 导出表为 CSV
+"""
+
+import sqlite3
+from pathlib import Path
+
+# ── 数据库路径 ──────────────────────────────────────────────────────────────────
+_DB_DIR = Path(__file__).resolve().parent.parent / "cache"
+_DB_DIR.mkdir(parents=True, exist_ok=True)
+DB_PATH = _DB_DIR / "alpha_radar.db"
+
+# ── 建表 SQL ────────────────────────────────────────────────────────────────────
+
+_SQL_MARKET_BREADTH = """
+CREATE TABLE IF NOT EXISTS market_breadth (
+    date             TEXT PRIMARY KEY,
+    valid_count      INTEGER,
+    above_ma20_count INTEGER,
+    above_ma20_pct   REAL,
+    new_high_100     INTEGER,
+    advance_count    INTEGER,
+    decline_count    INTEGER,
+    flat_count       INTEGER,
+    advance_ratio    REAL,
+    avg_close        REAL,
+    width_50         REAL,
+    count_250y       INTEGER
+);
+"""
+
+_SQL_SECTOR_STRENGTH = """
+CREATE TABLE IF NOT EXISTS sector_strength (
+    date                TEXT,
+    industry            TEXT,
+    stock_count         INTEGER,
+    above_ma20_count    INTEGER,
+    above_ma20_pct      REAL,
+    new_high_100        INTEGER,
+    new_high_250        INTEGER,
+    avg_pct_chg_today   REAL,
+    avg_return_20       REAL,
+    total_amount        REAL,
+    PRIMARY KEY (date, industry)
+);
+"""
+
+_SQL_SIGNALS = """
+CREATE TABLE IF NOT EXISTS signals (
+    date                    TEXT,
+    ts_code                 TEXT,
+    name                    TEXT,
+    industry                TEXT,
+    open                    REAL,
+    high                    REAL,
+    low                     REAL,
+    close                   REAL,
+    vol                     REAL,
+    amount                  REAL,
+    pct_chg                 REAL,
+    ma5                     REAL,
+    ma10                    REAL,
+    ma20                    REAL,
+    ma60                    REAL,
+    vol_ma5                 REAL,
+    vol_ma10                REAL,
+    vol_ma20                REAL,
+    ema5                    REAL,
+    ema13                   REAL,
+    bias_ema5               REAL,
+    bias_ema13              REAL,
+    vol_ratio               REAL,
+    rs_rating               REAL,
+    body                    REAL,
+    upper_shadow            REAL,
+    lower_shadow            REAL,
+    amplitude               REAL,
+    is_doji                 INTEGER DEFAULT 0,
+    is_yang_doji            INTEGER DEFAULT 0,
+    is_big_yang             INTEGER DEFAULT 0,
+    is_limit_up             INTEGER DEFAULT 0,
+    volatility_contraction  INTEGER DEFAULT 0,
+    strategy                TEXT,
+    pattern_stage           TEXT,
+    confidence_score        REAL DEFAULT 0,
+    ai_reason               TEXT DEFAULT '',
+    financial_alert         TEXT DEFAULT '',
+    private_sentiment       TEXT DEFAULT '',
+    master_confidence       REAL DEFAULT 0,
+    is_hidden               INTEGER DEFAULT 0,
+    -- VCP 形态特征
+    compression_ratio       REAL DEFAULT 0,
+    wyckoff_ratio           REAL DEFAULT 0,
+    is_higher_lows          INTEGER DEFAULT 0,
+    vol_dry_up_days         INTEGER DEFAULT 0,
+    base_high_resistance    REAL DEFAULT 0,
+    base_max_depth_pct      REAL DEFAULT 0,
+    pivot_low               REAL DEFAULT 0,
+    atr_5                   REAL DEFAULT 0,
+    atr_20                  REAL DEFAULT 0,
+    atr_60                  REAL DEFAULT 0,
+    closing_range_pct       REAL DEFAULT 0,
+    trade_plan              TEXT DEFAULT '{}',
+    technical_commentary    TEXT DEFAULT '',
+    PRIMARY KEY (date, ts_code)
+);
+"""
+
+_SQL_INDEX_SUMMARY = """
+CREATE TABLE IF NOT EXISTS index_summary (
+    date        TEXT,
+    ts_code     TEXT,
+    name        TEXT,
+    open        REAL,
+    high        REAL,
+    low         REAL,
+    close       REAL,
+    vol         REAL,
+    amount      REAL,
+    pct_chg     REAL,
+    ma5         REAL,
+    ma13        REAL,
+    ema5        REAL,
+    ema13       REAL,
+    PRIMARY KEY (date, ts_code)
+);
+"""
+
+_SQL_MARKET_MACRO_DAILY = """
+CREATE TABLE IF NOT EXISTS market_macro_daily (
+    date                TEXT PRIMARY KEY,
+    -- 中证全指
+    index_close         REAL,
+    index_ma20          REAL,
+    index_ma60          REAL,
+    ma20_direction      TEXT,
+    ma60_direction      TEXT,
+    -- 市场宽度
+    count_250y          INTEGER,
+    count_250y_ma10     REAL,
+    width_50            REAL,
+    -- 红绿灯
+    traffic_climate     TEXT,
+    momentum_state      TEXT,
+    action_instruction  TEXT,
+    max_position_pct    INTEGER,
+    -- 风格
+    style_delta         REAL,
+    style_direction     TEXT,
+    style_stable        INTEGER,
+    width_50_extreme    TEXT
+);
+"""
+
+_SQL_TOP_100_HISTORY = """
+CREATE TABLE IF NOT EXISTS top_100_history (
+    date        TEXT,
+    ts_code     TEXT,
+    name        TEXT,
+    amount      REAL,
+    pct_chg     REAL,
+    PRIMARY KEY (date, ts_code)
+);
+"""
+
+_SQL_AI_RADAR_REPORTS = """
+CREATE TABLE IF NOT EXISTS ai_radar_reports (
+    date                TEXT PRIMARY KEY,
+    market_summary      TEXT,
+    theme_clusters      TEXT,
+    traffic_light       TEXT,
+    style_analysis      TEXT,
+    generated_at        TEXT
+);
+"""
+
+_SQL_INDEXES = """
+CREATE INDEX IF NOT EXISTS idx_signals_date ON signals(date);
+CREATE INDEX IF NOT EXISTS idx_signals_code ON signals(ts_code);
+CREATE INDEX IF NOT EXISTS idx_signals_strategy ON signals(strategy);
+CREATE INDEX IF NOT EXISTS idx_sector_date ON sector_strength(date);
+CREATE INDEX IF NOT EXISTS idx_index_date ON index_summary(date);
+CREATE INDEX IF NOT EXISTS idx_top100_date ON top_100_history(date);
+CREATE INDEX IF NOT EXISTS idx_top100_code ON top_100_history(ts_code);
+CREATE INDEX IF NOT EXISTS idx_macro_date ON market_macro_daily(date);
+"""
+
+
+# ── 核心函数 ────────────────────────────────────────────────────────────────────
+
+
+def get_connection() -> sqlite3.Connection:
+    """获取数据库连接（单例），启用 WAL 模式提升并发写入性能。"""
+    conn = sqlite3.connect(str(DB_PATH))
+    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA synchronous=NORMAL;")
+    return conn
+
+
+def init_db():
+    """初始化数据库：创建所有表和索引。幂等（可重复调用）。"""
+    conn = get_connection()
+    try:
+        conn.executescript(
+            _SQL_MARKET_BREADTH
+            + _SQL_SECTOR_STRENGTH
+            + _SQL_SIGNALS
+            + _SQL_INDEX_SUMMARY
+            + _SQL_MARKET_MACRO_DAILY
+            + _SQL_TOP_100_HISTORY
+            + _SQL_AI_RADAR_REPORTS
+            + _SQL_INDEXES
+        )
+        # ── 迁移: 为已存在的表添加新字段 ──
+        cols_breadth = [r[1] for r in conn.execute("PRAGMA table_info(market_breadth)").fetchall()]
+        if "width_50" not in cols_breadth:
+            conn.execute("ALTER TABLE market_breadth ADD COLUMN width_50 REAL DEFAULT 0")
+        if "count_250y" not in cols_breadth:
+            conn.execute("ALTER TABLE market_breadth ADD COLUMN count_250y INTEGER DEFAULT 0")
+
+        # ── 迁移: signals 表 V2.0 预留字段 ──
+        cols_signals = [r[1] for r in conn.execute("PRAGMA table_info(signals)").fetchall()]
+        for col, default in [
+            ("financial_alert", "''"),
+            ("private_sentiment", "''"),
+            ("master_confidence", "0"),
+            ("is_hidden", "0"),
+            # VCP 形态特征
+            ("compression_ratio", "0"),
+            ("wyckoff_ratio", "0"),
+            ("is_higher_lows", "0"),
+            ("vol_dry_up_days", "0"),
+            ("base_high_resistance", "0"),
+            ("base_max_depth_pct", "0"),
+            ("pivot_low", "0"),
+            ("atr_5", "0"),
+            ("atr_20", "0"),
+            ("atr_60", "0"),
+            ("closing_range_pct", "0"),
+            ("trade_plan", "'{}'"),
+            ("technical_commentary", "''"),
+        ]:
+            if col not in cols_signals:
+                conn.execute(f"ALTER TABLE signals ADD COLUMN {col} DEFAULT {default}")
+
+        conn.commit()
+    finally:
+        conn.close()
+
+
+# ── UPSERT 操作 ─────────────────────────────────────────────────────────────────
+
+
+def upsert_market_breadth(conn: sqlite3.Connection, row: dict):
+    """插入/更新市场温度计（每天一行，按 date 主键 UPSERT）。"""
+    conn.execute(
+        """
+        INSERT INTO market_breadth (
+            date, valid_count, above_ma20_count, above_ma20_pct,
+            new_high_100,
+            advance_count, decline_count, flat_count, advance_ratio, avg_close,
+            width_50, count_250y
+        ) VALUES (
+            :date, :valid_count, :above_ma20_count, :above_ma20_pct,
+            :new_high_100,
+            :advance_count, :decline_count, :flat_count, :advance_ratio, :avg_close,
+            :width_50, :count_250y
+        )
+        ON CONFLICT(date) DO UPDATE SET
+            valid_count      = excluded.valid_count,
+            above_ma20_count = excluded.above_ma20_count,
+            above_ma20_pct   = excluded.above_ma20_pct,
+            new_high_100     = excluded.new_high_100,
+            advance_count    = excluded.advance_count,
+            decline_count    = excluded.decline_count,
+            flat_count       = excluded.flat_count,
+            advance_ratio    = excluded.advance_ratio,
+            avg_close        = excluded.avg_close,
+            width_50         = excluded.width_50,
+            count_250y       = excluded.count_250y
+        """,
+        row,
+    )
+
+
+def upsert_sector_strength(conn: sqlite3.Connection, rows: list):
+    """批量插入/更新板块强度（每天多行，按 date+industry 复合主键 UPSERT）。"""
+    conn.executemany(
+        """
+        INSERT INTO sector_strength (
+            date, industry, stock_count, above_ma20_count, above_ma20_pct,
+            new_high_100, new_high_250, avg_pct_chg_today, avg_return_20,
+            total_amount
+        ) VALUES (
+            :date, :industry, :stock_count, :above_ma20_count, :above_ma20_pct,
+            :new_high_100, :new_high_250, :avg_pct_chg_today, :avg_return_20,
+            :total_amount
+        )
+        ON CONFLICT(date, industry) DO UPDATE SET
+            stock_count       = excluded.stock_count,
+            above_ma20_count  = excluded.above_ma20_count,
+            above_ma20_pct    = excluded.above_ma20_pct,
+            new_high_100      = excluded.new_high_100,
+            new_high_250      = excluded.new_high_250,
+            avg_pct_chg_today = excluded.avg_pct_chg_today,
+            avg_return_20     = excluded.avg_return_20,
+            total_amount      = excluded.total_amount
+        """,
+        rows,
+    )
+
+
+def upsert_signals(conn: sqlite3.Connection, rows: list):
+    """批量插入/更新个股信号（按 date+ts_code 复合主键 UPSERT）。"""
+    # 确保每行都有新字段默认值
+    for row in rows:
+        row.setdefault("financial_alert", "")
+        row.setdefault("private_sentiment", "")
+        row.setdefault("master_confidence", 0)
+        row.setdefault("is_hidden", 0)
+        # VCP 特征默认值
+        for vcp_col in [
+            "compression_ratio", "wyckoff_ratio", "base_high_resistance",
+            "base_max_depth_pct", "pivot_low", "atr_5", "atr_20", "atr_60",
+            "closing_range_pct",
+        ]:
+            row.setdefault(vcp_col, 0)
+        row.setdefault("is_higher_lows", 0)
+        row.setdefault("vol_dry_up_days", 0)
+        row.setdefault("trade_plan", "{}")
+        row.setdefault("technical_commentary", "")
+
+    conn.executemany(
+        """
+        INSERT INTO signals (
+            date, ts_code, name, industry,
+            open, high, low, close, vol, amount, pct_chg,
+            ma5, ma10, ma20, ma60, vol_ma5, vol_ma10, vol_ma20,
+            ema5, ema13, bias_ema5, bias_ema13,
+            vol_ratio, rs_rating,
+            body, upper_shadow, lower_shadow, amplitude,
+            is_doji, is_yang_doji, is_big_yang, is_limit_up,
+            volatility_contraction,
+            strategy, pattern_stage, confidence_score, ai_reason,
+            financial_alert, private_sentiment, master_confidence, is_hidden,
+            compression_ratio, wyckoff_ratio, is_higher_lows, vol_dry_up_days,
+            base_high_resistance, base_max_depth_pct, pivot_low,
+            atr_5, atr_20, atr_60, closing_range_pct,
+            trade_plan, technical_commentary
+        ) VALUES (
+            :date, :ts_code, :name, :industry,
+            :open, :high, :low, :close, :vol, :amount, :pct_chg,
+            :ma5, :ma10, :ma20, :ma60, :vol_ma5, :vol_ma10, :vol_ma20,
+            :ema5, :ema13, :bias_ema5, :bias_ema13,
+            :vol_ratio, :rs_rating,
+            :body, :upper_shadow, :lower_shadow, :amplitude,
+            :is_doji, :is_yang_doji, :is_big_yang, :is_limit_up,
+            :volatility_contraction,
+            :strategy, :pattern_stage, :confidence_score, :ai_reason,
+            :financial_alert, :private_sentiment, :master_confidence, :is_hidden,
+            :compression_ratio, :wyckoff_ratio, :is_higher_lows, :vol_dry_up_days,
+            :base_high_resistance, :base_max_depth_pct, :pivot_low,
+            :atr_5, :atr_20, :atr_60, :closing_range_pct,
+            :trade_plan, :technical_commentary
+        )
+        ON CONFLICT(date, ts_code) DO UPDATE SET
+            name=excluded.name, industry=excluded.industry,
+            open=excluded.open, high=excluded.high, low=excluded.low,
+            close=excluded.close, vol=excluded.vol, amount=excluded.amount,
+            pct_chg=excluded.pct_chg,
+            ma5=excluded.ma5, ma10=excluded.ma10, ma20=excluded.ma20, ma60=excluded.ma60,
+            vol_ma5=excluded.vol_ma5, vol_ma10=excluded.vol_ma10, vol_ma20=excluded.vol_ma20,
+            ema5=excluded.ema5, ema13=excluded.ema13,
+            bias_ema5=excluded.bias_ema5, bias_ema13=excluded.bias_ema13,
+            vol_ratio=excluded.vol_ratio, rs_rating=excluded.rs_rating,
+            body=excluded.body, upper_shadow=excluded.upper_shadow,
+            lower_shadow=excluded.lower_shadow, amplitude=excluded.amplitude,
+            is_doji=excluded.is_doji, is_yang_doji=excluded.is_yang_doji,
+            is_big_yang=excluded.is_big_yang, is_limit_up=excluded.is_limit_up,
+            volatility_contraction=excluded.volatility_contraction,
+            strategy=excluded.strategy, pattern_stage=excluded.pattern_stage,
+            confidence_score=excluded.confidence_score, ai_reason=excluded.ai_reason,
+            financial_alert=excluded.financial_alert,
+            private_sentiment=excluded.private_sentiment,
+            master_confidence=excluded.master_confidence,
+            is_hidden=excluded.is_hidden,
+            compression_ratio=excluded.compression_ratio,
+            wyckoff_ratio=excluded.wyckoff_ratio,
+            is_higher_lows=excluded.is_higher_lows,
+            vol_dry_up_days=excluded.vol_dry_up_days,
+            base_high_resistance=excluded.base_high_resistance,
+            base_max_depth_pct=excluded.base_max_depth_pct,
+            pivot_low=excluded.pivot_low,
+            atr_5=excluded.atr_5, atr_20=excluded.atr_20, atr_60=excluded.atr_60,
+            closing_range_pct=excluded.closing_range_pct,
+            trade_plan=excluded.trade_plan,
+            technical_commentary=excluded.technical_commentary
+        """,
+        rows,
+    )
+
+
+def upsert_index_summary(conn: sqlite3.Connection, rows: list):
+    """批量插入/更新指数摘要（按 date+ts_code 复合主键 UPSERT）。"""
+    conn.executemany(
+        """
+        INSERT INTO index_summary (
+            date, ts_code, name, open, high, low, close, vol, amount,
+            pct_chg, ma5, ma13, ema5, ema13
+        ) VALUES (
+            :date, :ts_code, :name, :open, :high, :low, :close, :vol, :amount,
+            :pct_chg, :ma5, :ma13, :ema5, :ema13
+        )
+        ON CONFLICT(date, ts_code) DO UPDATE SET
+            name=excluded.name, open=excluded.open, high=excluded.high,
+            low=excluded.low, close=excluded.close, vol=excluded.vol,
+            amount=excluded.amount, pct_chg=excluded.pct_chg,
+            ma5=excluded.ma5, ma13=excluded.ma13, ema5=excluded.ema5,
+            ema13=excluded.ema13
+        """,
+        rows,
+    )
+
+
+def upsert_market_macro_daily(conn: sqlite3.Connection, row: dict):
+    """插入/更新每日宏观快照（按 date 主键 UPSERT）。"""
+    conn.execute(
+        """
+        INSERT INTO market_macro_daily (
+            date, index_close, index_ma20, index_ma60,
+            ma20_direction, ma60_direction,
+            count_250y, count_250y_ma10, width_50,
+            traffic_climate, momentum_state, action_instruction, max_position_pct,
+            style_delta, style_direction, style_stable, width_50_extreme
+        ) VALUES (
+            :date, :index_close, :index_ma20, :index_ma60,
+            :ma20_direction, :ma60_direction,
+            :count_250y, :count_250y_ma10, :width_50,
+            :traffic_climate, :momentum_state, :action_instruction, :max_position_pct,
+            :style_delta, :style_direction, :style_stable, :width_50_extreme
+        )
+        ON CONFLICT(date) DO UPDATE SET
+            index_close      = excluded.index_close,
+            index_ma20       = excluded.index_ma20,
+            index_ma60       = excluded.index_ma60,
+            ma20_direction   = excluded.ma20_direction,
+            ma60_direction   = excluded.ma60_direction,
+            count_250y       = excluded.count_250y,
+            count_250y_ma10  = excluded.count_250y_ma10,
+            width_50         = excluded.width_50,
+            traffic_climate  = excluded.traffic_climate,
+            momentum_state   = excluded.momentum_state,
+            action_instruction = excluded.action_instruction,
+            max_position_pct = excluded.max_position_pct,
+            style_delta      = excluded.style_delta,
+            style_direction  = excluded.style_direction,
+            style_stable     = excluded.style_stable,
+            width_50_extreme = excluded.width_50_extreme
+        """,
+        row,
+    )
+
+
+def upsert_top_100_history(conn: sqlite3.Connection, rows: list):
+    """批量插入/更新 TOP 100 历史（按 date+ts_code 复合主键 UPSERT）。"""
+    conn.executemany(
+        """
+        INSERT INTO top_100_history (
+            date, ts_code, name, amount, pct_chg
+        ) VALUES (
+            :date, :ts_code, :name, :amount, :pct_chg
+        )
+        ON CONFLICT(date, ts_code) DO UPDATE SET
+            name   = excluded.name,
+            amount = excluded.amount,
+            pct_chg = excluded.pct_chg
+        """,
+        rows,
+    )
+
+
+def upsert_ai_radar_reports(conn: sqlite3.Connection, row: dict):
+    """插入/更新 AI 雷达报告（按 date 主键 UPSERT）。"""
+    conn.execute(
+        """
+        INSERT INTO ai_radar_reports (
+            date, market_summary, theme_clusters, traffic_light,
+            style_analysis, generated_at
+        ) VALUES (
+            :date, :market_summary, :theme_clusters, :traffic_light,
+            :style_analysis, :generated_at
+        )
+        ON CONFLICT(date) DO UPDATE SET
+            market_summary  = excluded.market_summary,
+            theme_clusters  = excluded.theme_clusters,
+            traffic_light   = excluded.traffic_light,
+            style_analysis  = excluded.style_analysis,
+            generated_at    = excluded.generated_at
+        """,
+        row,
+    )
+
+
+# ── CSV 导出 ────────────────────────────────────────────────────────────────────
+
+
+def export_table_csv(
+    table_name: str,
+    date: str = None,
+    output_dir: str = "exports",
+):
+    """将指定表导出为 CSV 文件。"""
+    import pandas as pd
+
+    out_dir = Path(output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    conn = get_connection()
+    try:
+        query = f"SELECT * FROM {table_name}"
+        params = []
+        if date:
+            query += " WHERE date = ?"
+            params.append(date)
+        query += " ORDER BY date DESC"
+        df = pd.read_sql(query, conn, params=params)
+    finally:
+        conn.close()
+
+    suffix = date or "all"
+    path = out_dir / f"{table_name}_{suffix}.csv"
+    df.to_csv(path, index=False, encoding="utf-8-sig")
+    print(f"[EXPORT] {table_name} -> {path} ({len(df)} rows)")
+    return path
+
+
+# ── 快速验证 ────────────────────────────────────────────────────────────────────
+
+if __name__ == "__main__":
+    print("=" * 60)
+    print("AlphaRadar V1 — SQLite 数据库模块 · 快速验证")
+    print("=" * 60)
+    init_db()
+    print(f"[OK] 数据库已初始化: {DB_PATH}")
+
+    conn = get_connection()
+    try:
+        tables = conn.execute(
+            "SELECT name FROM sqlite_master WHERE type='table' ORDER BY name"
+        ).fetchall()
+        print(f"[OK] 表列表: {[t[0] for t in tables]}")
+    finally:
+        conn.close()

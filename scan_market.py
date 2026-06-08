@@ -1,0 +1,269 @@
+"""
+AlphaRadar V1 — 全市场扫描主引擎
+===================================
+项目根目录运行入口。
+
+功能：
+  1. 全市场扫描 + 策略筛选（MomentumCoarseFilter）
+  2. 计算全量技术指标，写入 SQLite signals 表
+  3. 计算市场温度计，写入 market_breadth 表
+  4. 计算板块强度，写入 sector_strength 表
+  5. 保存 TOP100 成交额快照 (供 theme_radar 读取)
+
+数据源: 纯 Tushare 盘后收盘数据
+定时: 每日 17:00 由 pipeline.py 自动调度
+
+用法：
+    python scan_market.py                # 扫描到今天
+    python scan_market.py 20240409       # 回溯模式
+"""
+
+import sys
+import time
+import pandas as pd
+from datetime import datetime
+from pathlib import Path
+from collections import Counter
+
+# ── 将 src/ 加入模块搜索路径 ────────────────────────────────────────────────────
+_SRC_DIR = str(Path(__file__).resolve().parent / "alpha_radar_backend" / "src")
+if _SRC_DIR not in sys.path:
+    sys.path.insert(0, _SRC_DIR)
+
+from data_fetcher import get_stock_basic, get_daily_data, fetch_all_indices  # noqa: E402
+from strategies import MomentumCoarseFilter  # noqa: E402
+from indicators import compute_indicators, compute_market_breadth, compute_sector_strength  # noqa: E402
+from feature_extractor import extract_vcp_features  # noqa: E402
+from db import init_db, get_connection, upsert_market_breadth, upsert_sector_strength, upsert_signals, upsert_index_summary  # noqa: E402
+from data_fetcher import INDEX_LIST as _INDEX_NAMES  # noqa: E402
+
+# ── 扫描参数 ────────────────────────────────────────────────────────────────────
+SCAN_LIMIT = 0           # 0 = 全量扫描，>0 则只扫前 N 只（调试用）
+START_DATE = "20220101"  # 拉取 K 线起始日期
+
+# 快照文件路径 (供 theme_radar 读取)
+SNAPSHOT_FILE = Path(__file__).resolve().parent / "alpha_radar_backend" / "cache" / "snapshot_today.csv"
+
+# 回溯模式：命令行第一个非标志参数作为 END_DATE，否则默认今天
+_date_arg = None
+for _a in sys.argv[1:]:
+    if not _a.startswith("--") and len(_a) == 8 and _a.isdigit():
+        _date_arg = _a
+        break
+
+if _date_arg:
+    END_DATE = _date_arg
+else:
+    END_DATE = datetime.now().strftime("%Y%m%d")
+
+
+def main():
+    # ── 初始化 SQLite ──────────────────────────────────────────────────────
+    init_db()
+
+    print("=" * 60)
+    print(f"AlphaRadar V1 — 全市场扫描  [截止日: {END_DATE}]")
+    if SCAN_LIMIT > 0:
+        print(f"扫描范围：前 {SCAN_LIMIT} 只 | K线区间：{START_DATE} ~ {END_DATE}")
+    else:
+        print(f"扫描范围：全量 | K线区间：{START_DATE} ~ {END_DATE}")
+    print("=" * 60)
+
+    # ── Step 1: 获取股票列表 ─────────────────────────────────────────────────
+    df_stocks = get_stock_basic()
+    if df_stocks.empty:
+        print("[ABORT] 股票列表为空，请检查数据源。")
+        return
+
+    # 构建 ts_code -> industry / name 映射
+    stock_industry = dict(zip(df_stocks["ts_code"], df_stocks["industry"].fillna("未知")))
+    stock_name = dict(zip(df_stocks["ts_code"], df_stocks["name"].fillna("")))
+
+    scan_list = df_stocks if SCAN_LIMIT <= 0 else df_stocks.head(SCAN_LIMIT)
+    total = len(scan_list)
+    print(f"[INFO] 本次扫描 {total} 只股票\n")
+
+    # ── 统计容器 ──────────────────────────────────────────────────────────────
+    vcp_hits = []
+    breakout_hits = []
+    layer_fail_count = Counter()
+    no_data_count = 0
+    scanned_count = 0
+
+    # 收集全量数据用于温度计/板块计算
+    all_stock_data = []       # list of (ts_code, df) — 所有有效股票
+    signal_rows = []          # 命中股的完整信号记录
+
+    # ── Step 2: 逐只扫描 ───────────────────────────────────────────────────
+    for i, (idx, row) in enumerate(scan_list.iterrows(), 1):
+        ts_code = row["ts_code"]
+        name = row.get("name", "")
+
+        # 进度报告
+        if i % 200 == 0 or i == 1:
+            pct = round(i / total * 100, 1)
+            print(f"--- 进度: {i}/{total} ({pct}%) | VCP: {len(vcp_hits)} | 突破: {len(breakout_hits)} ---")
+
+        # ── 拉取日 K 线 ──
+        df = get_daily_data(ts_code, start_date=START_DATE, end_date=END_DATE)
+
+        if df.empty:
+            no_data_count += 1
+            continue
+
+        # 回溯模式：截取到 END_DATE 为止的数据
+        df = df[df["trade_date"] <= END_DATE]
+        if df.empty:
+            no_data_count += 1
+            continue
+
+        scanned_count += 1
+
+        # 保存全量数据（用于温度计/板块计算）
+        all_stock_data.append((ts_code, df))
+
+        # 喂入策略引擎
+        result = MomentumCoarseFilter.scan(df)
+
+        # 解析结果
+        is_vcp = result.get("is_vcp", False)
+        is_breakout = result.get("is_breakout", False)
+        detail = result.get("details", {})
+        step_failed = detail.get("step_failed", "Unknown")
+
+        # 淘汰层统计
+        if not is_breakout and not is_vcp:
+            layer_fail_count[step_failed] += 1
+        
+        # ── 命中股：计算完整技术指标并准备写入 SQLite ──
+        if is_breakout or is_vcp:
+            ind = compute_indicators(df)
+            if ind is not None:
+                vcp = extract_vcp_features(df)   # VCP 形态特征
+                ind.update(vcp)                  # 合并到信号行
+                ind["date"] = END_DATE
+                ind["ts_code"] = ts_code
+                ind["name"] = name
+                ind["industry"] = stock_industry.get(ts_code, "\u672a\u77e5")
+                ind["strategy"] = "MomentumCoarseFilter"
+                ind["pattern_stage"] = ""
+                signal_rows.append(ind)
+
+            # 命中统计
+            if is_breakout:
+                breakout_hits.append(ts_code)
+                print(
+                    f"[BREAKOUT] {ts_code} {name} "
+                    f"| K\u7ebf: {len(df)}\u5929 | RS: {result.get('rs_rating', 0)}% "
+                    f"| \u91cf\u6bd4: {ind.get('vol_ratio', '?')}"
+                )
+            elif is_vcp:
+                vcp_hits.append(ts_code)
+                print(
+                    f"[VCP] {ts_code} {name} "
+                    f"| K\u7ebf: {len(df)}\u5929 | RS: {result.get('rs_rating', 0)}%"
+                )
+
+    # ── 保存 TOP100 成交额快照 (供 theme_radar 读取) ────────────────────
+    if all_stock_data:
+        snapshot_rows = []
+        for ts_code, df in all_stock_data:
+            last = df.iloc[-1]
+            snapshot_rows.append({
+                "ts_code": ts_code,
+                "name": stock_name.get(ts_code, ""),
+                "open": float(last.get("open", 0)),
+                "high": float(last.get("high", 0)),
+                "low": float(last.get("low", 0)),
+                "close": float(last.get("close", 0)),
+                "amount": float(last.get("amount", 0)),
+                "vol": float(last.get("vol", 0)),
+                "pct_chg": float(last.get("pct_chg", 0)),
+            })
+        snap_df = pd.DataFrame(snapshot_rows).nlargest(100, "amount")
+        snap_df.to_csv(SNAPSHOT_FILE, index=False, encoding="utf-8-sig")
+        print(f"[SNAP] TOP100 快照已保存: {SNAPSHOT_FILE} ({snap_df['amount'].iloc[-1]:.0f} 千元门槛)")
+
+    # ── Step 3: 写入 SQLite ──────────────────────────────────────────────
+    print("\n[DB] 正在写入 SQLite...")
+    conn = get_connection()
+    try:
+        # 3a: 市场温度计
+        print("[DB] 计算市场温度计 + 宽度指标...")
+        breadth = compute_market_breadth(all_stock_data, END_DATE)
+        upsert_market_breadth(conn, breadth)
+        print(f"  above_ma20={breadth['above_ma20_pct']}% | new_high_100={breadth['new_high_100']}")
+        print(f"  width_50={breadth['width_50']}% | count_250y={breadth['count_250y']}")
+
+        # 3b: 板块强度
+        print("[DB] 计算板块强度...")
+        sectors = compute_sector_strength(all_stock_data, stock_industry, END_DATE)
+        upsert_sector_strength(conn, sectors)
+        print(f"  {len(sectors)} 个行业已写入")
+
+        # 3c: 个股信号
+        print(f"[DB] 写入 {len(signal_rows)} 条信号记录...")
+        upsert_signals(conn, signal_rows)
+
+        # 3d: 指数摘要
+        print("[DB] 拉取核心指数...")
+        index_data = fetch_all_indices(START_DATE, END_DATE)
+        index_rows = []
+        for ts_code, idf in index_data.items():
+            if idf.empty:
+                continue
+            ind = compute_indicators(idf)
+            if ind is None:
+                continue
+            ind["date"] = END_DATE
+            ind["ts_code"] = ts_code
+            ind["name"] = _INDEX_NAMES.get(ts_code, ts_code)
+            index_rows.append(ind)
+            pct = ind.get("pct_chg", 0)
+            print(f"  {ind['name']}: {ind.get('close', 0):.2f} ({pct:+.2f}%)")
+        if index_rows:
+            upsert_index_summary(conn, index_rows)
+            print(f"  {len(index_rows)} 条指数摘要已写入")
+
+        # 3e: 打印关键指数摘要
+        _KEY_INDICES = {"000985.CSI": "中证全指", "399303.SZ": "国证2000", "931643.CSI": "科创创业50"}
+        for row in index_rows:
+            if row["ts_code"] in _KEY_INDICES:
+                print(f"  ★ {row['name']}: {row.get('close', 0):.2f} | MA60={row.get('ma60', 'N/A')} | RS={row.get('rs_rating', 'N/A')}")
+
+        conn.commit()
+        print("[DB] SQLite 写入完成。")
+    finally:
+        conn.close()
+
+    # ── Step 4: 汇总报告 ─────────────────────────────────────────────────────
+    print("\n" + "=" * 60)
+    print(f"[DONE] 扫描完成 | 截止日: {END_DATE}")
+    print(f"  股票总数: {total} | 有效扫描: {scanned_count} | 无数据: {no_data_count}")
+    print(f"  信号入库: {len(signal_rows)} 只")
+    print(f"  VCP 阵地构筑: {len(vcp_hits)} 只 {vcp_hits if vcp_hits else ''}")
+    print(f"  终极突破确立: {len(breakout_hits)} 只 {breakout_hits if breakout_hits else ''}")
+    print("=" * 60)
+
+    # ── 防线淘汰分布 ───────────────────────────────────────────────────────
+    print("\n[防线淘汰分布]")
+    layer_names = {
+        "Data Length": "数据不足 (<101天)",
+        "Trend": "关卡1: MA20多头生命线",
+        "Liquidity": "关卡2: 流动性门槛 (5亿)",
+        "Altitude": "关卡3: 百日海拔",
+        "Candle": "关卡4: 坚实度 (阳线/上影线)",
+        "Momentum": "关卡4: 动量跨越 (涨幅>=3%)",
+        "Volume": "关卡5: 温和爆量 (1.2~3.0x)",
+        "None": "全部通过",
+    }
+    for step, count in layer_fail_count.most_common():
+        label = layer_names.get(step, step)
+        pct = round(count / scanned_count * 100, 1) if scanned_count > 0 else 0
+        bar = "#" * int(pct / 2)
+        print(f"  {label}: {count} 只 ({pct}%) {bar}")
+    print()
+
+
+if __name__ == "__main__":
+    main()

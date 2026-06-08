@@ -1,0 +1,40 @@
+# ============================================
+# AlphaRadar V1 — .gitignore
+# ============================================
+
+# 环境变量（绝对禁止提交任何真实密钥）
+*.env
+
+# Python 编译缓存
+__pycache__/
+
+# macOS 系统垃圾文件
+.DS_Store
+
+# 本地 CSV 缓存（体积大、可随时重新拉取）
+# 含: stocks.csv, market_indicators.csv, sector_indicators.csv, stock_signals.csv
+alpha_radar_backend/cache/*.csv
+alpha_radar_backend/cache/daily/
+alpha_radar_backend/cache/daily_basic/
+alpha_radar_backend/cache/index_daily/
+alpha_radar_backend/cache/fina_indicator/
+alpha_radar_backend/cache/adj_factor/
+alpha_radar_backend/cache/news/
+alpha_radar_backend/cache/chrome_profile/
+
+# 根目录 Chrome Profile（知识星球爬虫浏览器缓存）
+cache/
+
+# CSV 导出文件
+exports/
+
+# SQLite 数据库（主存储，体积大）
+*.db
+
+# IDE 配置
+.qoder/
+
+# 临时调试/测试文件
+_*.py
+_*.txt
+test*.txt
