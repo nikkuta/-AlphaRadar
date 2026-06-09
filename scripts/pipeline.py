@@ -24,7 +24,7 @@ from datetime import datetime
 from pathlib import Path
 
 # ── 项目根目录 ─────────────────────────────────────────────────────────────────
-PROJECT_ROOT = Path(__file__).resolve().parent
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -110,7 +110,7 @@ def run_pipeline(
     print(f"{'#'*60}")
 
     # ── Step 1: 全市场扫描 ────────────────────────────────
-    scan_cmd = [sys.executable, "scan_market.py", date]
+    scan_cmd = [sys.executable, "scripts/scan_market.py", date]
     results["scan"] = _run_step("Step 1/4: 全市场扫描 (Tushare)", scan_cmd)
 
     if not results["scan"]["success"]:
@@ -121,7 +121,7 @@ def run_pipeline(
         print(f"\n[SKIP] Step 2/4: 知识星球爬虫 (--skip-star)")
         results["star"] = {"success": True, "duration": 0, "message": "Skipped"}
     else:
-        star_script = str(PROJECT_ROOT / "alpha_radar_backend" / "src" / "star_scraper.py")
+        star_script = str(PROJECT_ROOT / "src" / "crawlers" / "star_scraper.py")
         if since_hours:
             star_cmd = [sys.executable, star_script, "--since", str(since_hours)]
         else:
@@ -133,7 +133,7 @@ def run_pipeline(
         print(f"\n[SKIP] Step 3/4: Master Agent 打分 (--skip-master)")
         results["master"] = {"success": True, "duration": 0, "message": "Skipped"}
     else:
-        master_cmd = [sys.executable, "master_agent.py", date]
+        master_cmd = [sys.executable, "src/ai/master_agent.py", date]
         # 如果没有配置知识星球，自动跳过情绪数据
         if skip_star:
             master_cmd.append("--no-star")
@@ -144,7 +144,7 @@ def run_pipeline(
         print(f"\n[SKIP] Step 4/4: Supabase 同步 (--skip-sync)")
         results["sync"] = {"success": True, "duration": 0, "message": "Skipped"}
     else:
-        sync_cmd = [sys.executable, "sync_to_supabase.py", date]
+        sync_cmd = [sys.executable, "scripts/sync_to_supabase.py", date]
         results["sync"] = _run_step("Step 4/4: Supabase 数据同步", sync_cmd, timeout=600)
 
     # ── 汇总报告 ──────────────────────────────────────────────────────────

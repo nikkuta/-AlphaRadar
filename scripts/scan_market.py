@@ -7,8 +7,7 @@ AlphaRadar V1 — 全市场扫描主引擎
   1. 全市场扫描 + 策略筛选（MomentumCoarseFilter）
   2. 计算全量技术指标，写入 SQLite signals 表
   3. 计算市场温度计，写入 market_breadth 表
-  4. 计算板块强度，写入 sector_strength 表
-  5. 保存 TOP100 成交额快照 (供 theme_radar 读取)
+  4. 保存 TOP100 成交额快照 (供 theme_radar 读取)
 
 数据源: 纯 Tushare 盘后收盘数据
 定时: 每日 17:00 由 pipeline.py 自动调度
@@ -26,23 +25,23 @@ from pathlib import Path
 from collections import Counter
 
 # ── 将 src/ 加入模块搜索路径 ────────────────────────────────────────────────────
-_SRC_DIR = str(Path(__file__).resolve().parent / "alpha_radar_backend" / "src")
+_SRC_DIR = str(Path(__file__).resolve().parent.parent / "src")
 if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
 
-from data_fetcher import get_stock_basic, get_daily_data, fetch_all_indices  # noqa: E402
-from strategies import MomentumCoarseFilter  # noqa: E402
-from indicators import compute_indicators, compute_market_breadth, compute_sector_strength  # noqa: E402
-from feature_extractor import extract_vcp_features  # noqa: E402
-from db import init_db, get_connection, upsert_market_breadth, upsert_sector_strength, upsert_signals, upsert_index_summary  # noqa: E402
-from data_fetcher import INDEX_LIST as _INDEX_NAMES  # noqa: E402
+from core.data_fetcher import get_stock_basic, get_daily_data, fetch_all_indices  # noqa: E402
+from engine.strategies import MomentumCoarseFilter  # noqa: E402
+from engine.indicators import compute_indicators, compute_market_breadth  # noqa: E402
+from engine.feature_extractor import extract_vcp_features  # noqa: E402
+from core.db import init_db, get_connection, upsert_market_breadth, upsert_signals, upsert_index_summary  # noqa: E402
+from core.data_fetcher import INDEX_LIST as _INDEX_NAMES  # noqa: E402
 
 # ── 扫描参数 ────────────────────────────────────────────────────────────────────
 SCAN_LIMIT = 0           # 0 = 全量扫描，>0 则只扫前 N 只（调试用）
 START_DATE = "20220101"  # 拉取 K 线起始日期
 
 # 快照文件路径 (供 theme_radar 读取)
-SNAPSHOT_FILE = Path(__file__).resolve().parent / "alpha_radar_backend" / "cache" / "snapshot_today.csv"
+SNAPSHOT_FILE = Path(__file__).resolve().parent.parent / "cache" / "snapshot_today.csv"
 
 # 回溯模式：命令行第一个非标志参数作为 END_DATE，否则默认今天
 _date_arg = None
@@ -192,20 +191,13 @@ def main():
         print("[DB] 计算市场温度计 + 宽度指标...")
         breadth = compute_market_breadth(all_stock_data, END_DATE)
         upsert_market_breadth(conn, breadth)
-        print(f"  above_ma20={breadth['above_ma20_pct']}% | new_high_100={breadth['new_high_100']}")
         print(f"  width_50={breadth['width_50']}% | count_250y={breadth['count_250y']}")
 
-        # 3b: 板块强度
-        print("[DB] 计算板块强度...")
-        sectors = compute_sector_strength(all_stock_data, stock_industry, END_DATE)
-        upsert_sector_strength(conn, sectors)
-        print(f"  {len(sectors)} 个行业已写入")
-
-        # 3c: 个股信号
+        # 3b: 个股信号
         print(f"[DB] 写入 {len(signal_rows)} 条信号记录...")
         upsert_signals(conn, signal_rows)
 
-        # 3d: 指数摘要
+        # 3c: 指数摘要
         print("[DB] 拉取核心指数...")
         index_data = fetch_all_indices(START_DATE, END_DATE)
         index_rows = []

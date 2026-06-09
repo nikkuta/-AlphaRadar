@@ -8,22 +8,21 @@ AlphaRadar V1 — CSV 导出工具
     python export.py signals                  # 导出 signals 表全部
     python export.py signals 20260606         # 导出 signals 指定日期
     python export.py market_breadth           # 导出市场温度计
-    python export.py sector_strength 20260606 # 导出板块强度
 """
 
 import sys
 from pathlib import Path
 
 # 将 src/ 加入搜索路径
-_SRC_DIR = str(Path(__file__).resolve().parent / "alpha_radar_backend" / "src")
+_SRC_DIR = str(Path(__file__).resolve().parent.parent / "src")
 if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
 
 import pandas as pd
-from db import get_connection, DB_PATH
+from core.db import get_connection, DB_PATH
 
 # 可导出的表
-TABLES = ["market_breadth", "sector_strength", "signals", "index_summary"]
+TABLES = ["market_breadth", "signals", "index_summary"]
 
 
 def export_table(table_name: str, date: str = None, output_dir: str = "exports"):

@@ -25,8 +25,6 @@ CREATE TABLE IF NOT EXISTS signals (
     ma20                    REAL,
     ma60                    REAL,
     vol_ma5                 REAL,
-    vol_ma10                REAL,
-    vol_ma20                REAL,
     -- EMA + 乖离率
     ema5                    REAL,
     ema13                   REAL,
@@ -51,7 +49,6 @@ CREATE TABLE IF NOT EXISTS signals (
     confidence_score        REAL DEFAULT 0,
     ai_reason               TEXT DEFAULT '',
     -- V2.0 Master Agent 预留字段
-    financial_alert         TEXT DEFAULT '',
     private_sentiment       TEXT DEFAULT '',
     master_confidence       REAL DEFAULT 0,
     is_hidden               BOOLEAN DEFAULT false,
@@ -75,38 +72,14 @@ CREATE TABLE IF NOT EXISTS signals (
 -- ── 2. market_breadth 市场温度计 ──────────────────────────────
 CREATE TABLE IF NOT EXISTS market_breadth (
     date             TEXT PRIMARY KEY,
-    valid_count      INTEGER,
-    above_ma20_count INTEGER,
-    above_ma20_pct   REAL,
-    above_ma50_count INTEGER,
-    above_ma50_pct   REAL,
-    new_high_100     INTEGER,
-    new_high_250     INTEGER,
     advance_count    INTEGER,
     decline_count    INTEGER,
-    flat_count       INTEGER,
     advance_ratio    REAL,
-    avg_close        REAL,
     width_50         REAL,
     count_250y       INTEGER
 );
 
--- ── 3. sector_strength 板块强度 ────────────────────────────────
-CREATE TABLE IF NOT EXISTS sector_strength (
-    date                TEXT NOT NULL,
-    industry            TEXT NOT NULL,
-    stock_count         INTEGER,
-    above_ma20_count    INTEGER,
-    above_ma20_pct      REAL,
-    new_high_100        INTEGER,
-    new_high_250        INTEGER,
-    avg_pct_chg_today   REAL,
-    avg_return_20       REAL,
-    total_amount        REAL,
-    PRIMARY KEY (date, industry)
-);
-
--- ── 4. star_posts 知识星球帖子 ───────────────────────────────
+-- ── 3. star_posts 知识星球帖子 ───────────────────────────────
 CREATE TABLE IF NOT EXISTS star_posts (
     content_hash TEXT PRIMARY KEY,       -- MD5 哈希，唯一冲突键
     content      TEXT NOT NULL,           -- 清洗后纯文本帖子
@@ -114,7 +87,7 @@ CREATE TABLE IF NOT EXISTS star_posts (
     created_at   TIMESTAMPTZ DEFAULT NOW()
 );
 
--- ── 5. index_summary 指数摘要 ──────────────────────────────────
+-- ── 4. index_summary 指数摘要 ──────────────────────────────────
 CREATE TABLE IF NOT EXISTS index_summary (
     date        TEXT NOT NULL,
     ts_code     TEXT NOT NULL,
@@ -127,7 +100,6 @@ CREATE TABLE IF NOT EXISTS index_summary (
     amount      REAL,
     pct_chg     REAL,
     ma5         REAL,
-    ma13        REAL,
     ema5        REAL,
     ema13       REAL,
     PRIMARY KEY (date, ts_code)
@@ -137,7 +109,6 @@ CREATE TABLE IF NOT EXISTS index_summary (
 CREATE INDEX IF NOT EXISTS idx_signals_date ON signals(date);
 CREATE INDEX IF NOT EXISTS idx_signals_code ON signals(ts_code);
 CREATE INDEX IF NOT EXISTS idx_signals_strategy ON signals(strategy);
-CREATE INDEX IF NOT EXISTS idx_sector_date ON sector_strength(date);
 CREATE INDEX IF NOT EXISTS idx_index_date ON index_summary(date);
 CREATE INDEX IF NOT EXISTS idx_star_posts_datetime ON star_posts(datetime);
 
@@ -145,7 +116,6 @@ CREATE INDEX IF NOT EXISTS idx_star_posts_datetime ON star_posts(datetime);
 -- 启用行级安全
 ALTER TABLE signals ENABLE ROW LEVEL SECURITY;
 ALTER TABLE market_breadth ENABLE ROW LEVEL SECURITY;
-ALTER TABLE sector_strength ENABLE ROW LEVEL SECURITY;
 ALTER TABLE star_posts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE index_summary ENABLE ROW LEVEL SECURITY;
 
@@ -154,9 +124,6 @@ CREATE POLICY "Public read visible signals" ON signals
     FOR SELECT USING (is_hidden = false);
 
 CREATE POLICY "Public read market_breadth" ON market_breadth
-    FOR SELECT USING (true);
-
-CREATE POLICY "Public read sector_strength" ON sector_strength
     FOR SELECT USING (true);
 
 CREATE POLICY "Public read star_posts" ON star_posts

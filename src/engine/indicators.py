@@ -42,14 +42,11 @@ def compute_indicators(df: pd.DataFrame) -> dict:
     # ── 均线系统（价格） ─────────────────────────────────────────────────────
     ma5 = close.rolling(5).mean()
     ma10 = close.rolling(10).mean()
-    ma13 = close.rolling(13).mean()
     ma20 = close.rolling(20).mean()
     ma60 = close.rolling(60).mean()
 
     # ── 量能均线 ─────────────────────────────────────────────────────────────
     vol_ma5 = vol.rolling(5).mean()
-    vol_ma10 = vol.rolling(10).mean()
-    vol_ma20 = vol.rolling(20).mean()
 
     # ── EMA + 乖离率 ────────────────────────────────────────────────────────
     ema5 = close.ewm(span=5, adjust=False).mean()
@@ -107,12 +104,9 @@ def compute_indicators(df: pd.DataFrame) -> dict:
         # 均线系统
         "ma5": round(ma5.iloc[-1], 2) if pd.notna(ma5.iloc[-1]) else 0,
         "ma10": round(ma10.iloc[-1], 2) if pd.notna(ma10.iloc[-1]) else 0,
-        "ma13": round(ma13.iloc[-1], 2) if pd.notna(ma13.iloc[-1]) else 0,
         "ma20": round(ma20.iloc[-1], 2) if pd.notna(ma20.iloc[-1]) else 0,
         "ma60": round(ma60.iloc[-1], 2) if pd.notna(ma60.iloc[-1]) else 0,
         "vol_ma5": round(vol_ma5.iloc[-1], 2) if pd.notna(vol_ma5.iloc[-1]) else 0,
-        "vol_ma10": round(vol_ma10.iloc[-1], 2) if pd.notna(vol_ma10.iloc[-1]) else 0,
-        "vol_ma20": round(vol_ma20.iloc[-1], 2) if pd.notna(vol_ma20.iloc[-1]) else 0,
         # EMA + 乖离率
         "ema5": round(ema5.iloc[-1], 2),
         "ema13": round(ema13.iloc[-1], 2),
@@ -147,13 +141,9 @@ def compute_market_breadth(df_list: list, date: str) -> dict:
     返回:
         dict — 可直接 upsert 到 market_breadth 表
     """
-    valid_count = 0
-    above_ma20 = 0
-    new_high_100 = 0
+    total_stocks = 0
     advance = 0
     decline = 0
-    flat = 0
-    close_sum = 0
 
     # 宽度指标（后复权 + 向量化）
     width_50_count = 0
@@ -168,7 +158,7 @@ def compute_market_breadth(df_list: list, date: str) -> dict:
         if len(df) < 1:
             continue
 
-        valid_count += 1
+        total_stocks += 1
         d0 = df.iloc[-1]
 
         # 涨跌统计
@@ -177,16 +167,6 @@ def compute_market_breadth(df_list: list, date: str) -> dict:
             advance += 1
         elif pct < 0:
             decline += 1
-        else:
-            flat += 1
-
-        close_sum += d0["close"]
-
-        # ── 原始价格的百日新高 ──
-        high_series = df["high"]
-        if len(high_series) >= 100:
-            if d0["high"] >= high_series.iloc[-100:].max():
-                new_high_100 += 1
 
         # ── 后复权宽度指标（pre_close 推算法）──
         close_series = df["close"]
@@ -202,12 +182,6 @@ def compute_market_breadth(df_list: list, date: str) -> dict:
             # 兜底：无 pre_close 时用原始收盘价
             priced = close_series
 
-        # above_ma20: 收盘 > MA20
-        if len(priced) >= 20:
-            ma20_ref = priced.rolling(20, min_periods=20).mean().iloc[-1]
-            if priced.iloc[-1] > ma20_ref:
-                above_ma20 += 1
-
         # width_50: 收盘 > SMA50 (= above_ma50)
         if len(priced) >= 50:
             sma50_ref = priced.rolling(50, min_periods=50).mean().iloc[-1]
@@ -220,95 +194,11 @@ def compute_market_breadth(df_list: list, date: str) -> dict:
             if priced.iloc[-1] >= high_250_ref * 0.98:
                 count_250y += 1
 
-    total = advance + decline
     return {
         "date": date,
-        "valid_count": valid_count,
-        "above_ma20_count": above_ma20,
-        "above_ma20_pct": round(above_ma20 / valid_count * 100, 2) if valid_count > 0 else 0,
-        "new_high_100": new_high_100,
         "advance_count": advance,
         "decline_count": decline,
-        "flat_count": flat,
-        "advance_ratio": round(advance / total * 100, 2) if total > 0 else 0,
-        "avg_close": round(close_sum / valid_count, 2) if valid_count > 0 else 0,
-        "width_50": round(width_50_count / valid_count * 100, 2) if valid_count > 0 else 0,
+        "advance_ratio": round(advance / (advance + decline) * 100, 2) if (advance + decline) > 0 else 0,
+        "width_50": round(width_50_count / total_stocks * 100, 2) if total_stocks > 0 else 0,
         "count_250y": count_250y,
     }
-
-
-def compute_sector_strength(df_list: list, stock_industry: dict, date: str) -> list:
-    """按行业分组聚合，计算板块强度指标。
-
-    参数:
-        df_list: list of (ts_code, df) 元组
-        stock_industry: dict {ts_code: industry_name}
-        date: 交易日 YYYYMMDD
-
-    返回:
-        list of dict — 每个行业一行，可直接批量 upsert 到 sector_strength 表
-    """
-    # 按行业分组
-    sectors = {}  # industry -> list of (ts_code, df)
-    for ts_code, df in df_list:
-        if df.empty:
-            continue
-        df = df[df["trade_date"] <= date]
-        if df.empty:
-            continue
-        industry = stock_industry.get(ts_code, "未知")
-        sectors.setdefault(industry, []).append((ts_code, df))
-
-    results = []
-    for industry, stocks in sectors.items():
-        stock_count = len(stocks)
-        above_ma20 = 0
-        new_high_100 = 0
-        new_high_250 = 0
-        pct_sum = 0
-        total_amount = 0
-        return_20_list = []
-
-        for ts_code, df in stocks:
-            d0 = df.iloc[-1]
-
-            # 当日涨幅
-            pct = d0.get("pct_chg", 0)
-            pct_sum += pct
-            total_amount += d0.get("amount", 0)
-
-            # MA20
-            close_series = df["close"]
-            if len(close_series) >= 20:
-                ma20 = close_series.rolling(20).mean().iloc[-1]
-                if d0["close"] > ma20:
-                    above_ma20 += 1
-
-            # 新高
-            high_series = df["high"]
-            if len(high_series) >= 100 and d0["high"] >= high_series.iloc[-100:].max():
-                new_high_100 += 1
-            if len(high_series) >= 250 and d0["high"] >= high_series.iloc[-250:].max():
-                new_high_250 += 1
-
-            # 20日收益率
-            if len(df) >= 20:
-                ret_20 = (d0["close"] / df["close"].iloc[-20] - 1) * 100
-                return_20_list.append(ret_20)
-
-        avg_return_20 = round(sum(return_20_list) / len(return_20_list), 2) if return_20_list else 0
-
-        results.append({
-            "date": date,
-            "industry": industry,
-            "stock_count": stock_count,
-            "above_ma20_count": above_ma20,
-            "above_ma20_pct": round(above_ma20 / stock_count * 100, 2) if stock_count > 0 else 0,
-            "new_high_100": new_high_100,
-            "new_high_250": new_high_250,
-            "avg_pct_chg_today": round(pct_sum / stock_count, 2) if stock_count > 0 else 0,
-            "avg_return_20": avg_return_20,
-            "total_amount": round(total_amount, 2),
-        })
-
-    return results

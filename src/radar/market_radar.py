@@ -5,13 +5,18 @@ AlphaRadar V1 — 大盘红绿灯模块 (盘后火控雷达)
 从 Tushare 缓存读取中证全指/双创50/中证2000 历史 → MA + Delta,
 输出: 红绿灯状态 + 风格偏移 + 写入 SQLite market_macro_daily
 
-状态矩阵 (6 种):
-  绿灯-共振向上: MA20↑ + MA60↑ + count_250y > MA10 → 重拳出击 (100%)
-  绿灯-良性轮动: MA20↑ + MA60↑ + count_250y <= MA10 → 防守主线 (50%)
-  黄灯-恶性背离: MA20↑ + count_250y 暴跌 + width_50 极端 → 只持股不进攻 (30%)
-  黄灯-局部抱团: MA20 flat + count_250y > 300 → 控仓游击 (30%)
-  黄灯-全面退潮: MA20↓ + count_250y < 200 → 全面防守 (0%)
-  红灯-关停交易: MA20↓ + MA60↓ + count_250y < 100 → 关停交易 (0%)
+状态矩阵 (V3.0 二级嵌套架构 — 基座 → 剧本):
+  第一级: 基座 (中证全指 MA 结构)
+    绿灯基座: MA60↑/flat ∧ MA20↑ ∧ 收盘在MA20上(允许微破<1%且<3天)
+    黄灯基座: 实体跌穿MA20>1% ∨ MA20走平/↓ ∨ 连续3天在MA20下
+    红灯基座: MA20+MA60全面压制 ∧ MA60↓
+  第二级: 剧本 (count_250y + width_50)
+    绿灯-共振向上: count≥MA10 ∧ ≥昨日 ∧ ≥30 → 重拳出击(100%, width≥75%→高潮警报)
+    绿灯-动量转移: count≥MA10 ∧ <昨日 → 防守主线(50%)
+    绿灯-核心破位: count<MA10 → 只持股不进攻(0%)
+    黄灯-局部抱团: count≥MA10 ∧ ≥20 → 控仓游击(50%, width≤30%→冰点试错1/3仓)
+    黄灯-全面退潮: count<MA10 ∨ <20 → 全面防守(30%)
+    红灯-绝对空头: 无视count, 直接关停交易(0%, width≤20%→纳入观察)
 
 数据源: 纯 Tushare 盘后收盘数据
 定时: 每日 17:00 由 pipeline.py 自动调度
@@ -27,16 +32,16 @@ from pathlib import Path
 from datetime import datetime
 
 # ── 路径设置 ──────────────────────────────────────────────────────────────────
-_PROJECT_ROOT = Path(__file__).resolve().parent.parent
-_SRC_DIR = str(_PROJECT_ROOT / "alpha_radar_backend" / "src")
-_CONFIG_DIR = str(_PROJECT_ROOT / "alpha_radar_backend" / "config")
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+_SRC_DIR = str(_PROJECT_ROOT / "src")
+_CONFIG_DIR = str(_PROJECT_ROOT / "config")
 for _p in [_SRC_DIR, _CONFIG_DIR]:
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
 import pandas as pd
-from db import get_connection, upsert_market_macro_daily
-from data_fetcher import get_index_data, INDEX_CACHE_DIR
+from core.db import get_connection, upsert_market_macro_daily
+from core.data_fetcher import get_index_data, INDEX_CACHE_DIR
 
 # 默认交易日期
 if len(sys.argv) > 1 and len(sys.argv[1]) == 8 and sys.argv[1].isdigit():
@@ -136,7 +141,7 @@ def analyze_index_ma(index_code: str = "000985.CSI") -> dict:
 def get_today_breadth(conn) -> dict:
     """从 SQLite market_breadth 表读取今日 count_250y, width_50。"""
     row = conn.execute(
-        "SELECT date, count_250y, width_50, valid_count, advance_count, decline_count "
+        "SELECT date, count_250y, width_50, advance_count, decline_count "
         "FROM market_breadth WHERE date = ? "
         "ORDER BY date DESC LIMIT 1",
         (TRADE_DATE,),
@@ -145,12 +150,12 @@ def get_today_breadth(conn) -> dict:
     if row:
         return {
             "date": row[0], "count_250y": row[1] or 0, "width_50": row[2] or 0,
-            "valid_count": row[3] or 0, "advance": row[4] or 0, "decline": row[5] or 0,
+            "advance": row[3] or 0, "decline": row[4] or 0,
         }
 
     # 降级: 取最新一条
     row = conn.execute(
-        "SELECT date, count_250y, width_50, valid_count, advance_count, decline_count "
+        "SELECT date, count_250y, width_50, advance_count, decline_count "
         "FROM market_breadth ORDER BY date DESC LIMIT 1"
     ).fetchone()
 
@@ -158,12 +163,12 @@ def get_today_breadth(conn) -> dict:
         print(f"[RADAR] 今日({TRADE_DATE})宽度数据缺失, 降级使用 {row[0]} 数据")
         return {
             "date": row[0], "count_250y": row[1] or 0, "width_50": row[2] or 0,
-            "valid_count": row[3] or 0, "advance": row[4] or 0, "decline": row[5] or 0,
+            "advance": row[3] or 0, "decline": row[4] or 0,
         }
 
     print("[RADAR] 警告: market_breadth 表为空!")
     return {"date": TRADE_DATE, "count_250y": 0, "width_50": 0,
-            "valid_count": 0, "advance": 0, "decline": 0}
+            "advance": 0, "decline": 0}
 
 
 def get_count_250y_ma10(conn, days: int = 10) -> float:
@@ -189,23 +194,51 @@ def get_width_50_history(conn, days: int = 20) -> list:
     return [{"date": r[0], "width_50": r[1] or 0} for r in rows]
 
 
+def get_yesterday_count_250y(conn) -> float:
+    """获取昨日 count_250y 值，用于共振向上的 '≥ 昨日' 判定。"""
+    rows = conn.execute(
+        "SELECT count_250y FROM market_breadth ORDER BY date DESC LIMIT 2"
+    ).fetchall()
+    if len(rows) >= 2:
+        return rows[1][0] or 0
+    return 0
+
+
 # ═══════════════════════════════════════════════════════════════════════════════
-#  3c: 红绿灯状态机
+#  3c: 红绿灯状态机 (V3.0 二级嵌套架构)
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def compute_traffic_light(
     index_info: dict,
     breadth_today: dict,
     count_250y_ma10: float,
+    count_250y_yesterday: float,
     width_50_history: list,
 ) -> dict:
     """
-    红绿灯状态机, 输出:
-    {
+    红绿灯二级嵌套状态机 (V3.0 设计文档对齐版)。
+
+    第一级: 基座判定 (仅看中证全指 MA 结构, 不涉及 count_250y)
+    ├─ 绿灯基座: MA60↑/flat ∧ MA20↑ ∧ 收盘在MA20上(允许微破<1%且<3天)
+    ├─ 黄灯基座: 实体跌穿MA20>1% ∨ MA20走平/↓ ∨ 连续3天在MA20下
+    └─ 红灯基座: MA20+MA60全面压制 ∧ MA60↓
+
+    第二级: 剧本判定 (count_250y + width_50 安全阀)
+    绿灯基座下:
+      ├─ 共振向上: count ≥ MA10 ∧ ≥ 昨日 ∧ ≥ 30
+      ├─ 动量转移: count ≥ MA10 ∧ < 昨日
+      └─ 核心破位: count < MA10
+    黄灯基座下:
+      ├─ 局部抱团: count ≥ MA10 ∧ ≥ 20
+      └─ 全面退潮: count < MA10 ∨ < 20
+    红灯基座下:
+      └─ 绝对空头: 无视 count
+
+    输出: {
         "climate": "green" | "yellow" | "red",
-        "momentum": "共振向上" | "良性轮动" | "恶性背离" | "局部抱团" | "全面退潮",
+        "momentum": "共振向上" | "动量转移" | "核心破位" | "局部抱团" | "全面退潮" | "绝对空头",
         "action": "重拳出击" | "防守主线" | "只持股不进攻" | "控仓游击" | "全面防守" | "关停交易",
-        "max_position": 100 | 50 | 30 | 0,
+        "max_position": 100 | 50 | 33 | 30 | 0,
         "width_50_extreme": "高潮" | "冰点" | None,
     }
     """
@@ -214,88 +247,123 @@ def compute_traffic_light(
     count_250y = breadth_today.get("count_250y", 0)
     width_50 = breadth_today.get("width_50", 0)
     below_ma20_days = index_info.get("below_ma20_days", 0)
+    ma20_dev = index_info.get("ma20_deviation", 0)
 
-    # width_50 极端值检测
+    # ── width_50 安全阀 (固定阈值, 按设计文档) ──
     width_50_extreme = None
-    if width_50_history:
-        recent_w50 = [h["width_50"] for h in width_50_history[:10]]
-        if recent_w50:
-            avg_w50 = sum(recent_w50) / len(recent_w50)
-            if width_50 > avg_w50 * 1.5 and width_50 > 70:
-                width_50_extreme = "高潮"
-            elif width_50 < avg_w50 * 0.5 and width_50 < 30:
-                width_50_extreme = "冰点"
+    if width_50 >= 75:
+        width_50_extreme = "高潮"
+    elif width_50 <= 30:
+        width_50_extreme = "冰点"
 
-    # ── 红灯: 关停交易 ──
-    # MA20↓ + MA60↓ + count_250y < 100
-    if ma20_dir == "down" and ma60_dir == "down" and count_250y < 100:
+    # ═══════════════════════════════════════════════════
+    #  第一级: 基座判定
+    # ═══════════════════════════════════════════════════
+
+    # 绿灯基座: MA60↑/flat + MA20↑ + 收盘在MA20上(允许微破<1%且<3天)
+    green_ma60_ok = ma60_dir in ("up", "flat")
+    green_ma20_ok = ma20_dir == "up"
+    # 收盘在MA20之上: 正常情况 ma20_dev≥0, 允许微破<1%且连续天数<3
+    close_ok = ma20_dev >= 0 or (ma20_dev > -1.0 and below_ma20_days < 3)
+    is_green_base = green_ma60_ok and green_ma20_ok and close_ok
+
+    # 红灯基座: MA20↓ + MA60↓ (MA60方向向下即满足, 不需要额外的MA60方向判断)
+    is_red_base = ma20_dir == "down" and ma60_dir == "down"
+
+    # 黄灯基座: 不满足绿灯也不满足红灯
+    is_yellow_base = not is_green_base and not is_red_base
+
+    # ═══════════════════════════════════════════════════
+    #  第二级: 剧本判定 + width_50 安全阀
+    # ═══════════════════════════════════════════════════
+
+    # ── 红灯基座: 绝对空头 (无视 count) ──
+    if is_red_base:
+        width_50_note = ""
+        if width_50 <= 20:
+            width_50_note = "纳入观察,绝不开火"
         return {
             "climate": "red",
-            "momentum": "关停交易",
+            "momentum": "绝对空头",
             "action": "关停交易",
+            "max_position": 0,
+            "width_50_extreme": width_50_extreme,
+            "width_50_note": width_50_note,
+        }
+
+    # ── 绿灯基座 ──
+    if is_green_base:
+        count_yesterday = count_250y_yesterday
+
+        # 剧本 1: 共振向上 — count≥MA10 ∧ ≥昨日 ∧ ≥30
+        if count_250y >= count_250y_ma10 and count_250y >= count_yesterday and count_250y >= 30:
+            if width_50_extreme == "高潮":
+                return {
+                    "climate": "green",
+                    "momentum": "共振向上",
+                    "action": "高潮警报-禁止开新仓",
+                    "max_position": 0,
+                    "width_50_extreme": width_50_extreme,
+                    "width_50_note": "全市场高潮,已有仓位追踪止盈",
+                }
+            return {
+                "climate": "green",
+                "momentum": "共振向上",
+                "action": "重拳出击",
+                "max_position": 100,
+                "width_50_extreme": width_50_extreme,
+            }
+
+        # 剧本 2: 动量转移 — count≥MA10 但 <昨日 (增速放缓但未破线)
+        if count_250y >= count_250y_ma10 and count_250y < count_yesterday:
+            return {
+                "climate": "green",
+                "momentum": "动量转移",
+                "action": "防守主线",
+                "max_position": 50,
+                "width_50_extreme": width_50_extreme,
+            }
+
+        # 剧本 3: 核心破位 — count < MA10 (绿灯期内核心动量跌破均线即属异常)
+        return {
+            "climate": "green",
+            "momentum": "核心破位",
+            "action": "只持股不进攻",
             "max_position": 0,
             "width_50_extreme": width_50_extreme,
         }
 
-    # ── 黄灯: 全面退潮 ──
-    # MA20↓ + count_250y < 200
-    if ma20_dir == "down" and count_250y < 200:
+    # ── 黄灯基座 ──
+    if is_yellow_base:
+        # 剧本 4: 局部抱团 — count≥MA10 ∧ ≥20 (大盘烂但主线硬)
+        if count_250y >= count_250y_ma10 and count_250y >= 20:
+            if width_50_extreme == "冰点":
+                return {
+                    "climate": "yellow",
+                    "momentum": "局部抱团",
+                    "action": "冰点试错",
+                    "max_position": 33,
+                    "width_50_extreme": width_50_extreme,
+                    "width_50_note": "冰点试错,1/3仓博弈极品VCP",
+                }
+            return {
+                "climate": "yellow",
+                "momentum": "局部抱团",
+                "action": "控仓游击",
+                "max_position": 50,
+                "width_50_extreme": width_50_extreme,
+            }
+
+        # 剧本 5: 全面退潮 — count<MA10 或 count<20 (破位或绝对冰点即为溃散)
         return {
             "climate": "yellow",
             "momentum": "全面退潮",
             "action": "全面防守",
-            "max_position": 0,
-            "width_50_extreme": width_50_extreme,
-        }
-
-    # ── 黄灯: 恶性背离 ──
-    # MA20↑ 但 count_250y 暴跌 (< MA10 * 0.6) 或 width_50 极端
-    if ma20_dir == "up" and (
-        (count_250y_ma10 > 0 and count_250y < count_250y_ma10 * 0.6)
-        or width_50_extreme == "冰点"
-    ):
-        return {
-            "climate": "yellow",
-            "momentum": "恶性背离",
-            "action": "只持股不进攻",
             "max_position": 30,
             "width_50_extreme": width_50_extreme,
         }
 
-    # ── 黄灯: 局部抱团 ──
-    # MA20 flat + count_250y > 300 (少数权重股撑场面)
-    if ma20_dir == "flat" and count_250y > 300:
-        return {
-            "climate": "yellow",
-            "momentum": "局部抱团",
-            "action": "控仓游击",
-            "max_position": 30,
-            "width_50_extreme": width_50_extreme,
-        }
-
-    # ── 绿灯: 共振向上 ──
-    # MA20↑ + MA60↑ + count_250y > MA10
-    if ma20_dir == "up" and count_250y > count_250y_ma10:
-        return {
-            "climate": "green",
-            "momentum": "共振向上",
-            "action": "重拳出击",
-            "max_position": 100,
-            "width_50_extreme": width_50_extreme,
-        }
-
-    # ── 绿灯: 良性轮动 ──
-    # MA20↑ + count_250y <= MA10 (但非暴跌)
-    if ma20_dir in ("up", "flat"):
-        return {
-            "climate": "green",
-            "momentum": "良性轮动",
-            "action": "防守主线",
-            "max_position": 50,
-            "width_50_extreme": width_50_extreme,
-        }
-
-    # ── 兜底: 黄灯 ──
+    # ── 兜底 (理论上不会到达) ──
     return {
         "climate": "yellow",
         "momentum": "全面退潮",
@@ -337,13 +405,13 @@ def compute_style_delta(trade_date: str) -> dict:
     csi2000_code = "399303.SZ"  # 国证2000 (代理中证2000)
 
     def _get_recent_return(code, days=3):
-        """从缓存读近 N 日累计涨幅 (不含今日)。"""
+        """从缓存读近 N 日累计涨幅 (含今日)。"""
         cache_file = INDEX_CACHE_DIR / f"{code}.csv"
         if not cache_file.exists():
             return 0, 0  # cum_return, last_close
 
         df = pd.read_csv(cache_file, dtype={"trade_date": str})
-        df = df[df["trade_date"] < trade_date].sort_values("trade_date")
+        df = df[df["trade_date"] <= trade_date].sort_values("trade_date")
         if len(df) < days + 1:
             return 0, 0
 
@@ -430,18 +498,21 @@ def run_market_radar(trade_date: str = None, dry_run: bool = False):
         print("\n[RADAR] Step 2: 市场宽度...")
         breadth = get_today_breadth(conn)
         count_250y_ma10 = get_count_250y_ma10(conn)
+        count_250y_yesterday = get_yesterday_count_250y(conn)
         width_history = get_width_50_history(conn)
-        print(f"  count_250y: {breadth['count_250y']} (MA10: {count_250y_ma10})")
+        print(f"  count_250y: {breadth['count_250y']} (昨日: {count_250y_yesterday}, MA10: {count_250y_ma10})")
         print(f"  width_50: {breadth['width_50']}%")
 
         # 3. 红绿灯
         print("\n[RADAR] Step 3: 红绿灯状态机...")
-        light = compute_traffic_light(index_info, breadth, count_250y_ma10, width_history)
+        light = compute_traffic_light(index_info, breadth, count_250y_ma10, count_250y_yesterday, width_history)
         print(f"  ★ 气候: {light['climate'].upper()}")
         print(f"  ★ 动量: {light['momentum']}")
         print(f"  ★ 操作: {light['action']} (仓位上限: {light['max_position']}%)")
         if light.get("width_50_extreme"):
             print(f"  ★ width_50 极端: {light['width_50_extreme']}")
+        if light.get("width_50_note"):
+            print(f"  ★ width_50 修正: {light['width_50_note']}")
 
         # 4. 风格 Delta
         print("\n[RADAR] Step 4: 风格 Delta...")

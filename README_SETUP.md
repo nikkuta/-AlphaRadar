@@ -87,7 +87,7 @@ WHERE table_schema = 'public'
 ORDER BY table_name;
 ```
 
-应该看到 4 张表：`index_summary`、`market_breadth`、`sector_strength`、`signals`。
+应该看到 3 张表：`index_summary`、`market_breadth`、`signals`。
 
 #### 3.3.2 获取 Supabase 连接信息
 

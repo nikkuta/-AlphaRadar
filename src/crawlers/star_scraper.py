@@ -44,13 +44,13 @@ from datetime import datetime, timedelta
 
 # ── 路径设置 ──────────────────────────────────────────────────────────────────
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
-_SRC_DIR = str(_PROJECT_ROOT / "alpha_radar_backend" / "src")
-_CONFIG_DIR = str(_PROJECT_ROOT / "alpha_radar_backend" / "config")
+_SRC_DIR = str(_PROJECT_ROOT / "src")
+_CONFIG_DIR = str(_PROJECT_ROOT / "config")
 for _p in [_SRC_DIR, _CONFIG_DIR]:
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from settings import STAR_CIRCLE_URL, NEWS_CACHE_DIR  # noqa: E402
+from config.settings import STAR_CIRCLE_URL, NEWS_CACHE_DIR  # noqa: E402
 
 # ── 常量 ──────────────────────────────────────────────────────────────────────
 MAX_SCROLL_TIMES = 20          # 最大滚动次数（防止无限滚动）
@@ -575,7 +575,7 @@ def scrape_today_posts(target_date: str = None, since_dt: datetime | None = None
     """
     if not STAR_CIRCLE_URL:
         print("[ERROR] 未配置 STAR_CIRCLE_URL")
-        print("  请在 alpha_radar_backend/config/.env 中添加:")
+        print("  请在 config/.env 中添加:")
         print("    STAR_CIRCLE_URL=https://wx.zsxq.com/group/xxxxxx")
         return []
 

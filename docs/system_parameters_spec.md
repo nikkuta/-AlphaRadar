@@ -10,9 +10,8 @@
 2. [股票筛选五道关卡](#2-股票筛选五道关卡-strategiespy)
 3. [技术指标计算](#3-技术指标计算-indicatorspy)
 4. [市场温度计（宽度指标）](#4-市场温度计宽度指标-indicatorspy)
-5. [板块强度](#5-板块强度-indicatorspy)
-6. [VCP 形态特征提取](#6-vcp-形态特征提取-feature_extractorpy)
-7. [Master Agent AI 评分](#7-master-agent-ai-评分-master_agentpy)
+5. [VCP 形态特征提取](#5-vcp-形态特征提取-feature_extractorpy)
+6. [Master Agent AI 评分](#6-master-agent-ai-评分-master_agentpy)
 8. [大盘红绿灯（traffic light）](#8-大盘红绿灯-traffic-light-market_radarpy)
 9. [风格 Delta（大小盘对比）](#9-风格-delta大小盘对比-market_radarpy)
 10. [主线雷达（TOP100 + AI 聚类）](#10-主线雷达top100--ai-聚类-theme_radarpy)
@@ -213,28 +212,7 @@ if priced.iloc[-1] >= high_250_ref * 0.98:
 
 ---
 
-## 5. 板块强度 (`indicators.py`)
-
-**函数**: `compute_sector_strength(df_list, stock_industry, date)`
-
-### 按行业聚合
-
-| 指标 | 计算 | 说明 |
-|------|------|------|
-| `avg_pct_chg_today` | 板块内所有股票当日涨幅均值 | 板块整体涨跌 |
-| `above_ma20_pct` | 板块内收盘 > MA20 的占比 | 板块多头宽度 |
-| `new_high_100` | 板块内创 100 日新高的家数 | 板块突破强度 |
-| `new_high_250` | 板块内创 250 日新高的家数 | 板块年度新高数 |
-| `avg_return_20` | 板块内各股票 20 日收益率均值 | 板块中期动量 |
-| `total_amount` | 板块内所有股票成交额之和 | 板块成交规模 |
-
-### 行业分类来源
-
-Tushare `stock_basic` 接口的 `industry` 字段（申万二级行业，约 110 个行业）。
-
----
-
-## 6. VCP 形态特征提取 (`feature_extractor.py`)
+## 5. VCP 形态特征提取 (`feature_extractor.py`)
 
 **函数**: `extract_vcp_features(df)` → 返回 11 个字段的 dict
 
@@ -244,7 +222,7 @@ Tushare `stock_basic` 接口的 `industry` 字段（申万二级行业，约 110
 
 ### 特征详解
 
-#### 6.1 波动收敛比 `compression_ratio`
+#### 5.1 波动收敛比 `compression_ratio`
 
 ```
 ATR5[-2] / ATR60[-2]
@@ -264,7 +242,7 @@ ATR5[-2] / ATR60[-2]
 | 0.6 ~ 0.8 | 良好 |
 | > 1.0 | 波动放大，非 VCP 形态 |
 
-#### 6.2 威科夫资金比 `wyckoff_ratio`
+#### 5.2 威科夫资金比 `wyckoff_ratio`
 
 ```
 近 20 天上涨日总成交量 / 下跌日总成交量（排除突破当天）
@@ -276,7 +254,7 @@ ATR5[-2] / ATR60[-2]
 | < 0.8 | 相反，出货嫌疑 |
 | 99.9 | 下跌日无成交量的兜底值 |
 
-#### 6.3 底部抬高 `is_higher_lows`
+#### 5.3 底部抬高 `is_higher_lows`
 
 ```
 60天切为左右两半:
@@ -285,7 +263,7 @@ ATR5[-2] / ATR60[-2]
 is_higher_lows = 1 if right_base_low > left_base_low else 0
 ```
 
-#### 6.4 锁仓缩量天数 `vol_dry_up_days`
+#### 5.4 锁仓缩量天数 `vol_dry_up_days`
 
 ```
 突破前 10 天内，当日成交量 < vol_ma20 × 0.65 的天数
@@ -296,7 +274,7 @@ is_higher_lows = 1 if right_base_low > left_base_low else 0
 | >= 3 | 洗盘冰点，筹码锁定 |
 | 0 | 无缩量，可能还在放量 |
 
-#### 6.5 基底阻力位 `base_high_resistance`
+#### 5.5 基底阻力位 `base_high_resistance`
 
 ```
 近 60 天最高价（排除突破当天）
@@ -304,7 +282,7 @@ is_higher_lows = 1 if right_base_low > left_base_low else 0
 
 含义：第一止盈目标参考位。
 
-#### 6.6 基底深度 `base_max_depth_pct`
+#### 5.6 基底深度 `base_max_depth_pct`
 
 ```
 (base_high - base_low) / base_high × 100
@@ -316,7 +294,7 @@ is_higher_lows = 1 if right_base_low > left_base_low else 0
 | 25% ~ 35% | 中等深度 |
 | > 35% | 套牢盘重，拉升阻力大（AI 扣分项） |
 
-#### 6.7 枢轴低点 `pivot_low`
+#### 5.7 枢轴低点 `pivot_low`
 
 ```
 近 15 个交易日最低价（排除突破当天）
@@ -324,7 +302,7 @@ is_higher_lows = 1 if right_base_low > left_base_low else 0
 
 含义：稳健止损位参考。
 
-#### 6.8 收盘强度 `closing_range_pct`
+#### 5.8 收盘强度 `closing_range_pct`
 
 ```
 (Close - Low) / (High - Low) × 100
@@ -344,7 +322,7 @@ is_higher_lows = 1 if right_base_low > left_base_low else 0
 
 ---
 
-## 7. Master Agent AI 评分 (`master_agent.py`)
+## 6. Master Agent AI 评分 (`master_agent.py`)
 
 ### 评分框架
 
@@ -352,7 +330,6 @@ is_higher_lows = 1 if right_base_low > left_base_low else 0
 |------|------|------|
 | `master_confidence` | Master Agent 综合置信度 | 0~100 |
 | `confidence_score` | 技术面单项分（兼容旧字段） | 0~100 |
-| `financial_alert` | 财报异动警报 | 文本 |
 | `private_sentiment` | 知识星球情绪摘要 | 文本 |
 | `ai_reason` | 200 字融合视角锐评 | 文本 |
 | `trade_plan` | 操作计划 JSON | 结构化 |
@@ -371,11 +348,10 @@ is_higher_lows = 1 if right_base_low > left_base_low else 0
 
 | 数据源 | 角色 | 权重 |
 |--------|------|------|
-| 技术面（signals 表） | 安全垫 | 60% |
-| 基本面（fina_indicator） | 催化剂（乘数） | 40% |
-| 情绪面（知识星球） | 催化剂（乘数） | 40% |
+| 技术面（signals 表） | 安全垫 | 70% |
+| 情绪面（知识星球） | 催化剂（乘数） | 30% |
 
-默认模式：纯技术面（`--fina` 需显式传参才加载财报）。
+默认模式：技术面+情绪面双源融合。
 
 ### VCP 加分项（Prompt 内置规则）
 
@@ -580,7 +556,7 @@ altitude = (250日最高 - 当前收盘) / 250日最高 × 100
 ## 11. 完整数据管线流程
 
 ```
-scan_market.py          → 全市场扫描 + 筛选 + 温度计 + 板块强度 + TOP100快照
+scan_market.py          → 全市场扫描 + 筛选 + 温度计 + TOP100快照
      ↓
 market_radar.py         → 红绿灯 + 风格 Delta
      ↓

@@ -23,21 +23,21 @@ from pathlib import Path
 from datetime import datetime, timedelta
 
 # ── 路径设置 ──────────────────────────────────────────────────────────────────
-_PROJECT_ROOT = Path(__file__).resolve().parent.parent
-_SRC_DIR = str(_PROJECT_ROOT / "alpha_radar_backend" / "src")
-_CONFIG_DIR = str(_PROJECT_ROOT / "alpha_radar_backend" / "config")
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+_SRC_DIR = str(_PROJECT_ROOT / "src")
+_CONFIG_DIR = str(_PROJECT_ROOT / "config")
 for _p in [_SRC_DIR, _CONFIG_DIR]:
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
 import pandas as pd
-from db import get_connection, upsert_top_100_history, upsert_ai_radar_reports
-from data_fetcher import DAILY_CACHE_DIR
-from settings import DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, DEEPSEEK_MODEL
-from settings import SUPABASE_URL, SUPABASE_KEY
+from core.db import get_connection, upsert_top_100_history, upsert_ai_radar_reports
+from core.data_fetcher import DAILY_CACHE_DIR
+from config.settings import DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, DEEPSEEK_MODEL
+from config.settings import SUPABASE_URL, SUPABASE_KEY
 
 # 快照文件路径
-SNAPSHOT_FILE = Path(__file__).resolve().parent.parent / "cache" / "snapshot_today.csv"
+SNAPSHOT_FILE = Path(__file__).resolve().parent.parent.parent / "cache" / "snapshot_today.csv"
 
 # 默认交易日期
 if len(sys.argv) > 1 and len(sys.argv[1]) == 8 and sys.argv[1].isdigit():
@@ -289,53 +289,73 @@ def compute_3d_labels(top100: pd.DataFrame, conn) -> list:
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def _build_clustering_prompt(labeled_top100: list) -> str:
-    """构建 AI 聚类 Prompt。"""
+    """构建 AI 聚类 Prompt (V3.0 设计文档对齐版)。"""
 
-    # 压缩数据为紧凑文本
+    # 压缩数据为紧凑文本 (含成交额, 方便 AI 判断 15 亿门槛)
     lines = []
     for s in labeled_top100:
+        amount_yi = s['amount'] / 1e8  # 转为亿
         lines.append(
             f"#{s['rank']} {s['name']}({s['ts_code']}) "
-            f"涨幅{s['pct_chg']:+.1f}% 额{s['amount']/10000:.0f}千万 "
+            f"涨幅{s['pct_chg']:+.1f}% 成交额{amount_yi:.1f}亿 "
             f"[{s['dominance_label']}][{s['kline_mood']}][{s['altitude_label']}]"
         )
 
     data_text = "\n".join(lines)
 
-    prompt = f"""你是 AlphaRadar 主线雷达分析师。以下是今日 A 股成交额 TOP 100 的三维标签数据:
+    prompt = f"""你是 A 股顶级量化私募的盘后分析大脑。请基于游资视角的当前产业逻辑（无视死板申万分类），对以下带标签的 TOP 100 数据进行语义聚类。你必须严格遵守以下四大维度的规则：
 
 {data_text}
 
-## 分析规则
+## 规则一: 聚类定性规则 (判定它是谁)
 
-### 规则一: 聚类定性
-- **绝对主线**: 同一概念/板块 >= 5 只股票进入 TOP100, 且有 [常驻中军] 坐镇
-- **新主线发车**: 同一概念 3-4 只, 且多为 [新晋] 或 [插班生], 首次集体上榜
-- **轮动噪音**: 同概念仅 1-2 只, 或分散在不同概念中
+1. **【今日绝对主线】**：单一细分逻辑下必须扎堆出现 >= 3 只股票，且其中必须包含带有 [常驻中军] 和 [坚实大阳] 标签的标的。缺一不可！
 
-### 规则二: 概念命名
-用游资风格命名, 如 "AI算力军团", "新能源三剑客", "军工老炮儿", "消费复苏先锋"
+2. **【新主线发车】**：单一细分逻辑下必须扎堆出现 >= 3 只股票，且全部带有 [新晋] 或 [插班生] 标签和 [右侧新高附近] 标签。同时要求这些股票的成交额 >= 15 亿。
 
-### 规则三: 输出格式
-严格按以下 JSON 返回, 不要其他文字:
+3. **【轮动/诱多噪音】**：逻辑松散，或大面积带有 [左侧超跌脉冲]、[长上影诱多] 标签的板块。
+
+4. **【防守阵地】**：由高股息、大盘权重组成，缺乏攻击性（无 [坚实大阳]），在市场缩量时被动顶榜。
+
+穷尽与排序: 市场可能同时存在 1-2 条绝对主线和多条支线。请穷尽提取具有辨识度的产业逻辑，并按资金强度（成交额与红盘密度）降序排列。禁止使用"电子/通信"等废话，必须精确到具体产业（如"北美 AI 算力"）。
+
+## 规则二: 最高指令 —— 允许"无主线" (杜绝强迫症)
+
+市场行情低迷时，极有可能没有任何一个板块满足【今日绝对主线】或【新主线发车】的严苛条件。此时，你拥有一票否决权！绝不许强行将【轮动噪音】或【防守阵地】拔高为主线。你必须在 market_summary 中明确给出结论："今日资金如一盘散沙，无绝对主线确认。"
+
+## 规则三: 概念命名规范 (给它贴上游资标签)
+
+你生成的聚类名称，必须高度凝练，直接指向核心炒作逻辑，严禁使用"电子元件"、"汽车零部件"等陈旧词汇。
+
+- 命名公式: [核心驱动力/地缘属性] + [细分产业/产品]
+- 正确示范: "北美 AI 光模块"、"低空经济飞行器"、"华为智选车产业链"、"固态电池新技术"
+- 错误示范: "通信设备"（太宽泛）、"新能源车"（不够细分）
+
+## 规则四: 强制 JSON 结构化输出 (为了前端渲染)
+
+请收起所有废话和散文式的分析。你必须输出一个标准的 JSON 数组，以便下游系统直接解析渲染。JSON 结构如下：
+
 {{
-  "absolute_mainlines": [
+  "market_summary": "一句话概括今天 TOP 100 的资金扎堆偏好。",
+  "clusters": [
     {{
-      "name": "概念名称",
-      "stocks": ["股票1", "股票2", ...],
-      "reason": "一句话理由",
-      "strength": "strong" | "medium" | "weak"
-    }}
-  ],
-  "emerging_themes": [
+      "cluster_name": "北美 AI 光模块",
+      "cluster_type": "今日绝对主线",
+      "core_logic": "英伟达加单预期，核心中军放量大阳线共振。",
+      "stocks": [
+        {{"code": "300308", "name": "中际旭创", "tags": ["[坚实大阳]", "[常驻中军]"]}},
+        {{"code": "300502", "name": "新易盛", "tags": ["[坚实大阳]", "[常驻中军]"]}}
+      ]
+    }},
     {{
-      "name": "概念名称",
-      "stocks": ["股票1", "股票2"],
-      "reason": "一句话理由"
+      "cluster_name": "老基建/高股息",
+      "cluster_type": "防守阵地",
+      "core_logic": "避险资金抱团，缺乏攻击性，多为长上影。",
+      "stocks": [
+        {{"code": "600900", "name": "长江电力", "tags": ["[左侧超跌脉冲]"]}}
+      ]
     }}
-  ],
-  "market_style_summary": "今日市场风格一句话总结",
-  "top3_attention": ["最值得关注3只股票及理由"]
+  ]
 }}"""
     return prompt
 
@@ -451,25 +471,51 @@ def run_theme_radar(trade_date: str = None, dry_run: bool = False):
 
         if clusters and "error" not in clusters:
             print(f"  [OK] AI 聚类完成")
-            mains = clusters.get("absolute_mainlines", [])
-            emerging = clusters.get("emerging_themes", [])
-            summary = clusters.get("market_style_summary", "")
+            cluster_list = clusters.get("clusters", [])
+            summary = clusters.get("market_summary", "")
+
+            # 按 cluster_type 分类展示
+            mains = [c for c in cluster_list if c.get("cluster_type") == "今日绝对主线"]
+            emerging = [c for c in cluster_list if c.get("cluster_type") == "新主线发车"]
+            defense = [c for c in cluster_list if c.get("cluster_type") == "防守阵地"]
+            noise = [c for c in cluster_list if c.get("cluster_type") in ("轮动/诱多噪音", "轮动噪音")]
 
             if mains:
                 print(f"\n  ★ 绝对主线 ({len(mains)} 条):")
                 for m in mains:
-                    stocks_str = ", ".join(m.get("stocks", [])[:5])
-                    print(f"    [{m.get('strength','?')}] {m.get('name','?')}: {stocks_str}")
-                    print(f"      → {m.get('reason','')}")
+                    stocks_info = m.get("stocks", [])
+                    stocks_str = ", ".join(
+                        [f"{s['name']}({s.get('code','')})" if isinstance(s, dict) else str(s)
+                         for s in stocks_info[:5]]
+                    )
+                    print(f"    {m.get('cluster_name', '?')}: {stocks_str}")
+                    print(f"      → {m.get('core_logic', '')}")
 
             if emerging:
                 print(f"\n  ★ 新主线发车 ({len(emerging)} 条):")
                 for e in emerging:
-                    stocks_str = ", ".join(e.get("stocks", [])[:3])
-                    print(f"    {e.get('name','?')}: {stocks_str}")
+                    stocks_info = e.get("stocks", [])
+                    stocks_str = ", ".join(
+                        [f"{s['name']}" if isinstance(s, dict) else str(s)
+                         for s in stocks_info[:3]]
+                    )
+                    print(f"    {e.get('cluster_name', '?')}: {stocks_str}")
+
+            if defense:
+                print(f"\n  ★ 防守阵地 ({len(defense)} 条):")
+                for d in defense:
+                    stocks_info = d.get("stocks", [])
+                    stocks_str = ", ".join(
+                        [f"{s['name']}" if isinstance(s, dict) else str(s)
+                         for s in stocks_info[:3]]
+                    )
+                    print(f"    {d.get('cluster_name', '?')}: {stocks_str}")
+
+            if noise:
+                print(f"\n  ★ 轮动噪音 ({len(noise)} 条)")
 
             if summary:
-                print(f"\n  ★ 市场风格: {summary}")
+                print(f"\n  ★ 市场总结: {summary}")
 
         # 4. 写入 SQLite
         if not DRY_RUN:
@@ -491,7 +537,7 @@ def run_theme_radar(trade_date: str = None, dry_run: bool = False):
             # 4b: AI 雷达报告
             report_row = {
                 "date": TRADE_DATE,
-                "market_summary": clusters.get("market_style_summary", ""),
+                "market_summary": clusters.get("market_summary", ""),
                 "theme_clusters": json.dumps(clusters, ensure_ascii=False),
                 "traffic_light": "",  # 由 market_radar 填充
                 "style_analysis": "",

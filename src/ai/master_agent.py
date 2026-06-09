@@ -5,27 +5,24 @@ AlphaRadar V1 — Master Agent 多源融合决策引擎
 
   输入源:
     1. 技术面量化数据 (signals 表 — 必有)
-    2. 基本面财报指标 (fina_indicator — 按需加载，可选)
-    3. 私域情绪数据  (知识星球纯文本 — 可选)
+    2. 私域情绪数据  (知识星球纯文本 — 可选)
 
   输出:
     {
       "master_confidence": 85,        # Master Agent 综合置信度
       "confidence_score": 78,         # 技术面单项分（兼容旧字段）
-      "financial_alert": "研发费用+40%",  # 财报异动警报
       "private_sentiment": "星球热议订单超预期",  # 私域情绪摘要
       "ai_reason": "200字融合视角锐评..."
     }
 
 降级策略:
-    财报/情绪数据缺失时，退化为纯技术面打分（兼容 ai_scorer.py 逻辑）。
+    情绪数据缺失时，退化为纯技术面打分。
 
 用法：
     python master_agent.py 20260606            # 对指定日期信号打分
     python master_agent.py 20260606 --dry      # 干跑模式：只生成prompt
     python master_agent.py --all               # 对所有未打分信号打分
     python master_agent.py --status            # 查看打分进度
-    python master_agent.py 20260606 --no-fina  # 跳过财报数据
     python master_agent.py 20260606 --no-star  # 跳过知识星球数据
 """
 
@@ -36,15 +33,15 @@ from pathlib import Path
 from datetime import datetime
 
 # ── 路径设置 ──────────────────────────────────────────────────────────────────
-_PROJECT_ROOT = Path(__file__).resolve().parent
-_SRC_DIR = str(_PROJECT_ROOT / "alpha_radar_backend" / "src")
-_CONFIG_DIR = str(_PROJECT_ROOT / "alpha_radar_backend" / "config")
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+_SRC_DIR = str(_PROJECT_ROOT / "src")
+_CONFIG_DIR = str(_PROJECT_ROOT / "config")
 for _p in [_SRC_DIR, _CONFIG_DIR]:
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from db import get_connection
-from settings import DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, DEEPSEEK_MODEL
+from core.db import get_connection
+from config.settings import DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, DEEPSEEK_MODEL
 
 # ── 常量 ──────────────────────────────────────────────────────────────────────
 API_TIMEOUT = 60          # 单次请求超时秒数（融合 prompt 较长）
@@ -56,68 +53,13 @@ MAX_RETRIES = 2           # 失败重试次数
 #  多源数据加载
 # ═══════════════════════════════════════════════════════════════════════════════
 
-def _load_fina_data(ts_code: str) -> dict:
-    """延迟加载财报指标（按需拉取单只股票）。"""
-    try:
-        from data_fetcher import get_fina_indicator
-        return get_fina_indicator(ts_code)
-    except Exception as e:
-        return {"error": str(e)}
-
-
 def _load_star_sentiment(target_date: str) -> str:
     """加载知识星球情绪摘要。"""
     try:
-        from star_scraper import get_star_sentiment
+        from crawlers.star_scraper import get_star_sentiment
         return get_star_sentiment(target_date)
     except Exception as e:
         return ""
-
-
-def _summarize_fina(fina: dict) -> str:
-    """将财报数据摘要为可读文本。"""
-    if not fina or "error" in fina:
-        return ""
-
-    parts = []
-
-    # 关键财务指标
-    revenue_yoy = fina.get("revenue_yoy")
-    if revenue_yoy is not None:
-        parts.append(f"营收同比: {revenue_yoy}%")
-
-    profit_yoy = fina.get("profit_yoy")
-    if profit_yoy is not None:
-        parts.append(f"净利润同比: {profit_yoy}%")
-
-    roe = fina.get("roe")
-    if roe is not None:
-        parts.append(f"ROE: {roe}%")
-
-    gross_margin = fina.get("grossprofit_margin")
-    if gross_margin is not None:
-        parts.append(f"毛利率: {gross_margin}%")
-
-    rd_exp = fina.get("rd_exp")
-    if rd_exp is not None:
-        parts.append(f"研发费用: {rd_exp}")
-
-    inventory_turnover = fina.get("inv_turn")
-    if inventory_turnover is not None:
-        parts.append(f"存货周转率: {inventory_turnover}")
-
-    # 异动检测
-    alerts = []
-    if revenue_yoy is not None and abs(float(revenue_yoy)) > 50:
-        alerts.append(f"营收异动({revenue_yoy}%)")
-    if profit_yoy is not None and abs(float(profit_yoy)) > 80:
-        alerts.append(f"利润异动({profit_yoy}%)")
-
-    result = " | ".join(parts) if parts else ""
-    if alerts:
-        result += f" [警报: {', '.join(alerts)}]"
-
-    return result
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -126,27 +68,22 @@ def _summarize_fina(fina: dict) -> str:
 
 def build_master_prompt(
     signal_row: dict,
-    fina_summary: str = "",
     star_sentiment: str = "",
 ) -> str:
     """构建 Master Agent 多源融合评估 Prompt。"""
 
     # 数据源标记
-    has_fina = bool(fina_summary)
     has_star = bool(star_sentiment)
 
-    source_count = 1 + (1 if has_fina else 0) + (1 if has_star else 0)
-    source_desc = f"{source_count}源" + ("（技术面+基本面+情绪面）" if source_count == 3
-                                          else "（技术面+基本面）" if has_fina
-                                          else "（技术面+情绪面）" if has_star
-                                          else "（纯技术面）")
+    source_count = 1 + (1 if has_star else 0)
+    source_desc = f"{source_count}源" + ("（技术面+情绪面）" if has_star else "（纯技术面）")
 
     prompt = f"""你是 AlphaRadar 的 Master Agent（主智能体），负责融合{source_desc}信息进行交叉验证，输出最终交易决策。
 
 ## 核心原则
-- 技术面是交易的"安全垫"（权重60%），形态不过关则基础分不及格
-- 基本面/情绪面是"催化剂"（乘数权重40%），与技术面共振时给予高溢价
-- 交叉验证：如果技术面看多但基本面暴雷，必须降低置信度
+- 技术面是交易的"安全垫"（权重70%），形态不过关则基础分不及格
+- 情绪面是"催化剂"（乘数权重30%），与技术面共振时给予高溢价
+- 交叉验证：如果技术面看多但情绪面偏空，必须降低置信度
 
 ## 股票信息
 - 股票: {signal_row.get('name', '')} ({signal_row.get('ts_code', '')})
@@ -174,16 +111,10 @@ def build_master_prompt(
 - ATR系统: ATR5={signal_row.get('atr_5', 0):.3f} ATR20={signal_row.get('atr_20', 0):.3f} ATR60={signal_row.get('atr_60', 0):.3f}
 - 收盘强度: {signal_row.get('closing_range_pct', 0):.2f}% (>90% 光头大阳线，<60% 长上影抛压)"""
 
-    if has_fina:
-        prompt += f"""
-
-## [源2] 基本面财报数据
-{fina_summary}"""
-
     if has_star:
         prompt += f"""
 
-## [源{3 if has_fina else 2}] 私域情绪数据（知识星球纯文本）
+## [源2] 私域情绪数据（知识星球纯文本）
 以下是近期知识星球热议内容摘要：
 {star_sentiment[:800]}"""
 
@@ -191,7 +122,7 @@ def build_master_prompt(
 
 ## 输出要求
 严格按以下 JSON 格式返回，不要附加任何其他文字：
-{{"master_confidence": 85, "confidence_score": 78, "financial_alert": "研发费用同比+40%，存货周转正常", "private_sentiment": "星球热议该股订单超预期，发酵度中等", "ai_reason": "200字融合视角锐评...", "trade_plan": {{"entry": "等待回踩MA5再介入", "stop_loss_conservative": 16.85, "stop_loss_aggressive": 17.60, "target_1": 19.50, "risk_reward_ratio": "1:2.5"}}, "technical_commentary": "VCP形态紧凑，底部抬高确认，机构吸筹明显..."}}
+{{"master_confidence": 85, "confidence_score": 78, "private_sentiment": "星球热议该股订单超预期，发酵度中等", "ai_reason": "200字融合视角锐评...", "trade_plan": {{"entry": "等待回踩MA5再介入", "stop_loss_conservative": 16.85, "stop_loss_aggressive": 17.60, "target_1": 19.50, "risk_reward_ratio": "1:2.5"}}, "technical_commentary": "VCP形态紧凑，底部抬高确认，机构吸筹明显..."}}
 
 评分标准（0-100）：
 - 0-30: 信号质量差，多源矛盾或技术面破位
@@ -213,7 +144,6 @@ VCP 扣分参考：
 - (close - pivot_low) > 2 * ATR20：止损成本过高（-15分）
 
 注意事项：
-- financial_alert 只填异动，无异常填空字符串
 - private_sentiment 只填与该股相关的情绪，无相关内容填空字符串
 - ai_reason 必须融合所有可用数据源，200字以内
 - trade_plan.entry 给出明确操作指令
@@ -267,7 +197,6 @@ def _call_deepseek(prompt: str) -> dict:
             # 字段校验与默认值
             result.setdefault("master_confidence", 0)
             result.setdefault("confidence_score", 0)
-            result.setdefault("financial_alert", "")
             result.setdefault("private_sentiment", "")
             result.setdefault("ai_reason", "API返回格式异常")
             result.setdefault("trade_plan", {})
@@ -291,7 +220,7 @@ def _call_deepseek(prompt: str) -> dict:
             else:
                 return {
                     "master_confidence": 0, "confidence_score": 0,
-                    "financial_alert": "", "private_sentiment": "",
+                    "private_sentiment": "",
                     "ai_reason": f"ERROR: HTTP {e.code} {err_body}",
                 }
 
@@ -302,13 +231,13 @@ def _call_deepseek(prompt: str) -> dict:
             else:
                 return {
                     "master_confidence": 0, "confidence_score": 0,
-                    "financial_alert": "", "private_sentiment": "",
+                    "private_sentiment": "",
                     "ai_reason": f"ERROR: {e}",
                 }
 
     return {
         "master_confidence": 0, "confidence_score": 0,
-        "financial_alert": "", "private_sentiment": "",
+        "private_sentiment": "",
         "ai_reason": "ERROR: 未知错误",
     }
 
@@ -360,7 +289,6 @@ def _update_master_score(conn, date: str, ts_code: str, result: dict):
         """UPDATE signals SET
            confidence_score = ?,
            master_confidence = ?,
-           financial_alert = ?,
            private_sentiment = ?,
            ai_reason = ?,
            trade_plan = ?,
@@ -369,7 +297,6 @@ def _update_master_score(conn, date: str, ts_code: str, result: dict):
         (
             result.get("confidence_score", 0),
             result.get("master_confidence", 0),
-            result.get("financial_alert", ""),
             result.get("private_sentiment", ""),
             result.get("ai_reason", ""),
             trade_plan_str,
@@ -383,7 +310,6 @@ def _update_master_score(conn, date: str, ts_code: str, result: dict):
 def score_signals(
     date: str = None,
     dry_run: bool = False,
-    use_fina: bool = True,
     use_star: bool = True,
 ):
     """Master Agent 多源融合打分。
@@ -391,12 +317,11 @@ def score_signals(
     参数:
         date: 指定日期 (YYYYMMDD)，None 则处理所有未打分记录
         dry_run: 干跑模式，只打印 prompt 不调 API
-        use_fina: 是否加载财报数据
         use_star: 是否加载知识星球数据
     """
     if not dry_run and not DEEPSEEK_API_KEY:
         print("[ERROR] 未配置 DEEPSEEK_API_KEY")
-        print("  请在 alpha_radar_backend/config/.env 中添加：")
+        print("  请在 config/.env 中添加：")
         print("  DEEPSEEK_API_KEY=sk-xxxxxxxxxxxx")
         return
 
@@ -423,8 +348,6 @@ def score_signals(
 
         target = date or "所有日期"
         source_desc = "技术面"
-        if use_fina:
-            source_desc += "+基本面"
         if star_sentiment:
             source_desc += "+情绪面"
 
@@ -441,14 +364,8 @@ def score_signals(
             sig_date = sig["date"]
             pct = round(i / len(signals) * 100, 1)
 
-            # 加载财报数据（按需，每只股票独立拉取）
-            fina_summary = ""
-            if use_fina:
-                fina = _load_fina_data(ts_code)
-                fina_summary = _summarize_fina(fina)
-
             # 构建多源融合 Prompt
-            prompt = build_master_prompt(sig, fina_summary, star_sentiment)
+            prompt = build_master_prompt(sig, star_sentiment)
 
             if dry_run:
                 if i == 1:
@@ -534,7 +451,6 @@ def show_status():
 if __name__ == "__main__":
     args = sys.argv[1:]
 
-    use_fina = "--fina" in args     # 默认关闭，需显式传 --fina 才加载财报
     use_star = "--no-star" not in args
 
     if not args or "--help" in args or "-h" in args:
@@ -545,14 +461,14 @@ if __name__ == "__main__":
 
     elif "--all" in args:
         dry = "--dry" in args
-        score_signals(date=None, dry_run=dry, use_fina=use_fina, use_star=use_star)
+        score_signals(date=None, dry_run=dry, use_star=use_star)
 
     elif args[0].isdigit() and len(args[0]) == 8:
         dry = "--dry" in args
-        score_signals(date=args[0], dry_run=dry, use_fina=use_fina, use_star=use_star)
+        score_signals(date=args[0], dry_run=dry, use_star=use_star)
 
     else:
         print(f"未知参数: {args}")
-        print("用法: python master_agent.py 20260606 [--dry] [--no-fina] [--no-star]")
+        print("用法: python master_agent.py 20260606 [--dry] [--no-star]")
         print("      python master_agent.py --all")
         print("      python master_agent.py --status")

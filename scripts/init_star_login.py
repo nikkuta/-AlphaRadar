@@ -17,11 +17,11 @@ import json
 from pathlib import Path
 
 # ── 路径设置 ──────────────────────────────────────────────────────────────────
-_PROJECT_ROOT = Path(__file__).resolve().parent
-sys.path.insert(0, str(_PROJECT_ROOT / "alpha_radar_backend" / "src"))
-sys.path.insert(0, str(_PROJECT_ROOT / "alpha_radar_backend" / "config"))
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(_PROJECT_ROOT / "src"))
+sys.path.insert(0, str(_PROJECT_ROOT / "config"))
 
-from settings import STAR_CIRCLE_URL
+from config.settings import STAR_CIRCLE_URL
 
 # ── 常量 ──────────────────────────────────────────────────────────────────────
 CHROME_PROFILE_DIR = str(_PROJECT_ROOT / "cache" / "chrome_profile")

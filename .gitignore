@@ -12,17 +12,6 @@ __pycache__/
 .DS_Store
 
 # 本地 CSV 缓存（体积大、可随时重新拉取）
-# 含: stocks.csv, market_indicators.csv, sector_indicators.csv, stock_signals.csv
-alpha_radar_backend/cache/*.csv
-alpha_radar_backend/cache/daily/
-alpha_radar_backend/cache/daily_basic/
-alpha_radar_backend/cache/index_daily/
-alpha_radar_backend/cache/fina_indicator/
-alpha_radar_backend/cache/adj_factor/
-alpha_radar_backend/cache/news/
-alpha_radar_backend/cache/chrome_profile/
-
-# 根目录 Chrome Profile（知识星球爬虫浏览器缓存）
 cache/
 
 # CSV 导出文件

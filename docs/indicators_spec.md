@@ -21,7 +21,6 @@
 │                  主存储层（SQLite 单文件数据库）                  │
 │  cache/alpha_radar.db                                           │
 │    表: market_breadth   — 市场温度计（每天一行）                 │
-│    表: sector_strength  — 板块强度（每天每行业一行）              │
 │    表: signals          — 个股信号（只存命中股）                  │
 │    表: index_summary    — 指数摘要（每天每指数一行）              │
 │                                                                  │
@@ -81,45 +80,7 @@ SQLite 表 `market_breadth`（主存储） + CSV 导出功能（辅助查看）
 
 ---
 
-## 模块 B：板块强度（Sector Strength）
-
-### 目的
-按 `stock_basic.industry` 分组聚合，定位**关注方向**。
-
-### 指标定义
-
-| 字段 | 类型 | 公式 | 所需数据 |
-|---|---|---|---|
-| `date` | str | 交易日 | - |
-| `industry` | str | 行业名称（Tushare stock_basic.industry） | stock_basic |
-| `stock_count` | int | 该行业股票总数 | stock_basic |
-| `above_ma20_count` | int | 行业内 close > MA20 的股票数 | close |
-| `above_ma20_pct` | float | 占比 | - |
-| `new_high_100` | int | 行业内百日新高股票数 | high |
-| `new_high_250` | int | 行业内一年新高股票数 | high |
-| `avg_pct_chg_today` | float | 行业内当日 pct_chg 均值 | pct_chg |
-| `avg_return_20` | float | 行业内所有股票近20日 pct_chg 均值的均值 | pct_chg (需20天) |
-| `total_amount` | float | 行业内当日成交额合计（千元） | amount |
-
-### 排序参考
-
-- 按 `new_high_100` 降序 → **容量排名**（哪些板块新高股最多）
-- 按 `avg_return_20` 降序 → **强度排名**（哪些板块涨得最猛）
-- 容量与强度往往重合，重合的板块重点关注
-
-### 存储位置
-
-SQLite 表 `sector_strength`（主存储） + CSV 导出
-
-| 操作 | 命令 |
-|---|---|
-| 写入 | 每天 INSERT ~70 行（每行业一行） |
-| 查询最强板块 | `SELECT * FROM sector_strength WHERE date='20260606' ORDER BY new_high_100 DESC LIMIT 10` |
-| 导出 | `python export.py sector_strength --date 20260606` → CSV |
-
----
-
-## 模块 C：个股信号库（Stock Signals）
+## 模块 B：个股信号库（Stock Signals）
 
 ### 目的
 对全市场每只股票计算技术指标，**只存储当日通过策略筛选的命中股**。
@@ -224,7 +185,7 @@ SQLite 表 `signals`（主存储） + CSV 导出
 
 ---
 
-## 模块 D：大盘指数缓存（Index Daily）
+## 模块 C：大盘指数缓存（Index Daily）
 
 ### 目的
 存储主要指数日线数据，用于市场趋势判断和背离检测。
@@ -262,7 +223,7 @@ SQLite 表 `signals`（主存储） + CSV 导出
 
 ---
 
-## 模块 E：市值数据（Daily Basic）— 待接入
+## 模块 D：市值数据（Daily Basic）— 待接入
 
 ### 目的
 获取个股总市值、流通市值，用于流动性判断和市值风格分析。
@@ -307,24 +268,6 @@ CREATE TABLE IF NOT EXISTS market_breadth (
     flat_count       INTEGER,
     advance_ratio    REAL,
     avg_close        REAL
-);
-```
-
-### sector_strength 表
-
-```sql
-CREATE TABLE IF NOT EXISTS sector_strength (
-    date                TEXT,
-    industry            TEXT,
-    stock_count         INTEGER,
-    above_ma20_count    INTEGER,
-    above_ma20_pct      REAL,
-    new_high_100        INTEGER,
-    new_high_250        INTEGER,
-    avg_pct_chg_today   REAL,
-    avg_return_20       REAL,
-    total_amount        REAL,
-    PRIMARY KEY (date, industry)
 );
 ```
 
@@ -407,7 +350,6 @@ CREATE TABLE IF NOT EXISTS index_summary (
 CREATE INDEX IF NOT EXISTS idx_signals_date ON signals(date);
 CREATE INDEX IF NOT EXISTS idx_signals_code ON signals(ts_code);
 CREATE INDEX IF NOT EXISTS idx_signals_strategy ON signals(strategy);
-CREATE INDEX IF NOT EXISTS idx_sector_date ON sector_strength(date);
 CREATE INDEX IF NOT EXISTS idx_index_date ON index_summary(date);
 ```
 
@@ -437,10 +379,9 @@ def export_table(table_name, date=None, output_dir="exports/"):
 | **已完成** | 数据源 + CSV 缓存 | - | daily + stock_basic 缓存已就绪 |
 | **已完成** | MomentumCoarseFilter | - | 五道关卡粗筛已实现 |
 | **Phase 1** | SQLite 初始化 + 表创建 | 小 | 建库建表 + DB 模块封装 |
-| **Phase 1** | 模块 A: 市场温度计 | 中 | 全量扫描时顺带算，INSERT 到 SQLite |
-| **Phase 1** | 模块 B: 板块强度 | 小 | 按 industry 分组聚合 |
-| **Phase 1** | 模块 C: 信号库字段扩充 | 中 | signals 表加入均线/EMA/形态字段 |
-| **Phase 2** | 模块 D: 大盘指数 | 小 | get_index_data() + 8 指数缓存 |
+| **已完成** | 模块 A: 市场温度计 | - | 全量扫描时顺带算，INSERT 到 SQLite |
+| **Phase 1** | 模块 B: 信号库字段扩充 | 中 | signals 表加入均线/EMA/形态字段 |
+| **Phase 2** | 模块 C: 大盘指数 | 小 | get_index_data() + 8 指数缓存 |
 | **Phase 2** | CSV 导出工具 | 小 | export.py 命令行工具 |
 | **Phase 3** | 模块 E: 市值数据 | 中 | daily_basic 接口 + 缓存 |
 | **Phase 4** | 青山五阶段模式 | 大 | 五种 pattern 判定逻辑 |

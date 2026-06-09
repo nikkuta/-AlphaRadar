@@ -20,7 +20,7 @@ import tushare as ts
 import sys
 from pathlib import Path
 
-_CONFIG_DIR = Path(__file__).resolve().parent.parent / "config"
+_CONFIG_DIR = Path(__file__).resolve().parent.parent.parent / "config"
 if str(_CONFIG_DIR) not in sys.path:
     sys.path.insert(0, str(_CONFIG_DIR))
 
@@ -106,14 +106,6 @@ DAILY_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 # 大盘指数缓存目录
 INDEX_CACHE_DIR = CACHE_DIR / "index_daily"
 INDEX_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-
-# 市值基本面缓存目录
-DAILY_BASIC_CACHE_DIR = CACHE_DIR / "daily_basic"
-DAILY_BASIC_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-
-# 财务指标缓存目录
-FINA_CACHE_DIR = CACHE_DIR / "fina_indicator"
-FINA_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 # 核心指数
 INDEX_LIST = {
@@ -285,117 +277,6 @@ def fetch_all_indices(start_date: str, end_date: str) -> dict:
             print(f"  [FAIL] 无数据")
         time.sleep(0.3)  # 限流
     return results
-
-
-def get_daily_basic(
-    ts_code: str,
-    start_date: str,
-    end_date: str,
-) -> pd.DataFrame:
-    """
-    [FUTURE-USE] 获取单只股票每日基本面数据（市值、换手率、PE、PB）。
-    当前未被任何模块调用，保留供后续扩展使用。
-
-    缓存策略：
-      - 每只股票一个 CSV：cache/daily_basic/{ts_code}.csv
-      - 缓存命中 → 直接读取
-      - 缓存未命中 → 调 API 下载并缓存
-
-    字段：ts_code, trade_date, total_mv, circ_mv, turnover_rate, pe, pb
-    """
-    cache_file = DAILY_BASIC_CACHE_DIR / f"{ts_code}.csv"
-
-    # Step 1: 缓存命中
-    if cache_file.exists():
-        df = pd.read_csv(cache_file, dtype={"ts_code": str, "trade_date": str})
-        df = df[(df["trade_date"] >= start_date) & (df["trade_date"] <= end_date)]
-        df.reset_index(drop=True, inplace=True)
-        return df
-
-    # Step 2: API 调用
-    try:
-        df = pro.daily_basic(
-            ts_code=ts_code,
-            start_date=start_date,
-            end_date=end_date,
-            fields="ts_code,trade_date,total_mv,circ_mv,turnover_rate,pe,pb",
-        )
-    except Exception as e:
-        print(f"[ERROR] daily_basic({ts_code}) API 调用失败：{e}")
-        return pd.DataFrame()
-
-    if df is None or df.empty:
-        return pd.DataFrame()
-
-    # 时间正序
-    df.sort_values("trade_date", ascending=True, inplace=True)
-    df.reset_index(drop=True, inplace=True)
-
-    # 写入缓存
-    df.to_csv(cache_file, index=False, encoding="utf-8-sig")
-
-    return df
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-#  财务指标（fina_indicator）
-# ─────────────────────────────────────────────────────────────────────────────
-
-
-def get_fina_indicator(ts_code: str) -> dict:
-    """
-    获取单只股票最新一期财务指标（按需延迟加载）。
-
-    仅对命中信号的股票调用，不预加载全市场。
-
-    缓存策略：
-      - 每只股票一个 CSV：cache/fina_indicator/{ts_code}.csv
-      - 缓存命中 → 直接读取
-      - 缓存未命中 → 调 API 下载并缓存
-
-    返回:
-        dict — 包含关键财务指标，或 {"error": "..."}
-    """
-    cache_file = FINA_CACHE_DIR / f"{ts_code}.csv"
-
-    # Step 1: 缓存命中
-    if cache_file.exists():
-        try:
-            df = pd.read_csv(cache_file, dtype={"ts_code": str})
-            if df.empty:
-                return {"error": "cache empty"}
-            # 取最新一期
-            latest = df.iloc[0]
-            return latest.to_dict()
-        except Exception as e:
-            return {"error": str(e)}
-
-    # Step 2: API 调用
-    try:
-        df = pro.fina_indicator(
-            ts_code=ts_code,
-            fields=(
-                "ts_code,ann_date,end_date,"
-                "revenue_yoy,profit_yoy,roe,grossprofit_margin,"
-                "rd_exp,inv_turn,ar_turn,current_ratio,quick_ratio,"
-                "debt_to_assets,op_yoy"
-            ),
-        )
-    except Exception as e:
-        return {"error": f"API error: {e}"}
-
-    if df is None or df.empty:
-        return {"error": "no data"}
-
-    # 按报告期降序，取最新
-    df.sort_values("end_date", ascending=False, inplace=True)
-    df.reset_index(drop=True, inplace=True)
-
-    # 写入缓存（保存最近4期，供趋势分析）
-    df.head(4).to_csv(cache_file, index=False, encoding="utf-8-sig")
-
-    # 返回最新一期
-    return df.iloc[0].to_dict()
 
 
 # ─────────────────────────────────────────────────────────────────────────────

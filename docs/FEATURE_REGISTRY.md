@@ -7,7 +7,7 @@
 ## 一、核心筛选与信号生成
 
 ### 1.1 五道关卡动量粗筛
-**文件**: `alpha_radar_backend/src/strategies.py` → `momentum_screen()`
+**文件**: `src/engine/strategies.py` → `MomentumCoarseFilter.scan()`
 
 | 关卡 | 功能 | 状态 |
 |------|------|------|
@@ -22,7 +22,7 @@
 - 上影线阈值：< 30%（放宽至 30%）
 
 ### 1.2 技术指标计算
-**文件**: `alpha_radar_backend/src/indicators.py` → `compute_indicators()`
+**文件**: `src/engine/indicators.py` → `compute_indicators()`
 
 | 指标 | 字段名 | 说明 |
 |------|--------|------|
@@ -36,7 +36,7 @@
 | 波动收缩 | volatility_contraction | 振幅收缩标记 |
 
 ### 1.3 VCP 形态特征
-**文件**: `alpha_radar_backend/src/indicators.py` → `compute_vcp_features()`
+**文件**: `src/engine/feature_extractor.py` → `extract_vcp_features()`
 
 | 特征 | 字段名 | 含义 |
 |------|--------|------|
@@ -54,38 +54,19 @@
 
 ## 二、AI 打分系统
 
-### 2.1 简化版打分（技术面单项）
-**文件**: `ai_scorer.py`
-
-**输入**: signals 表基础字段
-**输出**: 
-- `confidence_score`: 0-100 分
-- `ai_reason`: 简短评价
-
-**用法**:
-```bash
-python ai_scorer.py 20260608           # 对指定日期打分
-python ai_scorer.py 20260608 --dry     # 干跑模式
-python ai_scorer.py --all              # 对所有未打分信号打分
-python ai_scorer.py --status           # 查看进度
-```
-
-**关键参数** (在 `_call_deepseek` 中):
-- `"thinking": {"type": "disabled"}` — 必须禁用 V4-Pro 思考模式
-- `"max_tokens": 200`
+### 2.1 简化版打分（技术面单项）— 已移除
+**文件**: `ai_scorer.py` — **已删除**，功能已被 `master_agent.py` 完全替代。
 
 ### 2.2 Master Agent 多源融合打分（完整版）
-**文件**: `master_agent.py`
+**文件**: `src/ai/master_agent.py`
 
 **输入源**:
 1. 技术面量化数据 (signals 表 — 必有)
-2. 基本面财报指标 (fina_indicator — 按需加载)
-3. 私域情绪数据 (知识星球纯文本 — 可选)
+2. 私域情绪数据 (知识星球纯文本 — 可选)
 
 **输出**:
 - `master_confidence`: Master Agent 综合置信度
 - `confidence_score`: 技术面单项分
-- `financial_alert`: 财报异动警报
 - `private_sentiment`: 私域情绪摘要
 - `ai_reason`: 200字融合视角锐评
 - `trade_plan`: 入场点、止损（保守/激进）、目标位、盈亏比
@@ -94,7 +75,6 @@ python ai_scorer.py --status           # 查看进度
 **用法**:
 ```bash
 python master_agent.py 20260608            # 完整打分
-python master_agent.py 20260608 --no-fina  # 跳过财报
 python master_agent.py 20260608 --no-star  # 跳过知识星球
 python master_agent.py 20260608 --dry      # 干跑模式
 ```
@@ -118,7 +98,7 @@ python master_agent.py 20260608 --dry      # 干跑模式
 ## 三、市场温度计
 
 ### 3.1 市场宽度计算
-**文件**: `alpha_radar_backend/src/market_breadth.py` → `compute_market_breadth()`
+**文件**: `src/engine/indicators.py` → `compute_market_breadth()`
 
 **核心指标**:
 - `count_250y`: 站上250日均线的股票数量
@@ -128,47 +108,43 @@ python master_agent.py 20260608 --dry      # 干跑模式
 
 **用法**:
 ```python
-from market_breadth import compute_market_breadth
-result = compute_market_breadth(target_date)
+from engine.indicators import compute_market_breadth
+result = compute_market_breadth(all_stock_data, target_date)
 ```
-
-### 3.2 板块强度排名
-**文件**: `alpha_radar_backend/src/sector_strength.py` → `compute_sector_strength()`
-
-**输出**: 申万二级行业强度排名（111个行业）
-- 涨幅、换手率、成交额、领涨股
-
-**存储**: `sector_strength` 表
 
 ---
 
 ## 四、大盘红绿灯
 
-**文件**: `alpha_radar_backend/src/market_radar.py`
+**文件**: `src/radar/market_radar.py`
 
 **核心逻辑**:
-1. 加载 9 大核心指数数据
-2. 计算 MA20 方向（上涨/下跌）
-3. 结合 count_250y 判断市场状态
+1. 加载 10 大核心指数数据
+2. 计算 MA20/MA60 方向（上涨/下跌）
+3. 结合 count_250y 和 width_50 判断市场状态
 4. 输出红绿灯（绿/黄/红）+ 仓位建议
+5. 风格 Delta（科创创业50 vs 国证2000）
 
 **状态机**:
-| 状态 | MA20方向 | count_250y | 信号 | 仓位 |
-|------|----------|------------|------|------|
-| 全面牛市 | 上涨 | >60% | 🟢 GREEN | 80-100% |
-| 结构行情 | 上涨 | 30-60% | 🟡 YELLOW | 50-80% |
-| 全面退潮 | 下跌 | <30% | 🔴 RED | 0-20% |
+| 状态 | MA20方向 | MA60方向 | count_250y | 信号 | 仓位 |
+|------|----------|----------|------------|------|------|
+| 共振向上 | 上涨 | 上涨 | >MA10 | 🟢 GREEN | 100% |
+| 良性轮动 | 上涨 | 上涨 | ≤MA10 | 🟢 GREEN | 50% |
+| 恶性背离 | 上涨 | — | 暴跌 | 🟡 YELLOW | 30% |
+| 局部抱团 | 平 | — | >300 | 🟡 YELLOW | 30% |
+| 全面退潮 | 下跌 | — | <200 | 🟡 YELLOW | 0% |
+| 关停交易 | 下跌 | 下跌 | <100 | 🔴 RED | 0% |
 
 **用法**:
 ```bash
-python alpha_radar_backend/src/market_radar.py 20260608
+python src/radar/market_radar.py 20260608
 ```
 
 ---
 
 ## 五、风格偏好分析（Style Delta）
 
-**文件**: `alpha_radar_backend/src/market_radar.py` → `_compute_style_delta()`
+**文件**: `src/radar/market_radar.py` → `compute_style_delta()`
 
 **核心逻辑**:
 - 科创创业50 vs 国证2000 的相对强弱
@@ -177,14 +153,14 @@ python alpha_radar_backend/src/market_radar.py 20260608
 - Delta 在 ±0.05：均衡风格
 
 **指数配置**:
-- 科创创业50: `000688.SH`
-- 国证2000: `399005.SZ`
+- 科创创业50: `931643.CSI`
+- 国证2000: `399303.SZ`
 
 ---
 
 ## 六、主线雷达（TOP100 + AI 聚类）
 
-**文件**: `alpha_radar_backend/src/theme_radar.py`
+**文件**: `src/radar/theme_radar.py`
 
 **功能**:
 1. 提取当日成交额 TOP100 股票
@@ -209,14 +185,14 @@ python alpha_radar_backend/src/market_radar.py 20260608
 
 **用法**:
 ```bash
-python alpha_radar_backend/src/theme_radar.py 20260608
+python src/radar/theme_radar.py 20260608
 ```
 
 ---
 
 ## 七、知识星球爬虫
 
-**文件**: `alpha_radar_backend/src/star_scraper.py`
+**文件**: `src/crawlers/star_scraper.py`
 
 **功能**:
 - 使用 DrissionPage 接管 Chrome 浏览器
@@ -231,10 +207,10 @@ python alpha_radar_backend/src/theme_radar.py 20260608
 
 **用法**:
 ```bash
-python alpha_radar_backend/src/star_scraper.py                  # 抓取今天
-python alpha_radar_backend/src/star_scraper.py 20260607         # 指定日期
-python alpha_radar_backend/src/star_scraper.py --since 24       # 回溯24h
-python alpha_radar_backend/src/star_scraper.py --since 48       # 回溯48h
+python src/crawlers/star_scraper.py                  # 抓取今天
+python src/crawlers/star_scraper.py 20260607         # 指定日期
+python src/crawlers/star_scraper.py --since 24       # 回溯24h
+python src/crawlers/star_scraper.py --since 48       # 回溯48h
 ```
 
 **存储**:
@@ -246,12 +222,11 @@ python alpha_radar_backend/src/star_scraper.py --since 48       # 回溯48h
 ## 八、数据源与缓存
 
 ### 8.1 Tushare 日线数据
-**文件**: `alpha_radar_backend/src/data_fetcher.py`
+**文件**: `src/core/data_fetcher.py`
 
 **接口**:
 - `daily`: 日线行情（2000积分，200次/分钟）
 - `stock_basic`: 股票列表（限流1次/小时）
-- `fina_indicator`: 财务指标（按需加载）
 - `index_daily`: 指数日线
 
 **缓存策略**:
@@ -259,34 +234,28 @@ python alpha_radar_backend/src/star_scraper.py --since 48       # 回溯48h
 - 17:00 后强制重跑（数据更新）
 - 增量更新：只拉取缺失日期
 
-### 8.2 AKShare 新闻数据
-**文件**: `alpha_radar_backend/src/data_fetcher.py` → `get_news_sentiment()`
-
-**功能**:
-- 抓取东方财富/同花顺新闻
-- 情绪分析（正面/负面/中性）
-- 容错降级（服务不可用时返回空）
+### 8.2 新闻数据
+**文件**: 已移除 — 新闻数据通过知识星球爬虫 (`src/crawlers/star_scraper.py`) 获取。
 
 ---
 
 ## 九、存储与同步
 
 ### 9.1 SQLite 主存储
-**文件**: `alpha_radar_backend/cache/alpha_radar.db`
+**文件**: `cache/alpha_radar.db`
 
 **核心表**:
 | 表名 | 说明 | 关键字段 |
 |------|------|----------|
 | signals | 突破信号 | date, ts_code, confidence_score, ai_reason, trade_plan |
 | market_breadth | 市场宽度 | date, count_250y, width_50 |
-| sector_strength | 板块强度 | date, industry, pct_chg |
 | index_summary | 指数摘要 | date, ts_code, close, pct_chg |
 | market_macro_daily | 红绿灯 | date, traffic_light, position_advice |
 | top_100_history | TOP100历史 | date, ts_code, rank, amount |
 | ai_radar_reports | AI聚类报告 | date, report_json |
 
 ### 9.2 Supabase 云端同步
-**文件**: `sync_to_supabase.py`
+**文件**: `scripts/sync_to_supabase.py`
 
 **功能**:
 - 本地 SQLite → Supabase PostgreSQL 同步
@@ -295,9 +264,9 @@ python alpha_radar_backend/src/star_scraper.py --since 48       # 回溯48h
 
 **用法**:
 ```bash
-python sync_to_supabase.py              # 同步全部表
-python sync_to_supabase.py signals      # 只同步 signals
-python sync_to_supabase.py --check      # 检查差异
+python scripts/sync_to_supabase.py              # 同步全部表
+python scripts/sync_to_supabase.py signals      # 只同步 signals
+python scripts/sync_to_supabase.py --check      # 检查差异
 ```
 
 ---
@@ -305,22 +274,22 @@ python sync_to_supabase.py --check      # 检查差异
 ## 十、管线入口
 
 ### 10.1 scan_market.py（核心管线）
-**文件**: `scan_market.py`
+**文件**: `scripts/scan_market.py`
 
 **执行流程**:
 1. 拉取全市场日线数据
 2. 计算技术指标
 3. 五道关卡筛选
-4. 计算市场宽度/板块强度
+4. 计算市场宽度
 5. 写入 signals 表 + snapshot_today.csv
 
 **用法**:
 ```bash
-python scan_market.py 20260608
+python scripts/scan_market.py 20260608
 ```
 
 ### 10.2 pipeline.py（完整流水线）
-**文件**: `pipeline.py`
+**文件**: `scripts/pipeline.py`
 
 **执行流程**:
 1. scan_market.py（筛选）
@@ -330,7 +299,7 @@ python scan_market.py 20260608
 
 **用法**:
 ```bash
-python pipeline.py 20260608
+python scripts/pipeline.py 20260608
 ```
 
 ---
@@ -338,7 +307,7 @@ python pipeline.py 20260608
 ## 十一、配置文件
 
 ### 11.1 环境变量
-**文件**: `alpha_radar_backend/config/.env`
+**文件**: `config/.env`
 
 | 变量 | 说明 |
 |------|------|
@@ -351,19 +320,21 @@ python pipeline.py 20260608
 | STAR_CIRCLE_URL | 知识星球圈子 URL |
 
 ### 11.2 核心指数配置
-**文件**: `alpha_radar_backend/config/settings.py`
+**文件**: `config/settings.py` 与 `src/core/data_fetcher.py`
 
 ```python
-CORE_INDICES = {
+# data_fetcher.py 中的 INDEX_LIST:
+INDEX_LIST = {
     "000001.SH": "上证指数",
     "399001.SZ": "深证成指",
     "399006.SZ": "创业板指",
     "000688.SH": "科创50",
-    "000016.SH": "上证50",
-    "000905.SH": "中证500",
+    "931643.CSI": "科创创业50",
     "000300.SH": "沪深300",
-    "399005.SZ": "国证2000",
+    "000905.SH": "中证500",
+    "000985.CSI": "中证全指",
     "000852.SH": "中证1000",
+    "399303.SZ": "国证2000",
 }
 ```
 
@@ -382,7 +353,6 @@ CORE_INDICES = {
 **常见陷阱**：
 - DeepSeek V4-Pro 必须加 `"thinking": {"type": "disabled"}`
 - PowerShell 中 git 命令需用完整路径 `& "C:\Program Files\Git\bin\git.exe"`
-- AkShare 成交额单位需归一化（元→千元）
 - Supabase 同步前需确保表结构一致
 
 ---
@@ -391,17 +361,23 @@ CORE_INDICES = {
 
 | 文件 | 功能 | 状态 |
 |------|------|------|
-| `scan_market.py` | 核心管线入口 | ✅ |
-| `ai_scorer.py` | 简化版AI打分 | ✅ |
-| `master_agent.py` | 多源融合AI打分 | ✅ |
-| `theme_radar.py` | 主线雷达 | ✅ |
-| `market_radar.py` | 大盘红绿灯 | ✅ |
-| `star_scraper.py` | 知识星球爬虫 | ✅ |
-| `sync_to_supabase.py` | 云同步 | ✅ |
-| `pipeline.py` | 完整流水线 | ✅ |
-| `strategies.py` | 筛选策略 | ✅ |
-| `indicators.py` | 技术指标 | ✅ |
-| `market_breadth.py` | 市场宽度 | ✅ |
-| `sector_strength.py` | 板块强度 | ✅ |
-| `data_fetcher.py` | 数据源 | ✅ |
-| `db.py` | 数据库连接 | ✅ |
+| `scripts/scan_market.py` | 核心管线入口 | ✅ |
+| `scripts/pipeline.py` | 完整流水线 | ✅ |
+| `scripts/export.py` | CSV导出工具 | ✅ |
+| `scripts/sync_to_supabase.py` | 云同步 | ✅ |
+| `scripts/compute_historical_breadth.py` | 历史宽度计算 | ✅ |
+| `scripts/init_star_login.py` | 知识星球登录 | ✅ |
+| `src/ai/master_agent.py` | 多源融合AI打分 | ✅ |
+| `src/radar/market_radar.py` | 大盘红绿灯 | ✅ |
+| `src/radar/theme_radar.py` | 主线雷达 | ✅ |
+| `src/engine/strategies.py` | 筛选策略 | ✅ |
+| `src/engine/indicators.py` | 技术指标+市场宽度 | ✅ |
+| `src/engine/feature_extractor.py` | VCP形态特征 | ✅ |
+| `src/core/data_fetcher.py` | 数据源 | ✅ |
+| `src/core/db.py` | 数据库连接 | ✅ |
+| `src/crawlers/star_scraper.py` | 知识星球爬虫 | ✅ |
+| `config/settings.py` | 全局配置 | ✅ |
+| `config/.env` | 环境变量 | ✅ |
+| ~~`ai_scorer.py`~~ | ~~简化版AI打分~~ | ❌ 已移除 |
+| ~~`src/patterns.py`~~ | ~~青山五阶段~~ | ❌ 已移除 |
+| ~~`alpha_radar_backend/`~~ | ~~旧后端目录~~ | ❌ 已重构 |

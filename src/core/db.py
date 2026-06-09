@@ -15,7 +15,7 @@ import sqlite3
 from pathlib import Path
 
 # ── 数据库路径 ──────────────────────────────────────────────────────────────────
-_DB_DIR = Path(__file__).resolve().parent.parent / "cache"
+_DB_DIR = Path(__file__).resolve().parent.parent.parent / "cache"
 _DB_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = _DB_DIR / "alpha_radar.db"
 
@@ -24,33 +24,11 @@ DB_PATH = _DB_DIR / "alpha_radar.db"
 _SQL_MARKET_BREADTH = """
 CREATE TABLE IF NOT EXISTS market_breadth (
     date             TEXT PRIMARY KEY,
-    valid_count      INTEGER,
-    above_ma20_count INTEGER,
-    above_ma20_pct   REAL,
-    new_high_100     INTEGER,
     advance_count    INTEGER,
     decline_count    INTEGER,
-    flat_count       INTEGER,
     advance_ratio    REAL,
-    avg_close        REAL,
     width_50         REAL,
     count_250y       INTEGER
-);
-"""
-
-_SQL_SECTOR_STRENGTH = """
-CREATE TABLE IF NOT EXISTS sector_strength (
-    date                TEXT,
-    industry            TEXT,
-    stock_count         INTEGER,
-    above_ma20_count    INTEGER,
-    above_ma20_pct      REAL,
-    new_high_100        INTEGER,
-    new_high_250        INTEGER,
-    avg_pct_chg_today   REAL,
-    avg_return_20       REAL,
-    total_amount        REAL,
-    PRIMARY KEY (date, industry)
 );
 """
 
@@ -72,8 +50,6 @@ CREATE TABLE IF NOT EXISTS signals (
     ma20                    REAL,
     ma60                    REAL,
     vol_ma5                 REAL,
-    vol_ma10                REAL,
-    vol_ma20                REAL,
     ema5                    REAL,
     ema13                   REAL,
     bias_ema5               REAL,
@@ -93,7 +69,6 @@ CREATE TABLE IF NOT EXISTS signals (
     pattern_stage           TEXT,
     confidence_score        REAL DEFAULT 0,
     ai_reason               TEXT DEFAULT '',
-    financial_alert         TEXT DEFAULT '',
     private_sentiment       TEXT DEFAULT '',
     master_confidence       REAL DEFAULT 0,
     is_hidden               INTEGER DEFAULT 0,
@@ -128,7 +103,6 @@ CREATE TABLE IF NOT EXISTS index_summary (
     amount      REAL,
     pct_chg     REAL,
     ma5         REAL,
-    ma13        REAL,
     ema5        REAL,
     ema13       REAL,
     PRIMARY KEY (date, ts_code)
@@ -187,7 +161,6 @@ _SQL_INDEXES = """
 CREATE INDEX IF NOT EXISTS idx_signals_date ON signals(date);
 CREATE INDEX IF NOT EXISTS idx_signals_code ON signals(ts_code);
 CREATE INDEX IF NOT EXISTS idx_signals_strategy ON signals(strategy);
-CREATE INDEX IF NOT EXISTS idx_sector_date ON sector_strength(date);
 CREATE INDEX IF NOT EXISTS idx_index_date ON index_summary(date);
 CREATE INDEX IF NOT EXISTS idx_top100_date ON top_100_history(date);
 CREATE INDEX IF NOT EXISTS idx_top100_code ON top_100_history(ts_code);
@@ -212,7 +185,6 @@ def init_db():
     try:
         conn.executescript(
             _SQL_MARKET_BREADTH
-            + _SQL_SECTOR_STRENGTH
             + _SQL_SIGNALS
             + _SQL_INDEX_SUMMARY
             + _SQL_MARKET_MACRO_DAILY
@@ -230,7 +202,6 @@ def init_db():
         # ── 迁移: signals 表 V2.0 预留字段 ──
         cols_signals = [r[1] for r in conn.execute("PRAGMA table_info(signals)").fetchall()]
         for col, default in [
-            ("financial_alert", "''"),
             ("private_sentiment", "''"),
             ("master_confidence", "0"),
             ("is_hidden", "0"),
@@ -265,26 +236,18 @@ def upsert_market_breadth(conn: sqlite3.Connection, row: dict):
     conn.execute(
         """
         INSERT INTO market_breadth (
-            date, valid_count, above_ma20_count, above_ma20_pct,
-            new_high_100,
-            advance_count, decline_count, flat_count, advance_ratio, avg_close,
+            date,
+            advance_count, decline_count, advance_ratio,
             width_50, count_250y
         ) VALUES (
-            :date, :valid_count, :above_ma20_count, :above_ma20_pct,
-            :new_high_100,
-            :advance_count, :decline_count, :flat_count, :advance_ratio, :avg_close,
+            :date,
+            :advance_count, :decline_count, :advance_ratio,
             :width_50, :count_250y
         )
         ON CONFLICT(date) DO UPDATE SET
-            valid_count      = excluded.valid_count,
-            above_ma20_count = excluded.above_ma20_count,
-            above_ma20_pct   = excluded.above_ma20_pct,
-            new_high_100     = excluded.new_high_100,
             advance_count    = excluded.advance_count,
             decline_count    = excluded.decline_count,
-            flat_count       = excluded.flat_count,
             advance_ratio    = excluded.advance_ratio,
-            avg_close        = excluded.avg_close,
             width_50         = excluded.width_50,
             count_250y       = excluded.count_250y
         """,
@@ -292,38 +255,10 @@ def upsert_market_breadth(conn: sqlite3.Connection, row: dict):
     )
 
 
-def upsert_sector_strength(conn: sqlite3.Connection, rows: list):
-    """批量插入/更新板块强度（每天多行，按 date+industry 复合主键 UPSERT）。"""
-    conn.executemany(
-        """
-        INSERT INTO sector_strength (
-            date, industry, stock_count, above_ma20_count, above_ma20_pct,
-            new_high_100, new_high_250, avg_pct_chg_today, avg_return_20,
-            total_amount
-        ) VALUES (
-            :date, :industry, :stock_count, :above_ma20_count, :above_ma20_pct,
-            :new_high_100, :new_high_250, :avg_pct_chg_today, :avg_return_20,
-            :total_amount
-        )
-        ON CONFLICT(date, industry) DO UPDATE SET
-            stock_count       = excluded.stock_count,
-            above_ma20_count  = excluded.above_ma20_count,
-            above_ma20_pct    = excluded.above_ma20_pct,
-            new_high_100      = excluded.new_high_100,
-            new_high_250      = excluded.new_high_250,
-            avg_pct_chg_today = excluded.avg_pct_chg_today,
-            avg_return_20     = excluded.avg_return_20,
-            total_amount      = excluded.total_amount
-        """,
-        rows,
-    )
-
-
 def upsert_signals(conn: sqlite3.Connection, rows: list):
     """批量插入/更新个股信号（按 date+ts_code 复合主键 UPSERT）。"""
     # 确保每行都有新字段默认值
     for row in rows:
-        row.setdefault("financial_alert", "")
         row.setdefault("private_sentiment", "")
         row.setdefault("master_confidence", 0)
         row.setdefault("is_hidden", 0)
@@ -344,14 +279,14 @@ def upsert_signals(conn: sqlite3.Connection, rows: list):
         INSERT INTO signals (
             date, ts_code, name, industry,
             open, high, low, close, vol, amount, pct_chg,
-            ma5, ma10, ma20, ma60, vol_ma5, vol_ma10, vol_ma20,
+            ma5, ma10, ma20, ma60, vol_ma5,
             ema5, ema13, bias_ema5, bias_ema13,
             vol_ratio, rs_rating,
             body, upper_shadow, lower_shadow, amplitude,
             is_doji, is_yang_doji, is_big_yang, is_limit_up,
             volatility_contraction,
             strategy, pattern_stage, confidence_score, ai_reason,
-            financial_alert, private_sentiment, master_confidence, is_hidden,
+            private_sentiment, master_confidence, is_hidden,
             compression_ratio, wyckoff_ratio, is_higher_lows, vol_dry_up_days,
             base_high_resistance, base_max_depth_pct, pivot_low,
             atr_5, atr_20, atr_60, closing_range_pct,
@@ -359,14 +294,14 @@ def upsert_signals(conn: sqlite3.Connection, rows: list):
         ) VALUES (
             :date, :ts_code, :name, :industry,
             :open, :high, :low, :close, :vol, :amount, :pct_chg,
-            :ma5, :ma10, :ma20, :ma60, :vol_ma5, :vol_ma10, :vol_ma20,
+            :ma5, :ma10, :ma20, :ma60, :vol_ma5,
             :ema5, :ema13, :bias_ema5, :bias_ema13,
             :vol_ratio, :rs_rating,
             :body, :upper_shadow, :lower_shadow, :amplitude,
             :is_doji, :is_yang_doji, :is_big_yang, :is_limit_up,
             :volatility_contraction,
             :strategy, :pattern_stage, :confidence_score, :ai_reason,
-            :financial_alert, :private_sentiment, :master_confidence, :is_hidden,
+            :private_sentiment, :master_confidence, :is_hidden,
             :compression_ratio, :wyckoff_ratio, :is_higher_lows, :vol_dry_up_days,
             :base_high_resistance, :base_max_depth_pct, :pivot_low,
             :atr_5, :atr_20, :atr_60, :closing_range_pct,
@@ -378,7 +313,7 @@ def upsert_signals(conn: sqlite3.Connection, rows: list):
             close=excluded.close, vol=excluded.vol, amount=excluded.amount,
             pct_chg=excluded.pct_chg,
             ma5=excluded.ma5, ma10=excluded.ma10, ma20=excluded.ma20, ma60=excluded.ma60,
-            vol_ma5=excluded.vol_ma5, vol_ma10=excluded.vol_ma10, vol_ma20=excluded.vol_ma20,
+            vol_ma5=excluded.vol_ma5,
             ema5=excluded.ema5, ema13=excluded.ema13,
             bias_ema5=excluded.bias_ema5, bias_ema13=excluded.bias_ema13,
             vol_ratio=excluded.vol_ratio, rs_rating=excluded.rs_rating,
@@ -389,7 +324,6 @@ def upsert_signals(conn: sqlite3.Connection, rows: list):
             volatility_contraction=excluded.volatility_contraction,
             strategy=excluded.strategy, pattern_stage=excluded.pattern_stage,
             confidence_score=excluded.confidence_score, ai_reason=excluded.ai_reason,
-            financial_alert=excluded.financial_alert,
             private_sentiment=excluded.private_sentiment,
             master_confidence=excluded.master_confidence,
             is_hidden=excluded.is_hidden,
@@ -415,16 +349,16 @@ def upsert_index_summary(conn: sqlite3.Connection, rows: list):
         """
         INSERT INTO index_summary (
             date, ts_code, name, open, high, low, close, vol, amount,
-            pct_chg, ma5, ma13, ema5, ema13
+            pct_chg, ma5, ema5, ema13
         ) VALUES (
             :date, :ts_code, :name, :open, :high, :low, :close, :vol, :amount,
-            :pct_chg, :ma5, :ma13, :ema5, :ema13
+            :pct_chg, :ma5, :ema5, :ema13
         )
         ON CONFLICT(date, ts_code) DO UPDATE SET
             name=excluded.name, open=excluded.open, high=excluded.high,
             low=excluded.low, close=excluded.close, vol=excluded.vol,
             amount=excluded.amount, pct_chg=excluded.pct_chg,
-            ma5=excluded.ma5, ma13=excluded.ma13, ema5=excluded.ema5,
+            ma5=excluded.ma5, ema5=excluded.ema5,
             ema13=excluded.ema13
         """,
         rows,
@@ -508,39 +442,6 @@ def upsert_ai_radar_reports(conn: sqlite3.Connection, row: dict):
         """,
         row,
     )
-
-
-# ── CSV 导出 ────────────────────────────────────────────────────────────────────
-
-
-def export_table_csv(
-    table_name: str,
-    date: str = None,
-    output_dir: str = "exports",
-):
-    """将指定表导出为 CSV 文件。"""
-    import pandas as pd
-
-    out_dir = Path(output_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-
-    conn = get_connection()
-    try:
-        query = f"SELECT * FROM {table_name}"
-        params = []
-        if date:
-            query += " WHERE date = ?"
-            params.append(date)
-        query += " ORDER BY date DESC"
-        df = pd.read_sql(query, conn, params=params)
-    finally:
-        conn.close()
-
-    suffix = date or "all"
-    path = out_dir / f"{table_name}_{suffix}.csv"
-    df.to_csv(path, index=False, encoding="utf-8-sig")
-    print(f"[EXPORT] {table_name} -> {path} ({len(df)} rows)")
-    return path
 
 
 # ── 快速验证 ────────────────────────────────────────────────────────────────────

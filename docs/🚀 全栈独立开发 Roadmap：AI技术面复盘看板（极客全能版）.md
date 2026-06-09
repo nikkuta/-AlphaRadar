@@ -24,7 +24,7 @@
         
 - [ ] **动作 1.2：跑通第一行官方金融数据**
     
-    - 找 2 号 Gem 要指令，让 Trae 用 Python 安装 `AkShare` 库。
+    - 找 2 号 Gem 要指令，让 Trae 用 Python 安装 `Tushare` 库。
         
     - 写一个极简脚本：输入 `000001`（平安银行），在终端成功打印出近 100 天的开盘/收盘价与成交量。
         
@@ -45,7 +45,7 @@
     
     - 让 Trae 编写 Python 脚本遍历 A 股，用上述公式 + RS（相对强度）筛选出 ~20 只底层标的。
         
-    - **（全能版新增）：** 接入 `Tushare` 抓取这 20 只股票的最新结构化财报指标；利用 `AkShare` 抓取今日大盘板块异动和核心财经头条。
+    - **（全能版新增）：** 接入 `Tushare` 抓取这 20 只股票的最新结构化数据与核心板块行情。
         
 - [ ] **动作 2.3：肉眼对账与参数调优**
     
@@ -62,7 +62,7 @@
 
 - [ ] **动作 3.1：配置云端数据库 (为 V2.0 预留接口)**
     
-    - 注册 Supabase。建立数据表，新增极客字段：`financial_alert` (财报异常警报), `private_sentiment` (私域纯文本情绪), `master_confidence` (置信度打分), `is_hidden` (默认设为 false)。
+    - 注册 Supabase。建立数据表，新增极客字段：`private_sentiment` (私域纯文本情绪), `master_confidence` (置信度打分), `is_hidden` (默认设为 false)。
         
 - [ ] **动作 3.2：搭建“游击队”爬虫（DrissionPage）**
     

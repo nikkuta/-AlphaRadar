@@ -22,19 +22,19 @@ from pathlib import Path
 from datetime import datetime
 
 # ── 路径设置 ──────────────────────────────────────────────────────────────────
-_PROJECT_ROOT = Path(__file__).resolve().parent
-_SRC_DIR = str(_PROJECT_ROOT / "alpha_radar_backend" / "src")
-_CONFIG_DIR = str(_PROJECT_ROOT / "alpha_radar_backend" / "config")
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+_SRC_DIR = str(_PROJECT_ROOT / "src")
+_CONFIG_DIR = str(_PROJECT_ROOT / "config")
 for _p in [_SRC_DIR, _CONFIG_DIR]:
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
 import pandas as pd
-from db import get_connection, DB_PATH
-from settings import SUPABASE_URL, SUPABASE_KEY, NEWS_CACHE_DIR
+from core.db import get_connection, DB_PATH
+from config.settings import SUPABASE_URL, SUPABASE_KEY, NEWS_CACHE_DIR
 
 # ── 可同步的表 ─────────────────────────────────────────────────────────────────
-TABLES = ["signals", "market_breadth", "sector_strength", "index_summary", "star_posts",
+TABLES = ["signals", "market_breadth", "index_summary", "star_posts",
           "market_macro_daily", "top_100_history", "ai_radar_reports"]
 
 # 知识星球全量帖子 JSON 路径
@@ -52,7 +52,7 @@ def get_supabase_client():
     """初始化 Supabase 客户端。"""
     if not SUPABASE_URL or not SUPABASE_KEY:
         print("[ERROR] Supabase 未配置")
-        print("  请在 alpha_radar_backend/config/.env 中设置：")
+        print("  请在 config/.env 中设置：")
         print("    SUPABASE_URL=https://your-project.supabase.co")
         print("    SUPABASE_KEY=eyJhbGciOiJIUzI1NiIs...")
         return None

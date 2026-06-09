@@ -15,7 +15,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 # ── 定位并加载 .env 文件 ──────────────────────────────────────────────────────
-# .env 与本文件 (settings.py) 位于同一目录：alpha_radar_backend/config/
+# .env 与本文件 (settings.py) 位于同一目录：config/
 _ENV_PATH = Path(__file__).resolve().parent / ".env"
 
 if not _ENV_PATH.exists():
@@ -39,7 +39,7 @@ def _require_env(key: str, hint: str = "") -> str:
     if not value:
         raise EnvironmentError(
             f"[配置缺失] 环境变量 '{key}' 未设置或为空。\n"
-            f"  → 请在 alpha_radar_backend/config/.env 中填入有效值。\n"
+            f"  → 请在 config/.env 中填入有效值。\n"
             f"  → 提示：{hint}"
         )
     return value
@@ -69,7 +69,7 @@ STAR_CIRCLE_URL: str = os.getenv("STAR_CIRCLE_URL", "").strip()
 
 # ── 路径配置 ────────────────────────────────────────────────────────────────────
 
-# 项目根目录（alpha_radar_backend/）
+# 项目根目录
 BACKEND_ROOT: Path = Path(__file__).resolve().parent.parent
 
 # 本地 CSV 缓存目录
