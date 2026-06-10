@@ -10,8 +10,11 @@ tushare>=1.4.0
 # ── 环境变量加载 (.env 文件) ──
 python-dotenv>=1.0.0
 
+# ── HTTP 客户端 (飞书爬虫 + 通用 API 调用) ──
+requests>=2.31.0
+
 # ── Supabase 云数据库 SDK (阶段三: 数据同步) ──
 supabase>=2.0.0
 
-# ── 知识星球爬虫 (阶段三: DrissionPage 浏览器自动化) ──
-DrissionPage>=4.0.0
+# ── 已废弃依赖 ──
+# DrissionPage — 知识星球爬虫已废弃，飞书爬虫改用 requests + python-dotenv

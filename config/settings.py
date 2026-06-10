@@ -60,12 +60,14 @@ DEEPSEEK_BASE_URL: str = os.getenv(
 ).strip()
 DEEPSEEK_MODEL: str = os.getenv("DEEPSEEK_MODEL", "deepseek-chat").strip()
 
+# DeepSeek Embedding 模型 (主线匹配用)
+DEEPSEEK_EMBEDDING_MODEL: str = os.getenv(
+    "DEEPSEEK_EMBEDDING_MODEL", "deepseek-chat"
+).strip()
+
 # Supabase 云数据库配置（阶段三：数据同步 + 前端读取）
 SUPABASE_URL: str = os.getenv("SUPABASE_URL", "").strip()
 SUPABASE_KEY: str = os.getenv("SUPABASE_KEY", "").strip()
-
-# 知识星球爬虫配置（阶段三：私域数据抓取）
-STAR_CIRCLE_URL: str = os.getenv("STAR_CIRCLE_URL", "").strip()
 
 # ── 路径配置 ────────────────────────────────────────────────────────────────────
 
@@ -81,3 +83,6 @@ CACHE_DIR.mkdir(parents=True, exist_ok=True)
 # 新闻/情绪缓存目录
 NEWS_CACHE_DIR: Path = CACHE_DIR / "news"
 NEWS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+
+# 飞书爬虫目录（feishu_spider/ 自包含模块，凭证在 feishu_spider/.env 中）
+FEISHU_SPIDER_DIR: Path = BACKEND_ROOT / "feishu_spider"

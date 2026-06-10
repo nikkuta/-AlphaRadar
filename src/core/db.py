@@ -55,7 +55,7 @@ CREATE TABLE IF NOT EXISTS signals (
     bias_ema5               REAL,
     bias_ema13              REAL,
     vol_ratio               REAL,
-    rs_rating               REAL,
+    rs_strength             REAL,
     body                    REAL,
     upper_shadow            REAL,
     lower_shadow            REAL,
@@ -86,6 +86,9 @@ CREATE TABLE IF NOT EXISTS signals (
     closing_range_pct       REAL DEFAULT 0,
     trade_plan              TEXT DEFAULT '{}',
     technical_commentary    TEXT DEFAULT '',
+    -- V3.0 三维打分
+    scoring_json            TEXT DEFAULT '{}',
+    total_score             REAL DEFAULT 0,
     PRIMARY KEY (date, ts_code)
 );
 """
@@ -157,6 +160,32 @@ CREATE TABLE IF NOT EXISTS ai_radar_reports (
 );
 """
 
+_SQL_DAILY_INDICATORS = """
+CREATE TABLE IF NOT EXISTS daily_indicators (
+    date        TEXT NOT NULL,
+    ts_code     TEXT NOT NULL,
+    open        REAL,
+    high        REAL,
+    low         REAL,
+    close       REAL,
+    vol         REAL,
+    vol_ma5     REAL,
+    ma5         REAL,
+    ma10        REAL,
+    ma20        REAL,
+    PRIMARY KEY (date, ts_code)
+);
+"""
+
+_SQL_RS_DAILY = """
+CREATE TABLE IF NOT EXISTS rs_daily (
+    date        TEXT NOT NULL,
+    ts_code     TEXT NOT NULL,
+    rs          REAL,
+    PRIMARY KEY (date, ts_code)
+);
+"""
+
 _SQL_INDEXES = """
 CREATE INDEX IF NOT EXISTS idx_signals_date ON signals(date);
 CREATE INDEX IF NOT EXISTS idx_signals_code ON signals(ts_code);
@@ -190,6 +219,8 @@ def init_db():
             + _SQL_MARKET_MACRO_DAILY
             + _SQL_TOP_100_HISTORY
             + _SQL_AI_RADAR_REPORTS
+            + _SQL_DAILY_INDICATORS
+            + _SQL_RS_DAILY
             + _SQL_INDEXES
         )
         # ── 迁移: 为已存在的表添加新字段 ──
@@ -219,6 +250,11 @@ def init_db():
             ("closing_range_pct", "0"),
             ("trade_plan", "'{}'"),
             ("technical_commentary", "''"),
+            # V3.0 三维打分字段
+            ("scoring_json", "'{}'"),
+            ("total_score", "0"),
+            # V3.0 rs_strength 替换旧 rs_rating
+            ("rs_strength", "0"),
         ]:
             if col not in cols_signals:
                 conn.execute(f"ALTER TABLE signals ADD COLUMN {col} DEFAULT {default}")
@@ -273,6 +309,9 @@ def upsert_signals(conn: sqlite3.Connection, rows: list):
         row.setdefault("vol_dry_up_days", 0)
         row.setdefault("trade_plan", "{}")
         row.setdefault("technical_commentary", "")
+        # V3.0
+        row.setdefault("scoring_json", "{}")
+        row.setdefault("total_score", 0)
 
     conn.executemany(
         """
@@ -281,7 +320,7 @@ def upsert_signals(conn: sqlite3.Connection, rows: list):
             open, high, low, close, vol, amount, pct_chg,
             ma5, ma10, ma20, ma60, vol_ma5,
             ema5, ema13, bias_ema5, bias_ema13,
-            vol_ratio, rs_rating,
+            vol_ratio, rs_strength,
             body, upper_shadow, lower_shadow, amplitude,
             is_doji, is_yang_doji, is_big_yang, is_limit_up,
             volatility_contraction,
@@ -290,13 +329,14 @@ def upsert_signals(conn: sqlite3.Connection, rows: list):
             compression_ratio, wyckoff_ratio, is_higher_lows, vol_dry_up_days,
             base_high_resistance, base_max_depth_pct, pivot_low,
             atr_5, atr_20, atr_60, closing_range_pct,
-            trade_plan, technical_commentary
+            trade_plan, technical_commentary,
+            scoring_json, total_score
         ) VALUES (
             :date, :ts_code, :name, :industry,
             :open, :high, :low, :close, :vol, :amount, :pct_chg,
             :ma5, :ma10, :ma20, :ma60, :vol_ma5,
             :ema5, :ema13, :bias_ema5, :bias_ema13,
-            :vol_ratio, :rs_rating,
+            :vol_ratio, :rs_strength,
             :body, :upper_shadow, :lower_shadow, :amplitude,
             :is_doji, :is_yang_doji, :is_big_yang, :is_limit_up,
             :volatility_contraction,
@@ -305,7 +345,8 @@ def upsert_signals(conn: sqlite3.Connection, rows: list):
             :compression_ratio, :wyckoff_ratio, :is_higher_lows, :vol_dry_up_days,
             :base_high_resistance, :base_max_depth_pct, :pivot_low,
             :atr_5, :atr_20, :atr_60, :closing_range_pct,
-            :trade_plan, :technical_commentary
+            :trade_plan, :technical_commentary,
+            :scoring_json, :total_score
         )
         ON CONFLICT(date, ts_code) DO UPDATE SET
             name=excluded.name, industry=excluded.industry,
@@ -316,7 +357,7 @@ def upsert_signals(conn: sqlite3.Connection, rows: list):
             vol_ma5=excluded.vol_ma5,
             ema5=excluded.ema5, ema13=excluded.ema13,
             bias_ema5=excluded.bias_ema5, bias_ema13=excluded.bias_ema13,
-            vol_ratio=excluded.vol_ratio, rs_rating=excluded.rs_rating,
+            vol_ratio=excluded.vol_ratio, rs_strength=excluded.rs_strength,
             body=excluded.body, upper_shadow=excluded.upper_shadow,
             lower_shadow=excluded.lower_shadow, amplitude=excluded.amplitude,
             is_doji=excluded.is_doji, is_yang_doji=excluded.is_yang_doji,
@@ -337,7 +378,9 @@ def upsert_signals(conn: sqlite3.Connection, rows: list):
             atr_5=excluded.atr_5, atr_20=excluded.atr_20, atr_60=excluded.atr_60,
             closing_range_pct=excluded.closing_range_pct,
             trade_plan=excluded.trade_plan,
-            technical_commentary=excluded.technical_commentary
+            technical_commentary=excluded.technical_commentary,
+            scoring_json=excluded.scoring_json,
+            total_score=excluded.total_score
         """,
         rows,
     )
@@ -441,6 +484,43 @@ def upsert_ai_radar_reports(conn: sqlite3.Connection, row: dict):
             generated_at    = excluded.generated_at
         """,
         row,
+    )
+
+
+def upsert_daily_indicators(conn: sqlite3.Connection, rows: list):
+    """批量插入/更新全市场每日指标（按 date+ts_code 复合主键 UPSERT）。"""
+    conn.executemany(
+        """
+        INSERT INTO daily_indicators (
+            date, ts_code, open, high, low, close,
+            vol, vol_ma5, ma5, ma10, ma20
+        ) VALUES (
+            :date, :ts_code, :open, :high, :low, :close,
+            :vol, :vol_ma5, :ma5, :ma10, :ma20
+        )
+        ON CONFLICT(date, ts_code) DO UPDATE SET
+            open=excluded.open, high=excluded.high, low=excluded.low,
+            close=excluded.close, vol=excluded.vol,
+            vol_ma5=excluded.vol_ma5,
+            ma5=excluded.ma5, ma10=excluded.ma10, ma20=excluded.ma20
+        """,
+        rows,
+    )
+
+
+def upsert_rs_daily(conn: sqlite3.Connection, rows: list):
+    """批量插入/更新全市场 RS 指标（按 date+ts_code 复合主键 UPSERT）。"""
+    conn.executemany(
+        """
+        INSERT INTO rs_daily (
+            date, ts_code, rs
+        ) VALUES (
+            :date, :ts_code, :rs
+        )
+        ON CONFLICT(date, ts_code) DO UPDATE SET
+            rs = excluded.rs
+        """,
+        rows,
     )
 
 

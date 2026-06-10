@@ -60,11 +60,6 @@ class MomentumCoarseFilter:
         ma20 = close.rolling(window=20).mean()
         ma5_vol = vol.rolling(window=5).mean()
 
-        # 代理 RS: 近 20 日绝对动量收益率
-        result["rs_rating"] = round(
-            ((close.iloc[-1] / close.iloc[-21]) - 1) * 100, 2
-        )
-
         # ── 1. 多头生命线 (MA20) ──────────────────────────────────────────
         if close.iloc[-1] <= ma20.iloc[-1] or ma20.iloc[-1] <= ma20.iloc[-2]:
             result["details"] = {

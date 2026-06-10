@@ -1,6 +1,7 @@
-# AlphaRadar V1 — 功能清单与模块地图
+# AlphaRadar V3.0 — 功能清单与模块地图
 
 > **用途**：AI 修改代码前必须先查阅此文档，确认功能已存在及对应文件位置，避免重复开发或误改。
+> **版本**: V3.0 三维决策打分融合引擎 | **更新**: 2026-06-10
 
 ---
 
@@ -12,14 +13,15 @@
 | 关卡 | 功能 | 状态 |
 |------|------|------|
 | 关卡1 | MA20 多头排列 | ✅ 已实现 |
-| 关卡2 | 流动性过滤（成交额>500万） | ✅ 已实现 |
+| 关卡2 | 流动性过滤（近20日均额>5亿 | 500,000千元） | ✅ 已实现 |
 | 关卡3 | 百日海拔（首日突破确认） | ✅ 已实现 |
 | 关卡4 | K线形态（排除大阴/长上影） | ✅ 已实现 |
-| 关卡5 | 量能确认（量比>0.8） | ✅ 已实现 |
+| 关卡5 | 量能确认（量比1.2~3.0，分母取前一日MA5） | ✅ 已实现 |
 
 **关键逻辑**：
-- 首日突破确认：今日高点=100日高点，且昨日高点<昨日100日高点
-- 上影线阈值：< 30%（放宽至 30%）
+- 首日突破确认：今日高点=100日高点（含今日），且昨日高点<昨日100日高点（排除今日）
+- 关卡4三重条件：实体阳线（body>0）∧ 上影线<实体长度（绝对比较）∧ 涨幅≥3%
+- 量比分母取前一日MA5：vol[-1] / vol_ma5[-2]，避免当日放量抬高分母导致失真
 
 ### 1.2 技术指标计算
 **文件**: `src/engine/indicators.py` → `compute_indicators()`
@@ -30,10 +32,12 @@
 | EMA | ema5, ema13 | 指数移动平均 |
 | 乖离率 | bias_ema5, bias_ema13 | 收盘价偏离EMA百分比 |
 | 量比 | vol_ratio | 当日成交量/5日均量 |
-| RS动量 | rs_rating | 相对强度评分 |
+| 相对强度 | rs_strength | 通达信原始 RS，跑赢大盘力度（需传入上证指数） |
 | K线形态 | body, upper_shadow, lower_shadow | 实体/上影/下影长度 |
 | 形态识别 | is_doji, is_yang_doji, is_big_yang, is_limit_up | 十字星/阳十字/大阳/涨停 |
 | 波动收缩 | volatility_contraction | 振幅收缩标记 |
+
+**独立函数**: `calculate_original_rs(stock_df, sh_index_df)` — 通达信 RS 逐日计算（前 19 天为 NaN），供 `scan_market.py` 全市场循环写入 `rs_daily` 表。
 
 ### 1.3 VCP 形态特征
 **文件**: `src/engine/feature_extractor.py` → `extract_vcp_features()`
@@ -52,46 +56,103 @@
 
 ---
 
-## 二、AI 打分系统
+## 二、V3.0 三维决策打分融合引擎
 
-### 2.1 简化版打分（技术面单项）— 已移除
-**文件**: `ai_scorer.py` — **已删除**，功能已被 `master_agent.py` 完全替代。
+### 2.1 核心架构
 
-### 2.2 Master Agent 多源融合打分（完整版）
-**文件**: `src/ai/master_agent.py`
+V3.0 将旧版单一 LLM 打分（`master_agent.py`）重构为 **确定性三维融合打分引擎**，消除 AI 幻觉对评分的干扰。
 
-**输入源**:
-1. 技术面量化数据 (signals 表 — 必有)
-2. 私域情绪数据 (知识星球纯文本 — 可选)
+**融合公式**:
+\[S_{total} = \min(100, (0.5 \times S_{tech} + 0.3 \times S_{macro} + 0.2 \times S_{sent}) \times \Phi)\]
 
-**输出**:
-- `master_confidence`: Master Agent 综合置信度
-- `confidence_score`: 技术面单项分
-- `private_sentiment`: 私域情绪摘要
-- `ai_reason`: 200字融合视角锐评
-- `trade_plan`: 入场点、止损（保守/激进）、目标位、盈亏比
-- `technical_commentary`: VCP 形态、量价配合分析
+**共振乘数**:
+\[\Phi = 1.15 \quad \text{当} \, S_{macro} \ge 80 \, \land \, S_{sent} \ge 80, \, \text{否则} \, \Phi = 1.0\]
+
+**设计理念**: A 股最暴利的股票往往是"图形好 + 逻辑硬 + 情绪热"三者共振，用乘数效应将超级牛股排序拔高到最顶层。
+
+### 2.2 技术面确定性打分 (`S_tech`, 权重 50%)
+**文件**: `src/engine/tech_scorer.py` → `compute_tech_score()`
+
+零 LLM 依赖的纯确定性算法。基准分 50，逐条应用加减分规则，最终 clamp 到 [0, 100]。
+
+| 条件 | 加减分 | 设计意图 |
+|------|--------|----------|
+| compression_ratio < 0.6 ∧ vol_dry_up_days ≥ 3 | +15 | 筹码极度干净 |
+| wyckoff_ratio > 1.2 | +10 | 机构吸筹明显 |
+| is_higher_lows = true | +5 | 底部抬高确认 |
+| closing_range_pct > 90% | +10 | 光头大阳线 |
+| is_limit_up = true | +10 (豁免乖离扣分) | 涨停即正义 |
+| BIAS_EMA5 > 8% ∧ 未涨停 | -15 | 乖离反噬 |
+| closing_range_pct < 60% | -15 | 长上影抛压 |
+| base_max_depth_pct > 35% | -10 | 套牢盘太重 |
+| (close - pivot_low) > 2 × ATR20 | -15 | 止损成本过高 |
+
+### 2.3 宏观三维打分 (`S_macro`, 权重 30%)
+**文件**: `src/engine/macro_scorer.py` → `compute_macro_score()`
+
+三维分解: 红绿灯(40分) + 风格匹配(30分) + 主线匹配(30分) = 100分
+
+| 子维度 | 满分 | 数据来源 | 说明 |
+|--------|------|----------|------|
+| 大盘红绿灯 | 40 | `market_macro_daily` 表 | GREEN→40, YELLOW→20, RED→0, 无数据兜底10 |
+| 风格匹配 | 30 | Tushare daily_basic 市值数据 | 市值百分位 × 当前风格方向，完美匹配→30，错配→0，均衡→15 |
+| 主线匹配 | 30 | `ai_radar_reports` 表 + DeepSeek Embedding | Embedding余弦相似度≥0.75→30分，API不可用→关键词降级 |
+
+**Emebdding 降级链**: DeepSeek Embedding API → 关键词子串匹配 (Jaccard) → 兜底0分
+
+### 2.4 飞书情绪匹配打分 (`S_sent`, 权重 20%)
+**文件**: `src/engine/sentiment_scorer.py` → `compute_sentiment_score()`
+
+**自然日去重频次法**: 近5个自然日的飞书消息，按 `content_hash` 去重后统计独立提及次数 N。
+
+| N | 得分 | 含义 |
+|---|------|------|
+| 0 | 0 | 无私域提及，裸跑 |
+| 1 | 50 | 有人开始预热 |
+| 2 | 75 | 多源同步，共识初步形成 |
+| ≥3 | 100 | 情绪高潮，动量拉满 |
+
+### 2.5 Agent D 私域情绪摘要员
+**文件**: `src/ai/sentiment_summarizer.py` → `summarize_sentiment()`
+
+V3.0 中 Agent D **被降维为纯粹的信息降噪器**，不再参与打分：
+- 输入: 匹配到目标股票的小作文全文 (≤2000字)
+- 输出: ≤50字的逻辑提炼摘要
+- 极低温度 (temperature=0.1)，追求一致性
+
+### 2.6 打分引擎主入口
+**文件**: `src/engine/scoring_engine.py` → `run_scoring_engine()`
+
+**执行流程**:
+1. 从 `signals` 表读取当日信号
+2. 批量预加载情绪数据 + 宏观市值数据
+3. 逐只执行三维融合打分
+4. 写入 `signals.scoring_json`（V3.0 定型 JSON）+ 兼容字段
+
+**V3.0 定型 JSON 结构**:
+```json
+{
+  "ts_code": "000823.SZ",
+  "stock_name": "超声电子",
+  "trade_date": "20260610",
+  "scoring_engine": {
+    "version": "3.0_Final",
+    "weights": {"w_tech": 0.5, "w_macro": 0.3, "w_sent": 0.2},
+    "scores": {"total_score": 36, "tech_score": 50, "macro_score": 35, "sentiment_score": 0},
+    "engine_states": {"is_resonance_active": false, "resonance_multiplier": 1.0},
+    "structural_reasons": {"tech_reason": "...", "macro_reason": "...", "sentiment_reason": "..."}
+  }
+}
+```
 
 **用法**:
 ```bash
-python master_agent.py 20260608            # 完整打分
-python master_agent.py 20260608 --no-star  # 跳过知识星球
-python master_agent.py 20260608 --dry      # 干跑模式
+python scripts/scoring_engine.py 20260610            # 完整打分
+python scripts/scoring_engine.py 20260610 --dry      # 干跑模式
 ```
 
-**关键参数** (在 `_call_deepseek` 中):
-- `"thinking": {"type": "disabled"}` — 必须禁用
-- `"max_tokens": 800`
-
-**VCP 加分/扣分规则**:
-- compression_ratio < 0.6 且 vol_dry_up_days >= 3：+15分
-- wyckoff_ratio > 1.2：+10分
-- is_higher_lows = true：+5分
-- closing_range_pct > 90%：+10分
-- is_limit_up = true：+10分（豁免乖离扣分）
-- BIAS_EMA5 > 8% 且未涨停：-15分
-- closing_range_pct < 60%：-15分
-- base_max_depth_pct > 35%：-10分
+### 2.7 旧版 Master Agent — ❌ 已删除
+**文件**: ~~`src/ai/master_agent.py`~~ — V3.0 已删除，由 `scoring_engine.py` 完全替代。
 
 ---
 
@@ -101,10 +162,10 @@ python master_agent.py 20260608 --dry      # 干跑模式
 **文件**: `src/engine/indicators.py` → `compute_market_breadth()`
 
 **核心指标**:
-- `count_250y`: 站上250日均线的股票数量
-- `width_50`: 涨幅>5%的股票数量
-- `limit_up_count`: 涨停数量
-- `limit_down_count`: 跌停数量
+- `count_250y`: 收盘在250日最高×0.98之内的股票数量（核心强度指标）
+- `width_50`: 收盘在SMA50上方的占比（核心宽度指标）
+- `advance_count` / `decline_count`: 上涨/下跌家数
+- `advance_ratio`: 上涨比例
 
 **用法**:
 ```python
@@ -114,59 +175,80 @@ result = compute_market_breadth(all_stock_data, target_date)
 
 ---
 
-## 四、大盘红绿灯
+## 四、大盘红绿灯 (V3.0 二级嵌套状态机)
 
 **文件**: `src/radar/market_radar.py`
 
-**核心逻辑**:
-1. 加载 10 大核心指数数据
-2. 计算 MA20/MA60 方向（上涨/下跌）
-3. 结合 count_250y 和 width_50 判断市场状态
-4. 输出红绿灯（绿/黄/红）+ 仓位建议
-5. 风格 Delta（科创创业50 vs 国证2000）
+**核心逻辑** (V3.0 重构):
+1. 分析中证全指 MA20/MA60 方向 → 第一级: 基座判定（绿/黄/红）
+2. 读取市场宽度 count_250y + width_50 + 昨日 count_250y → 第二级: 剧本判定
+3. 输出红绿灯 + 仓位建议
+4. 风格 Delta（科创创业50 vs 国证2000）
+5. 写入 `market_macro_daily` 表
 
-**状态机**:
-| 状态 | MA20方向 | MA60方向 | count_250y | 信号 | 仓位 |
-|------|----------|----------|------------|------|------|
-| 共振向上 | 上涨 | 上涨 | >MA10 | 🟢 GREEN | 100% |
-| 良性轮动 | 上涨 | 上涨 | ≤MA10 | 🟢 GREEN | 50% |
-| 恶性背离 | 上涨 | — | 暴跌 | 🟡 YELLOW | 30% |
-| 局部抱团 | 平 | — | >300 | 🟡 YELLOW | 30% |
-| 全面退潮 | 下跌 | — | <200 | 🟡 YELLOW | 0% |
-| 关停交易 | 下跌 | 下跌 | <100 | 🔴 RED | 0% |
+**V3.0 状态机**:
+| 基座 | 剧本 | 触发条件 | 仓位 | width_50 修正 |
+|------|------|----------|------|-------------|
+| 🟢 绿灯 | 共振向上 | count≥MA10 ∧ ≥昨日 ∧ ≥30 | 100% | ≥75%→禁止开新仓 |
+| 🟢 绿灯 | 动量转移 | count≥MA10 ∧ <昨日 | 50% | — |
+| 🟢 绿灯 | 核心破位 | count<MA10 | 0% | — |
+| 🟡 黄灯 | 局部抱团 | count≥MA10 ∧ ≥20 | 50% | ≤30%→冰点试错33% |
+| 🟡 黄灯 | 全面退潮 | count<MA10 ∨ <20 | 30% | — |
+| 🔴 红灯 | 绝对空头 | 无条件（无视count） | 0% | ≤20%→纳入观察 |
 
 **用法**:
 ```bash
-python src/radar/market_radar.py 20260608
+python src/radar/market_radar.py 20260610
 ```
 
 ---
 
-## 五、风格偏好分析（Style Delta）
+## 五、风格偏好分析（Style Delta）V3.0
 
 **文件**: `src/radar/market_radar.py` → `compute_style_delta()`
 
 **核心逻辑**:
-- 科创创业50 vs 国证2000 的相对强弱
-- Delta > 0.05：大盘风格（权重蓝筹）
-- Delta < -0.05：小盘风格（成长题材）
-- Delta 在 ±0.05：均衡风格
+- 对比科创创业50 vs 国证2000 的 3 日累计涨幅（含今日）和今日涨跌幅
+- Delta = |今日双创50涨幅 - 今日国证2000涨幅|（百分比绝对值）
+- V3.0 七级优先级风格判定：
+
+| 优先级 | 条件 | 风格 | 设计意图 |
+|--------|------|------|----------|
+| 1 | Delta ≥ 2.0% | 撕裂 | 大小票严重背离，极端行情 |
+| 2 | 3日 双创 > 国证 + 1.0% | 中大市值 | 中期趋势偏大票 |
+| 3 | 3日 国证 > 双创 + 1.0% | 中小盘 | 中期趋势偏小票 |
+| 4 | 今日 双创 > 国证 + 0.5% | 中大市值 | 日内偏大票 |
+| 5 | 今日 国证 > 双创 + 0.5% | 中小盘 | 日内偏小票 |
+| 6 | Delta < 0.8% | 均衡 | 大小票同步，稳定 |
+| 7 | Delta ≥ 1.5% | 撕裂 | 次极端撕裂 |
+| 兜底 | 其他 | 均衡 | 默认 |
 
 **指数配置**:
 - 科创创业50: `931643.CSI`
 - 国证2000: `399303.SZ`
 
+**参数速查**: Delta撕裂≥2.0%, Delta稳定<0.8%, 3日领先>1.0%, 当日领先>0.5%, 兜底撕裂≥1.5%
+
 ---
 
-## 六、主线雷达（TOP100 + AI 聚类）
+## 六、主线雷达 TOP100 + AI 语义聚类 (V3.0)
 
 **文件**: `src/radar/theme_radar.py`
 
 **功能**:
 1. 提取当日成交额 TOP100 股票
 2. 计算三维标签（霸榜值、K线形态、海拔位置）
-3. AI 语义聚类（识别绝对主线、新主线发车）
+3. AI 语义聚类 — V3.0 Prompt（四大规则：聚类定性/允许无主线/概念命名规范/强制JSON输出）
 4. 生成市场风格判断
+
+**V3.0 聚类类型** (`clusters[]` 扁平数组，`cluster_type` 区分):
+- **今日绝对主线**: 同一细分逻辑 ≥3只，必须含 [常驻中军] + [坚实大阳]
+- **新主线发车**: ≥3只，全部 [新晋/插班生] + [右侧新高附近] + 成交额 ≥15亿
+- **防守阵地**: 高股息/大盘权重，缺乏 [坚实大阳]
+- **轮动/诱多噪音**: 逻辑松散，大面积 [左侧超跌脉冲]/[长上影诱多]
+- **允许"无主线"**: 行情低迷时一票否决
+
+**V3.0 JSON 格式**: `clusters[]` 替代旧版 `absolute_mainlines[] + emerging_themes[]`，股票用对象 `{"code","name","tags"}` 替代纯字符串
 
 **霸榜值逻辑**:
 - 查近 5 天 `top_100_history` 表出现次数
@@ -174,48 +256,58 @@ python src/radar/market_radar.py 20260608
 - 1~2 次：插班生
 - 0 次：新晋
 
-**输出**:
-- 绝对主线（strong/medium 强度）
-- 新主线发车
-- 市场风格总结
-
 **存储**:
 - `top_100_history` 表：TOP100 历史数据
-- `ai_radar_reports` 表：AI 聚类报告（含完整 JSON）
+- `ai_radar_reports` 表：AI 聚类报告（`theme_clusters` 字段存 JSON）
 
 **用法**:
 ```bash
-python src/radar/theme_radar.py 20260608
+python src/radar/theme_radar.py 20260610
 ```
 
 ---
 
-## 七、知识星球爬虫
+## 七、飞书私域爬虫
 
-**文件**: `src/crawlers/star_scraper.py`
+### 7.1 飞书消息拉取服务
+**文件**: `feishu_spider/feishu_service/pull_feishu_messages.py`
 
 **功能**:
-- 使用 DrissionPage 接管 Chrome 浏览器
-- 抓取指定圈子的纯文本帖子
-- 自动去重、MD5 校验
-- Cookie 持久化（免登录）
+- 以个人飞书账号身份（User Access Token）读取指定群聊消息
+- 支持 text 和 post（富文本）两种消息类型解析
+- Token 自动刷新（refresh_token 30 天有效期）
+- 双重 JSON 解析（处理飞书富文本嵌套格式）
 
 **前置条件**:
-- Chrome/Edge 浏览器已安装
-- `.env` 中配置 `STAR_CIRCLE_URL`
-- 首次运行需手动扫码登录
+- `feishu_spider/.env` 中配置 `FEISHU_APP_ID`、`FEISHU_APP_SECRET`、`TARGET_CHAT_ID`
+- 首次运行 `python feishu_spider/feishu_auth.py` 完成 OAuth 授权
+
+**核心接口**:
+```python
+from feishu_service.pull_feishu_messages import fetch_latest_essays
+essays = fetch_latest_essays()  # 返回 [{"time": "YYYY-MM-DD HH:mm:ss", "content": "纯文本"}, ...]
+```
+
+### 7.2 飞书数据适配器
+**文件**: `src/crawlers/feishu_adapter.py`
+
+**功能**:
+- 将飞书消息格式 `{"time", "content"}` 适配为老格式 `{"content", "datetime", "content_hash"}`
+- 噪音过滤：`_is_valid_essay()` 自动过滤系统消息、空标签、图片占位（去标签后 < 20 字符视为噪音）
+- 本地 JSON 缓存（日缓存 + 全量累积，MD5 去重）
+- 30 天自动清理：过期日缓存文件删除 + 全量库超期条目裁剪（每次写入时触发）
+- 情绪摘要接口：`get_feishu_sentiment(date)` → 拼接 Prompt 文本
 
 **用法**:
 ```bash
-python src/crawlers/star_scraper.py                  # 抓取今天
-python src/crawlers/star_scraper.py 20260607         # 指定日期
-python src/crawlers/star_scraper.py --since 24       # 回溯24h
-python src/crawlers/star_scraper.py --since 48       # 回溯48h
+python src/crawlers/feishu_adapter.py                  # 拉取今天的小作文
+python src/crawlers/feishu_adapter.py 20260607         # 指定日期
+python src/crawlers/feishu_adapter.py --clear-cache    # 清除当日缓存后重新拉取
 ```
 
 **存储**:
-- `cache/news/star_posts_{date}.json` — 单日缓存
-- `cache/news/star_posts_all.json` — 全量存储
+- `cache/news/feishu_essays_{date}.json` — 日缓存（保留 30 天）
+- `cache/news/feishu_essays_all.json` — 全量累积存储（保留 30 天，MD5 去重）
 
 ---
 
@@ -235,7 +327,7 @@ python src/crawlers/star_scraper.py --since 48       # 回溯48h
 - 增量更新：只拉取缺失日期
 
 ### 8.2 新闻数据
-**文件**: 已移除 — 新闻数据通过知识星球爬虫 (`src/crawlers/star_scraper.py`) 获取。
+**文件**: `src/crawlers/feishu_adapter.py` — 飞书私域小作文拉取（替代已废弃的知识星球爬虫）。
 
 ---
 
@@ -247,12 +339,22 @@ python src/crawlers/star_scraper.py --since 48       # 回溯48h
 **核心表**:
 | 表名 | 说明 | 关键字段 |
 |------|------|----------|
-| signals | 突破信号 | date, ts_code, confidence_score, ai_reason, trade_plan |
+| signals | 突破信号 | date, ts_code, total_score, scoring_json, confidence_score, ai_reason, trade_plan |
 | market_breadth | 市场宽度 | date, count_250y, width_50 |
 | index_summary | 指数摘要 | date, ts_code, close, pct_chg |
-| market_macro_daily | 红绿灯 | date, traffic_light, position_advice |
+| market_macro_daily | 红绿灯 | date, traffic_climate, momentum_state, style_direction, action_instruction |
 | top_100_history | TOP100历史 | date, ts_code, rank, amount |
-| ai_radar_reports | AI聚类报告 | date, report_json |
+| ai_radar_reports | AI聚类报告 | date, theme_clusters (JSON) |
+| daily_indicators | 全市场每日指标 | date, ts_code, open, high, low, close, vol, vol_ma5, ma5, ma10, ma20 |
+| rs_daily | 全市场每日相对强度 | date, ts_code, rs |
+
+**V3.0 新增表**: `daily_indicators`, `rs_daily`（全市场逐日时序数据，前端图表数据源）
+
+**V3.0 新增字段**:
+
+| 表 | 字段 | 变更说明 |
+|----|------|----------|
+| signals | rs_strength | 替换 rs_rating，存储通达信原始 RS 指标值 |
 
 ### 9.2 Supabase 云端同步
 **文件**: `scripts/sync_to_supabase.py`
@@ -273,33 +375,43 @@ python scripts/sync_to_supabase.py --check      # 检查差异
 
 ## 十、管线入口
 
-### 10.1 scan_market.py（核心管线）
+### 10.1 scan_market.py（核心扫描）
 **文件**: `scripts/scan_market.py`
 
 **执行流程**:
 1. 拉取全市场日线数据
 2. 计算技术指标
 3. 五道关卡筛选
-4. 计算市场宽度
-5. 写入 signals 表 + snapshot_today.csv
+4. VCP 特征提取
+5. 计算市场宽度
+6. 写入 signals 表 + snapshot_today.csv
+7. 全市场每日指标写入 daily_indicators + rs_daily（逐日时序，前端图表数据源）
 
 **用法**:
 ```bash
-python scripts/scan_market.py 20260608
+python scripts/scan_market.py 20260610
 ```
 
-### 10.2 pipeline.py（完整流水线）
+### 10.2 pipeline.py（完整六步流水线 V3.0）
 **文件**: `scripts/pipeline.py`
 
-**执行流程**:
-1. scan_market.py（筛选）
-2. master_agent.py（AI打分）
-3. theme_radar.py（主线雷达）
-4. sync_to_supabase.py（云同步）
+**执行流程** (V3.0 六步):
+1. `scan_market.py` — 全市场 Tushare 扫描 + 策略筛选
+2. `feishu_adapter.py` — 飞书私域小作文拉取
+3. `market_radar.py` — 大盘红绿灯（V3.0 新接入管线）
+4. `theme_radar.py` — 主线雷达 TOP100+AI聚类（V3.0 新接入管线）
+5. `scoring_engine.py` — V3.0 三维融合打分（替代旧 master_agent）
+6. `sync_to_supabase.py` — Supabase 数据同步
 
 **用法**:
 ```bash
-python scripts/pipeline.py 20260608
+python scripts/pipeline.py 20260610                            # 完整六步管线
+python scripts/pipeline.py 20260610 --skip-feishu              # 跳过飞书拉取
+python scripts/pipeline.py 20260610 --skip-radar               # 跳过红绿灯
+python scripts/pipeline.py 20260610 --skip-theme               # 跳过主线雷达
+python scripts/pipeline.py 20260610 --skip-scoring             # 跳过打分
+python scripts/pipeline.py 20260610 --skip-sync                # 跳过云同步
+python scripts/pipeline.py 20260610 --scan-limit 100           # 调试: 只扫前100只
 ```
 
 ---
@@ -314,10 +426,11 @@ python scripts/pipeline.py 20260608
 | TUSHARE_TOKEN | Tushare API Token |
 | DEEPSEEK_API_KEY | DeepSeek API Key |
 | DEEPSEEK_BASE_URL | API 地址（默认 https://api.deepseek.com） |
-| DEEPSEEK_MODEL | 模型名（deepseek-v4-pro） |
+| DEEPSEEK_MODEL | 对话模型名（deepseek-chat 可配置） |
+| DEEPSEEK_EMBEDDING_MODEL | Embedding 模型名（V3.0 新增，默认 deepseek-chat） |
 | SUPABASE_URL | Supabase 项目 URL |
 | SUPABASE_KEY | Supabase API Key |
-| STAR_CIRCLE_URL | 知识星球圈子 URL |
+| FEISHU_SPIDER_DIR | 飞书爬虫模块目录路径（自动计算） |
 
 ### 11.2 核心指数配置
 **文件**: `config/settings.py` 与 `src/core/data_fetcher.py`
@@ -347,13 +460,15 @@ INDEX_LIST = {
 1. ✅ 查阅此文档，确认功能已存在及对应文件
 2. ✅ 检查是否有其他模块依赖此功能
 3. ✅ 检查数据库字段是否已存在（避免重复添加）
-4. ✅ 检查 prompt 格式是否与 master_agent.py 一致
-5. ✅ 检查是否需要禁用 thinking mode（DeepSeek V4-Pro）
+4. ✅ sys.path 中必须使用字符串路径而非 Path 对象（`str(_PROJECT_ROOT)` 而非 `_PROJECT_ROOT`）
+5. ✅ 从项目根目录导入 `config.settings` 时需确保 `config/__init__.py` 存在且 sys.path 包含项目根
+6. ✅ 检查是否需要禁用 thinking mode（DeepSeek API）
 
 **常见陷阱**：
-- DeepSeek V4-Pro 必须加 `"thinking": {"type": "disabled"}`
-- PowerShell 中 git 命令需用完整路径 `& "C:\Program Files\Git\bin\git.exe"`
+- DeepSeek API 必须加 `"thinking": {"type": "disabled"}`
+- PowerShell 中命令分隔符用 `;` 而非 `&&`
 - Supabase 同步前需确保表结构一致
+- `ModuleNotFoundError: No module named 'config'` → 检查 sys.path 是否包含项目根目录
 
 ---
 
@@ -366,16 +481,24 @@ INDEX_LIST = {
 | `scripts/export.py` | CSV导出工具 | ✅ |
 | `scripts/sync_to_supabase.py` | 云同步 | ✅ |
 | `scripts/compute_historical_breadth.py` | 历史宽度计算 | ✅ |
-| `scripts/init_star_login.py` | 知识星球登录 | ✅ |
-| `src/ai/master_agent.py` | 多源融合AI打分 | ✅ |
-| `src/radar/market_radar.py` | 大盘红绿灯 | ✅ |
-| `src/radar/theme_radar.py` | 主线雷达 | ✅ |
+| `scripts/init_star_login.py` | ~~知识星球登录~~ | ❌ 已废弃 |
+| ~~`src/ai/master_agent.py`~~ | ~~多源融合AI打分~~（V3.0 已删除，由 scoring_engine 替代） | ❌ 已删除 |
+| `src/ai/sentiment_summarizer.py` | Agent D 私域情绪摘要员（V3.0 新增） | ✅ |
+| `src/radar/market_radar.py` | 大盘红绿灯 (V3.0) | ✅ |
+| `src/radar/theme_radar.py` | 主线雷达 (V3.0) | ✅ |
 | `src/engine/strategies.py` | 筛选策略 | ✅ |
 | `src/engine/indicators.py` | 技术指标+市场宽度 | ✅ |
 | `src/engine/feature_extractor.py` | VCP形态特征 | ✅ |
+| `src/engine/tech_scorer.py` | 技术面确定性打分（V3.0 新增） | ✅ |
+| `src/engine/macro_scorer.py` | 宏观三维打分（V3.0 新增） | ✅ |
+| `src/engine/sentiment_scorer.py` | 飞书情绪匹配打分（V3.0 新增） | ✅ |
+| `src/engine/scoring_engine.py` | 三维融合引擎主入口（V3.0 新增） | ✅ |
+| `scripts/scoring_engine.py` | 打分 CLI 入口（V3.0 新增） | ✅ |
 | `src/core/data_fetcher.py` | 数据源 | ✅ |
 | `src/core/db.py` | 数据库连接 | ✅ |
-| `src/crawlers/star_scraper.py` | 知识星球爬虫 | ✅ |
+| ~~`src/crawlers/star_scraper.py`~~ | ~~知识星球爬虫~~ | ❌ 已废弃 |
+| `src/crawlers/feishu_adapter.py` | 飞书私域数据适配器 | ✅ |
+| `feishu_spider/` | 飞书消息拉取服务（独立模块） | ✅ |
 | `config/settings.py` | 全局配置 | ✅ |
 | `config/.env` | 环境变量 | ✅ |
 | ~~`ai_scorer.py`~~ | ~~简化版AI打分~~ | ❌ 已移除 |

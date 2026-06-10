@@ -4,17 +4,21 @@ AlphaRadar V1 — 全自动管线 (Pipeline)
 纯盘后 Tushare 模式, 每日 17:00 定时执行。
 
 流程:
-  Step 1/4: scan_market.py         (全市场 Tushare 扫描 + 策略筛选)
-  Step 2/4: star_scraper.py        (知识星球情绪抓取)
-  Step 3/4: master_agent.py        (AI 多源融合打分)
-  Step 4/4: sync_to_supabase.py    (Supabase 数据同步)
+  Step 1/6: scan_market.py         (全市场 Tushare 扫描 + 策略筛选)
+  Step 2/6: feishu_adapter.py      (飞书私域小作文拉取)
+  Step 3/6: market_radar.py        (大盘红绿灯 — V3.0 新接入)
+  Step 4/6: theme_radar.py         (主线雷达 TOP100+AI聚类 — V3.0 新接入)
+  Step 5/6: scoring_engine.py      (V3.0 三维融合打分 — 替代旧 master_agent)
+  Step 6/6: sync_to_supabase.py    (Supabase 数据同步)
 
 用法:
     python pipeline.py                          # 盘后全面板
-    python pipeline.py --skip-star              # 跳过知识星球
-    python pipeline.py --skip-sync              # 跳过 Supabase 同步
-    python pipeline.py --skip-master            # 跳过 Master Agent
-    python pipeline.py --scan-limit 100         # 调试: 只扫前100只
+    python pipeline.py --skip-feishu              # 跳过私域情绪拉取
+    python pipeline.py --skip-radar              # 跳过红绿灯
+    python pipeline.py --skip-theme              # 跳过主线雷达
+    python pipeline.py --skip-scoring            # 跳过打分（兼容 --skip-master）
+    python pipeline.py --skip-sync               # 跳过 Supabase 同步
+    python pipeline.py --scan-limit 100          # 调试: 只扫前100只
 """
 
 import sys
@@ -84,13 +88,15 @@ def _run_step(step_name: str, cmd: list, timeout: int = 3600) -> dict:
 
 def run_pipeline(
     date: str = None,
-    skip_star: bool = False,
-    skip_master: bool = False,
+    skip_feishu: bool = False,
+    skip_radar: bool = False,
+    skip_theme: bool = False,
+    skip_scoring: bool = False,
     skip_sync: bool = False,
     scan_limit: int = 0,
     since_hours: int = None,
 ):
-    """执行完整的盘后全自动管线: scan → star → master → sync。"""
+    """执行完整的盘后全自动管线: scan → feishu → radar → theme → scoring → sync。"""
     if date is None:
         date = datetime.now().strftime("%Y%m%d")
 
@@ -104,48 +110,59 @@ def run_pipeline(
     print(f"\n{'#'*60}")
     print(f"#  AlphaRadar V1 — 盘后全自动管线")
     print(f"#  日期: {date}")
-    print(f"#  选项: skip_star={skip_star} skip_master={skip_master} skip_sync={skip_sync}")
+    print(f"#  选项: skip_feishu={skip_feishu} skip_radar={skip_radar} skip_theme={skip_theme} skip_scoring={skip_scoring} skip_sync={skip_sync}")
     if scan_limit > 0:
         print(f"#  调试: scan_limit={scan_limit}")
     print(f"{'#'*60}")
 
     # ── Step 1: 全市场扫描 ────────────────────────────────
     scan_cmd = [sys.executable, "scripts/scan_market.py", date]
-    results["scan"] = _run_step("Step 1/4: 全市场扫描 (Tushare)", scan_cmd)
+    results["scan"] = _run_step("Step 1/6: 全市场扫描 (Tushare)", scan_cmd)
 
     if not results["scan"]["success"]:
         print("[PIPELINE] 扫描失败，后续步骤仍尝试执行...")
 
-    # ── Step 2: 知识星球爬虫 ────────────────────────────────────────────────
-    if skip_star:
-        print(f"\n[SKIP] Step 2/4: 知识星球爬虫 (--skip-star)")
-        results["star"] = {"success": True, "duration": 0, "message": "Skipped"}
+    # ── Step 2: 飞书私域爬虫 ────────────────────────────────────────────────
+    if skip_feishu:
+        print(f"\n[SKIP] Step 2/6: 飞书私域小作文拉取 (--skip-feishu)")
+        results["feishu"] = {"success": True, "duration": 0, "message": "Skipped"}
     else:
-        star_script = str(PROJECT_ROOT / "src" / "crawlers" / "star_scraper.py")
-        if since_hours:
-            star_cmd = [sys.executable, star_script, "--since", str(since_hours)]
-        else:
-            star_cmd = [sys.executable, star_script, date]
-        results["star"] = _run_step("Step 2/4: 知识星球爬虫", star_cmd, timeout=300)
+        feishu_script = str(PROJECT_ROOT / "src" / "crawlers" / "feishu_adapter.py")
+        feishu_cmd = [sys.executable, feishu_script, date]
+        results["feishu"] = _run_step("Step 2/6: 飞书私域小作文拉取", feishu_cmd, timeout=120)
 
-    # ── Step 3: Master Agent 打分 ───────────────────────────────────────────
-    if skip_master:
-        print(f"\n[SKIP] Step 3/4: Master Agent 打分 (--skip-master)")
-        results["master"] = {"success": True, "duration": 0, "message": "Skipped"}
+    # ── Step 3: 大盘红绿灯 ──────────────────────────────────────────────────
+    if skip_radar:
+        print(f"\n[SKIP] Step 3/6: 大盘红绿灯 (--skip-radar)")
+        results["radar"] = {"success": True, "duration": 0, "message": "Skipped"}
     else:
-        master_cmd = [sys.executable, "src/ai/master_agent.py", date]
-        # 如果没有配置知识星球，自动跳过情绪数据
-        if skip_star:
-            master_cmd.append("--no-star")
-        results["master"] = _run_step("Step 3/4: Master Agent 多源融合打分", master_cmd, timeout=1800)
+        radar_cmd = [sys.executable, "src/radar/market_radar.py", date]
+        results["radar"] = _run_step("Step 3/6: 大盘红绿灯", radar_cmd, timeout=300)
 
-    # ── Step 4: Supabase 同步 ──────────────────────────────────────────────
+    # ── Step 4: 主线雷达 ────────────────────────────────────────────────────
+    if skip_theme:
+        print(f"\n[SKIP] Step 4/6: 主线雷达 (--skip-theme)")
+        results["theme"] = {"success": True, "duration": 0, "message": "Skipped"}
+    else:
+        theme_cmd = [sys.executable, "src/radar/theme_radar.py", date]
+        results["theme"] = _run_step("Step 4/6: 主线雷达 TOP100+AI聚类", theme_cmd, timeout=600)
+
+    # ── Step 5: V3.0 三维融合打分 ───────────────────────────────────────────
+    if skip_scoring:
+        print(f"\n[SKIP] Step 5/6: V3.0 打分引擎 (--skip-scoring)")
+        results["scoring"] = {"success": True, "duration": 0, "message": "Skipped"}
+    else:
+        scoring_cmd = [sys.executable, "src/engine/scoring_engine.py", date]
+        # 如果跳过了飞书私域，情绪维度会自动降级为 0
+        results["scoring"] = _run_step("Step 5/6: V3.0 三维融合打分", scoring_cmd, timeout=1800)
+
+    # ── Step 6: Supabase 同步 ──────────────────────────────────────────────
     if skip_sync:
-        print(f"\n[SKIP] Step 4/4: Supabase 同步 (--skip-sync)")
+        print(f"\n[SKIP] Step 6/6: Supabase 同步 (--skip-sync)")
         results["sync"] = {"success": True, "duration": 0, "message": "Skipped"}
     else:
         sync_cmd = [sys.executable, "scripts/sync_to_supabase.py", date]
-        results["sync"] = _run_step("Step 4/4: Supabase 数据同步", sync_cmd, timeout=600)
+        results["sync"] = _run_step("Step 6/6: Supabase 数据同步", sync_cmd, timeout=600)
 
     # ── 汇总报告 ──────────────────────────────────────────────────────────
     total_duration = time.time() - total_start
@@ -186,8 +203,10 @@ if __name__ == "__main__":
     args = sys.argv[1:]
 
     date = None
-    skip_star = "--skip-star" in args
-    skip_master = "--skip-master" in args
+    skip_feishu = "--skip-feishu" in args
+    skip_radar = "--skip-radar" in args
+    skip_theme = "--skip-theme" in args
+    skip_scoring = "--skip-scoring" in args or "--skip-master" in args  # --skip-master 为别名
     skip_sync = "--skip-sync" in args
     scan_limit = 0
     since_hours = None
@@ -214,8 +233,10 @@ if __name__ == "__main__":
 
     success = run_pipeline(
         date=date,
-        skip_star=skip_star,
-        skip_master=skip_master,
+        skip_feishu=skip_feishu,
+        skip_radar=skip_radar,
+        skip_theme=skip_theme,
+        skip_scoring=skip_scoring,
         skip_sync=skip_sync,
         scan_limit=scan_limit,
         since_hours=since_hours,

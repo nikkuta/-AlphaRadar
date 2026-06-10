@@ -29,11 +29,11 @@ _SRC_DIR = str(Path(__file__).resolve().parent.parent / "src")
 if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
 
-from core.data_fetcher import get_stock_basic, get_daily_data, fetch_all_indices  # noqa: E402
+from core.data_fetcher import get_stock_basic, get_daily_data, fetch_all_indices, get_index_data  # noqa: E402
 from engine.strategies import MomentumCoarseFilter  # noqa: E402
-from engine.indicators import compute_indicators, compute_market_breadth  # noqa: E402
+from engine.indicators import compute_indicators, compute_market_breadth, calculate_original_rs  # noqa: E402
 from engine.feature_extractor import extract_vcp_features  # noqa: E402
-from core.db import init_db, get_connection, upsert_market_breadth, upsert_signals, upsert_index_summary  # noqa: E402
+from core.db import init_db, get_connection, upsert_market_breadth, upsert_signals, upsert_index_summary, upsert_daily_indicators, upsert_rs_daily  # noqa: E402
 from core.data_fetcher import INDEX_LIST as _INDEX_NAMES  # noqa: E402
 
 # ── 扫描参数 ────────────────────────────────────────────────────────────────────
@@ -81,6 +81,15 @@ def main():
     scan_list = df_stocks if SCAN_LIMIT <= 0 else df_stocks.head(SCAN_LIMIT)
     total = len(scan_list)
     print(f"[INFO] 本次扫描 {total} 只股票\n")
+
+    # ── 提前拉取上证指数（用于通达信 RS 指标计算） ───────────────────────────
+    print("[INDEX] 拉取上证指数 (000001.SH) 用于 RS 计算...")
+    sh_index_df = get_index_data("000001.SH", START_DATE, END_DATE)
+    if not sh_index_df.empty:
+        sh_index_df = sh_index_df.sort_values("trade_date", ascending=True).reset_index(drop=True)
+        print(f"  [OK] {len(sh_index_df)} 天\n")
+    else:
+        print(f"  [WARN] 上证指数数据为空，RS 指标将跳过\n")
 
     # ── 统计容器 ──────────────────────────────────────────────────────────────
     vcp_hits = []
@@ -136,7 +145,7 @@ def main():
         
         # ── 命中股：计算完整技术指标并准备写入 SQLite ──
         if is_breakout or is_vcp:
-            ind = compute_indicators(df)
+            ind = compute_indicators(df, sh_index_df if not sh_index_df.empty else None)
             if ind is not None:
                 vcp = extract_vcp_features(df)   # VCP 形态特征
                 ind.update(vcp)                  # 合并到信号行
@@ -153,14 +162,13 @@ def main():
                 breakout_hits.append(ts_code)
                 print(
                     f"[BREAKOUT] {ts_code} {name} "
-                    f"| K\u7ebf: {len(df)}\u5929 | RS: {result.get('rs_rating', 0)}% "
-                    f"| \u91cf\u6bd4: {ind.get('vol_ratio', '?')}"
+                    f"| K\u7ebf: {len(df)}\u5929 | \u91cf\u6bd4: {ind.get('vol_ratio', '?')}"
                 )
             elif is_vcp:
                 vcp_hits.append(ts_code)
                 print(
                     f"[VCP] {ts_code} {name} "
-                    f"| K\u7ebf: {len(df)}\u5929 | RS: {result.get('rs_rating', 0)}%"
+                    f"| K\u7ebf: {len(df)}\u5929"
                 )
 
     # ── 保存 TOP100 成交额快照 (供 theme_radar 读取) ────────────────────
@@ -193,7 +201,55 @@ def main():
         upsert_market_breadth(conn, breadth)
         print(f"  width_50={breadth['width_50']}% | count_250y={breadth['count_250y']}")
 
-        # 3b: 个股信号
+        # 3b: 全市场每日指标 (daily_indicators + rs_daily)
+        print(f"[DB] 计算全市场每日指标...")
+        daily_rows = []
+        rs_rows = []
+        for ts_code, df in all_stock_data:
+            if len(df) < 5:
+                continue
+
+            close_s = df["close"]
+            vol_s = df["vol"]
+            last = df.iloc[-1]
+
+            ma5_v = close_s.rolling(5, min_periods=5).mean().iloc[-1]
+            ma10_v = close_s.rolling(10, min_periods=10).mean().iloc[-1]
+            ma20_v = close_s.rolling(20, min_periods=20).mean().iloc[-1]
+            vol_ma5_v = vol_s.rolling(5, min_periods=5).mean().iloc[-1]
+
+            daily_rows.append({
+                "date": END_DATE,
+                "ts_code": ts_code,
+                "open": round(float(last.get("open", 0)), 2),
+                "high": round(float(last.get("high", 0)), 2),
+                "low": round(float(last.get("low", 0)), 2),
+                "close": round(float(last.get("close", 0)), 2),
+                "vol": round(float(last.get("vol", 0)), 2),
+                "vol_ma5": round(float(vol_ma5_v), 2) if pd.notna(vol_ma5_v) else None,
+                "ma5": round(float(ma5_v), 2) if pd.notna(ma5_v) else None,
+                "ma10": round(float(ma10_v), 2) if pd.notna(ma10_v) else None,
+                "ma20": round(float(ma20_v), 2) if pd.notna(ma20_v) else None,
+            })
+
+            # RS 计算（需 20 天数据）
+            if not sh_index_df.empty and len(df) >= 21:
+                rs_result = calculate_original_rs(df, sh_index_df)
+                if not rs_result.empty:
+                    last_rs = rs_result["rs"].iloc[-1]
+                    if pd.notna(last_rs):
+                        rs_rows.append({
+                            "date": END_DATE,
+                            "ts_code": ts_code,
+                            "rs": round(float(last_rs), 2),
+                        })
+
+        upsert_daily_indicators(conn, daily_rows)
+        upsert_rs_daily(conn, rs_rows)
+        print(f"  daily_indicators: {len(daily_rows)} 行")
+        print(f"  rs_daily: {len(rs_rows)} 行")
+
+        # 3c: 个股信号
         print(f"[DB] 写入 {len(signal_rows)} 条信号记录...")
         upsert_signals(conn, signal_rows)
 
@@ -221,7 +277,7 @@ def main():
         _KEY_INDICES = {"000985.CSI": "中证全指", "399303.SZ": "国证2000", "931643.CSI": "科创创业50"}
         for row in index_rows:
             if row["ts_code"] in _KEY_INDICES:
-                print(f"  ★ {row['name']}: {row.get('close', 0):.2f} | MA60={row.get('ma60', 'N/A')} | RS={row.get('rs_rating', 'N/A')}")
+                print(f"  ★ {row['name']}: {row.get('close', 0):.2f} | MA60={row.get('ma60', 'N/A')}")
 
         conn.commit()
         print("[DB] SQLite 写入完成。")

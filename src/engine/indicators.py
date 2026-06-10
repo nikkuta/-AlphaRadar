@@ -7,18 +7,71 @@ AlphaRadar V1 — 技术指标计算模块
 计算内容：
   - 均线系统: MA5/10/20/60, 量能均线 VOL_MA5/10/20
   - EMA 系统: EMA5/EMA13, 乖离率 BIAS_EMA5/EMA13
-  - 量比 + RS Rating
+  - 量比
+  - 通达信原始相对强度: RS
   - K 线形态: 实体/上影/下影/振幅/十字星/大阳线/涨停/波动收缩
 """
 
 import pandas as pd
+import numpy as np
 
 
-def compute_indicators(df: pd.DataFrame) -> dict:
+# ═══════════════════════════════════════════════════════════════════════════════
+#  通达信/同花顺风格原始相对强度 (RS) 指标
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def calculate_original_rs(stock_df: pd.DataFrame, sh_index_df: pd.DataFrame) -> pd.DataFrame:
+    """计算通达信/同花顺风格原始相对强度 (RS) 指标。
+
+    公式 (完全对齐通达信):
+        RS1 := CLOSE / INDEXC;         // 个股收盘价 ÷ 上证指数收盘价
+        RSS := SUM(RS1, 20) / 20;      // RS1 的 20 日简单移动平均
+        RS  := ((RS1 / RSS) - 1) * 10; // 当前比值偏离 20 日均值的百分比，放大 10 倍
+
+    指标含义:
+        RS 曲线向上 → 个股持续跑赢大盘
+        RS 曲线向下 → 个股输给大盘
+        正值表示个股当前相对强度高于 20 日平均，负值表示低于平均
+
+    参数:
+        stock_df:   个股日线 DataFrame，含 ['trade_date', 'close'] 列，时间正序
+        sh_index_df: 上证指数日线 DataFrame，含 ['trade_date', 'close'] 列，时间正序
+
+    返回:
+        DataFrame — 含 ['date', 'rs'] 列。前 19 天 RS 为 NaN（滚动窗口未满足）。
+    """
+    stock = stock_df[["trade_date", "close"]].copy()
+    stock.rename(columns={"close": "stock_close"}, inplace=True)
+
+    index = sh_index_df[["trade_date", "close"]].copy()
+    index.rename(columns={"close": "index_close"}, inplace=True)
+
+    merged = pd.merge(stock, index, on="trade_date", how="inner")
+
+    if merged.empty:
+        return pd.DataFrame(columns=["date", "rs"])
+
+    rs1 = merged["stock_close"] / merged["index_close"]
+    rss = rs1.rolling(window=20, min_periods=20).mean()
+    rs = ((rs1 / rss) - 1.0) * 10.0
+
+    result = merged[["trade_date"]].rename(columns={"trade_date": "date"})
+    result["rs"] = np.where(pd.notna(rs), rs.round(2), None)
+
+    return result
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+#  技术指标计算主函数
+# ═══════════════════════════════════════════════════════════════════════════════
+
+
+def compute_indicators(df: pd.DataFrame, sh_index_df: pd.DataFrame = None) -> dict:
     """对单只股票的日线 DataFrame 计算全部技术指标，返回信号 dict。
 
     参数:
         df: 时间正序的日线 DataFrame，至少 60 行，含 open/high/low/close/vol/amount/pct_chg
+        sh_index_df: 上证指数日线 DataFrame（可选，用于计算 RS 指标），含 trade_date/close
 
     返回:
         dict — 包含所有指标字段，可直接 upsert 到 signals 表
@@ -55,9 +108,17 @@ def compute_indicators(df: pd.DataFrame) -> dict:
     bias_ema5 = round((d0["close"] - ema5.iloc[-1]) / ema5.iloc[-1] * 100, 2) if ema5.iloc[-1] > 0 else 0
     bias_ema13 = round((d0["close"] - ema13.iloc[-1]) / ema13.iloc[-1] * 100, 2) if ema13.iloc[-1] > 0 else 0
 
-    # ── 量比 + RS Rating ────────────────────────────────────────────────────
+    # ── 量比 ────────────────────────────────────────────────────────────────
     vol_ratio = round(d0["vol"] / vol_ma5.iloc[-2], 2) if len(vol_ma5) > 1 and vol_ma5.iloc[-2] > 0 else 0
-    rs_rating = round((d0["close"] / close.iloc[-21] - 1) * 100, 2) if len(close) > 21 and close.iloc[-21] > 0 else 0
+
+    # ── 通达信原始相对强度 RS ──────────────────────────────────────────────
+    rs_strength = None
+    if sh_index_df is not None and not sh_index_df.empty:
+        rs_df = calculate_original_rs(df, sh_index_df)
+        if not rs_df.empty:
+            latest_rs = rs_df["rs"].iloc[-1]
+            if pd.notna(latest_rs):
+                rs_strength = round(float(latest_rs), 2)
 
     # ── K 线形态 ─────────────────────────────────────────────────────────────
     body = abs(d0["close"] - d0["open"])
@@ -112,9 +173,10 @@ def compute_indicators(df: pd.DataFrame) -> dict:
         "ema13": round(ema13.iloc[-1], 2),
         "bias_ema5": bias_ema5,
         "bias_ema13": bias_ema13,
-        # 量比 + 动量
+        # 量比
         "vol_ratio": vol_ratio,
-        "rs_rating": rs_rating,
+        # 通达信原始相对强度
+        "rs_strength": rs_strength,
         # K 线形态
         "body": round(body, 4),
         "upper_shadow": round(upper_shadow, 4),

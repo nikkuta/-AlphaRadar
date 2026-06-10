@@ -25,8 +25,7 @@ from datetime import datetime, timedelta
 # ── 路径设置 ──────────────────────────────────────────────────────────────────
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 _SRC_DIR = str(_PROJECT_ROOT / "src")
-_CONFIG_DIR = str(_PROJECT_ROOT / "config")
-for _p in [_SRC_DIR, _CONFIG_DIR]:
+for _p in [_SRC_DIR, str(_PROJECT_ROOT)]:
     if _p not in sys.path:
         sys.path.insert(0, _p)
 

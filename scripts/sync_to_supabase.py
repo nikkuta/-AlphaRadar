@@ -35,7 +35,8 @@ from config.settings import SUPABASE_URL, SUPABASE_KEY, NEWS_CACHE_DIR
 
 # ── 可同步的表 ─────────────────────────────────────────────────────────────────
 TABLES = ["signals", "market_breadth", "index_summary", "star_posts",
-          "market_macro_daily", "top_100_history", "ai_radar_reports"]
+          "market_macro_daily", "top_100_history", "ai_radar_reports",
+          "daily_indicators", "rs_daily"]
 
 # 知识星球全量帖子 JSON 路径
 STAR_POSTS_FILE = NEWS_CACHE_DIR / "star_posts_all.json"

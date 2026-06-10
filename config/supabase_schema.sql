@@ -30,9 +30,9 @@ CREATE TABLE IF NOT EXISTS signals (
     ema13                   REAL,
     bias_ema5               REAL,
     bias_ema13              REAL,
-    -- 量比 + 动量
+    -- 量比 + 通达信原始相对强度
     vol_ratio               REAL,
-    rs_rating               REAL,
+    rs_strength             REAL,
     -- K线形态
     body                    REAL,
     upper_shadow            REAL,
@@ -66,6 +66,9 @@ CREATE TABLE IF NOT EXISTS signals (
     closing_range_pct       REAL DEFAULT 0,
     trade_plan              TEXT DEFAULT '{}',
     technical_commentary    TEXT DEFAULT '',
+    -- V3.0 三维打分
+    scoring_json            TEXT DEFAULT '{}',
+    total_score             REAL DEFAULT 0,
     PRIMARY KEY (date, ts_code)
 );
 
@@ -151,6 +154,10 @@ ALTER TABLE signals ADD COLUMN IF NOT EXISTS closing_range_pct    REAL DEFAULT 0
 ALTER TABLE signals ADD COLUMN IF NOT EXISTS trade_plan           TEXT DEFAULT '{}';
 ALTER TABLE signals ADD COLUMN IF NOT EXISTS technical_commentary TEXT DEFAULT '';
 
+-- ── 迁移: 为已存在的 signals 表添加 V3.0 列 ───────
+ALTER TABLE signals ADD COLUMN IF NOT EXISTS scoring_json         TEXT DEFAULT '{}';
+ALTER TABLE signals ADD COLUMN IF NOT EXISTS total_score          REAL DEFAULT 0;
+
 -- ── 6. market_macro_daily 每日宏观快照 ───────────────────────
 CREATE TABLE IF NOT EXISTS market_macro_daily (
     date                TEXT PRIMARY KEY,
@@ -192,6 +199,30 @@ CREATE TABLE IF NOT EXISTS ai_radar_reports (
     generated_at        TEXT
 );
 
+-- ── 9. daily_indicators 全市场每日指标 (K线 + 均线 + 成交量) ─
+CREATE TABLE IF NOT EXISTS daily_indicators (
+    date        TEXT NOT NULL,
+    ts_code     TEXT NOT NULL,
+    open        REAL,
+    high        REAL,
+    low         REAL,
+    close       REAL,
+    vol         REAL,
+    vol_ma5     REAL,
+    ma5         REAL,
+    ma10        REAL,
+    ma20        REAL,
+    PRIMARY KEY (date, ts_code)
+);
+
+-- ── 10. rs_daily 全市场每日相对强度 ────────────────────────────
+CREATE TABLE IF NOT EXISTS rs_daily (
+    date        TEXT NOT NULL,
+    ts_code     TEXT NOT NULL,
+    rs          REAL,
+    PRIMARY KEY (date, ts_code)
+);
+
 -- ── 新增索引 ───────────────────────────────────────────────────
 CREATE INDEX IF NOT EXISTS idx_top100_date ON top_100_history(date);
 CREATE INDEX IF NOT EXISTS idx_top100_code ON top_100_history(ts_code);
@@ -209,4 +240,13 @@ CREATE POLICY "Public read top_100_history" ON top_100_history
     FOR SELECT USING (true);
 
 CREATE POLICY "Public read ai_radar_reports" ON ai_radar_reports
+    FOR SELECT USING (true);
+
+ALTER TABLE daily_indicators ENABLE ROW LEVEL SECURITY;
+ALTER TABLE rs_daily ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "Public read daily_indicators" ON daily_indicators
+    FOR SELECT USING (true);
+
+CREATE POLICY "Public read rs_daily" ON rs_daily
     FOR SELECT USING (true);
