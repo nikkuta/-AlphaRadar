@@ -82,15 +82,7 @@ CREATE TABLE IF NOT EXISTS market_breadth (
     count_250y       INTEGER
 );
 
--- ── 3. star_posts 知识星球帖子 ───────────────────────────────
-CREATE TABLE IF NOT EXISTS star_posts (
-    content_hash TEXT PRIMARY KEY,       -- MD5 哈希，唯一冲突键
-    content      TEXT NOT NULL,           -- 清洗后纯文本帖子
-    datetime     TEXT DEFAULT '',         -- 帖子发布时间 'YYYY-MM-DD HH:MM'
-    created_at   TIMESTAMPTZ DEFAULT NOW()
-);
-
--- ── 4. index_summary 指数摘要 ──────────────────────────────────
+-- ── 3. index_summary 指数摘要 ──────────────────────────────────
 CREATE TABLE IF NOT EXISTS index_summary (
     date        TEXT NOT NULL,
     ts_code     TEXT NOT NULL,
@@ -113,13 +105,11 @@ CREATE INDEX IF NOT EXISTS idx_signals_date ON signals(date);
 CREATE INDEX IF NOT EXISTS idx_signals_code ON signals(ts_code);
 CREATE INDEX IF NOT EXISTS idx_signals_strategy ON signals(strategy);
 CREATE INDEX IF NOT EXISTS idx_index_date ON index_summary(date);
-CREATE INDEX IF NOT EXISTS idx_star_posts_datetime ON star_posts(datetime);
 
 -- ── RLS 策略 ───────────────────────────────────────────────────
 -- 启用行级安全
 ALTER TABLE signals ENABLE ROW LEVEL SECURITY;
 ALTER TABLE market_breadth ENABLE ROW LEVEL SECURITY;
-ALTER TABLE star_posts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE index_summary ENABLE ROW LEVEL SECURITY;
 
 -- 公开读取策略: 匿名用户可读非隐藏数据
@@ -127,9 +117,6 @@ CREATE POLICY "Public read visible signals" ON signals
     FOR SELECT USING (is_hidden = false);
 
 CREATE POLICY "Public read market_breadth" ON market_breadth
-    FOR SELECT USING (true);
-
-CREATE POLICY "Public read star_posts" ON star_posts
     FOR SELECT USING (true);
 
 CREATE POLICY "Public read index_summary" ON index_summary
@@ -158,7 +145,7 @@ ALTER TABLE signals ADD COLUMN IF NOT EXISTS technical_commentary TEXT DEFAULT '
 ALTER TABLE signals ADD COLUMN IF NOT EXISTS scoring_json         TEXT DEFAULT '{}';
 ALTER TABLE signals ADD COLUMN IF NOT EXISTS total_score          REAL DEFAULT 0;
 
--- ── 6. market_macro_daily 每日宏观快照 ───────────────────────
+-- ── 4. market_macro_daily 每日宏观快照 ───────────────────────
 CREATE TABLE IF NOT EXISTS market_macro_daily (
     date                TEXT PRIMARY KEY,
     index_close         REAL,
@@ -179,7 +166,7 @@ CREATE TABLE IF NOT EXISTS market_macro_daily (
     width_50_extreme    TEXT
 );
 
--- ── 7. top_100_history TOP100 历史 (霸榜值) ───────────────────
+-- ── 5. top_100_history TOP100 历史 (霸榜值) ───────────────────
 CREATE TABLE IF NOT EXISTS top_100_history (
     date        TEXT NOT NULL,
     ts_code     TEXT NOT NULL,
@@ -189,7 +176,7 @@ CREATE TABLE IF NOT EXISTS top_100_history (
     PRIMARY KEY (date, ts_code)
 );
 
--- ── 8. ai_radar_reports AI 雷达报告 ────────────────────────────
+-- ── 6. ai_radar_reports AI 雷达报告 ────────────────────────────
 CREATE TABLE IF NOT EXISTS ai_radar_reports (
     date                TEXT PRIMARY KEY,
     market_summary      TEXT,
@@ -199,7 +186,7 @@ CREATE TABLE IF NOT EXISTS ai_radar_reports (
     generated_at        TEXT
 );
 
--- ── 9. daily_indicators 全市场每日指标 (K线 + 均线 + 成交量) ─
+-- ── 7. daily_indicators 全市场每日指标 (K线 + 均线 + 成交量) ─
 CREATE TABLE IF NOT EXISTS daily_indicators (
     date        TEXT NOT NULL,
     ts_code     TEXT NOT NULL,
@@ -215,7 +202,7 @@ CREATE TABLE IF NOT EXISTS daily_indicators (
     PRIMARY KEY (date, ts_code)
 );
 
--- ── 10. rs_daily 全市场每日相对强度 ────────────────────────────
+-- ── 8. rs_daily 全市场每日相对强度 ────────────────────────────
 CREATE TABLE IF NOT EXISTS rs_daily (
     date        TEXT NOT NULL,
     ts_code     TEXT NOT NULL,

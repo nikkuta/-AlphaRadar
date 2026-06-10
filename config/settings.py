@@ -60,10 +60,10 @@ DEEPSEEK_BASE_URL: str = os.getenv(
 ).strip()
 DEEPSEEK_MODEL: str = os.getenv("DEEPSEEK_MODEL", "deepseek-chat").strip()
 
-# DeepSeek Embedding 模型 (主线匹配用)
-DEEPSEEK_EMBEDDING_MODEL: str = os.getenv(
-    "DEEPSEEK_EMBEDDING_MODEL", "deepseek-chat"
-).strip()
+# DeepSeek Embedding 模型 (主线匹配用，可选)
+# DeepSeek 官方暂未提供独立 embedding 模型，主线匹配会自动降级为关键词匹配。
+# 如需启用 embedding，在 .env 中填入实际可用的模型名（如通过第三方代理）。
+DEEPSEEK_EMBEDDING_MODEL: str = os.getenv("DEEPSEEK_EMBEDDING_MODEL", "").strip()
 
 # Supabase 云数据库配置（阶段三：数据同步 + 前端读取）
 SUPABASE_URL: str = os.getenv("SUPABASE_URL", "").strip()

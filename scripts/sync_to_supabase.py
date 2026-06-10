@@ -16,7 +16,6 @@ AlphaRadar V1 — Supabase 数据同步脚本
 """
 
 import sys
-import json
 import time
 from pathlib import Path
 from datetime import datetime
@@ -31,15 +30,12 @@ for _p in [_SRC_DIR, _CONFIG_DIR]:
 
 import pandas as pd
 from core.db import get_connection, DB_PATH
-from config.settings import SUPABASE_URL, SUPABASE_KEY, NEWS_CACHE_DIR
+from config.settings import SUPABASE_URL, SUPABASE_KEY
 
 # ── 可同步的表 ─────────────────────────────────────────────────────────────────
-TABLES = ["signals", "market_breadth", "index_summary", "star_posts",
+TABLES = ["signals", "market_breadth", "index_summary",
           "market_macro_daily", "top_100_history", "ai_radar_reports",
           "daily_indicators", "rs_daily"]
-
-# 知识星球全量帖子 JSON 路径
-STAR_POSTS_FILE = NEWS_CACHE_DIR / "star_posts_all.json"
 
 # 批量写入大小（Supabase 单次请求上限约 1000 行）
 BATCH_SIZE = 500
@@ -148,71 +144,6 @@ def sync_table(client, table_name: str, df: pd.DataFrame) -> dict:
     return {"success": success, "failed": failed}
 
 
-def sync_star_posts(client) -> dict:
-    """同步知识星球帖子到 Supabase，按 content_hash (MD5) 去重。
-
-    从本地 star_posts_all.json 读取全量帖子，
-    利用 Supabase upsert + content_hash 主键冲突自动跳过重复行。
-
-    返回: {"success": int, "failed": int}
-    """
-    if not STAR_POSTS_FILE.exists():
-        print("  无星球帖子文件，跳过")
-        return {"success": 0, "failed": 0}
-
-    try:
-        with open(STAR_POSTS_FILE, "r", encoding="utf-8") as f:
-            posts = json.load(f)
-    except Exception as e:
-        print(f"  [WARN] 星球帖子文件读取失败: {e}")
-        return {"success": 0, "failed": 0}
-
-    if not posts:
-        print("  星球帖子文件为空，跳过")
-        return {"success": 0, "failed": 0}
-
-    # 提取 Supabase 需要的字段
-    records = []
-    for p in posts:
-        records.append({
-            "content_hash": p.get("content_hash", ""),
-            "content": p.get("content", ""),
-            "datetime": p.get("datetime", ""),
-        })
-
-    total = len(records)
-    success = 0
-    failed = 0
-
-    for i in range(0, total, BATCH_SIZE):
-        batch = records[i:i + BATCH_SIZE]
-        batch_num = i // BATCH_SIZE + 1
-        total_batches = (total + BATCH_SIZE - 1) // BATCH_SIZE
-
-        try:
-            client.table("star_posts").upsert(
-                batch,
-                on_conflict="content_hash"
-            ).execute()
-            success += len(batch)
-            print(f"  [{batch_num}/{total_batches}] {len(batch)} 行 OK")
-        except Exception as e:
-            print(f"  [{batch_num}/{total_batches}] 批量失败: {e}，逐行重试...")
-            for row in batch:
-                try:
-                    client.table("star_posts").upsert(
-                        row,
-                        on_conflict="content_hash"
-                    ).execute()
-                    success += 1
-                except Exception as row_e:
-                    failed += 1
-                    print(f"    帖子 {row.get('content_hash','?')[:8]}... 失败: {row_e}")
-
-        if i + BATCH_SIZE < total:
-            time.sleep(0.3)
-
-    return {"success": success, "failed": failed}
 
 
 def sync_all(date: str = None, table_filter: str = None):
@@ -248,12 +179,9 @@ def sync_all(date: str = None, table_filter: str = None):
 
         print(f"[SYNC] {table_name}...")
 
-        # star_posts 从 JSON 文件读取，不走 SQLite
+        # star_posts 已废弃（知识星球 → 飞书迁移），跳过
         if table_name == "star_posts":
-            result = sync_star_posts(client)
-            total_success += result["success"]
-            total_failed += result["failed"]
-            print(f"  完成: 成功 {result['success']} | 失败 {result['failed']}\n")
+            print(f"  已废弃，跳过\n")
             continue
 
         df = read_table(table_name, date)

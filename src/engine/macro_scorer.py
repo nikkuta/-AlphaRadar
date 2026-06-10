@@ -278,7 +278,7 @@ def _call_embedding_api(text: str) -> Optional[List[float]]:
     import urllib.request
     import urllib.error
 
-    if not DEEPSEEK_API_KEY:
+    if not DEEPSEEK_API_KEY or not DEEPSEEK_EMBEDDING_MODEL:
         return None
 
     url = f"{DEEPSEEK_BASE_URL}/v1/embeddings"
