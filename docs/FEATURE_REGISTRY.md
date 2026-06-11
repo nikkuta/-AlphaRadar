@@ -70,22 +70,35 @@ V3.0 将旧版单一 LLM 打分（`master_agent.py`）重构为 **确定性三�
 
 **设计理念**: A 股最暴利的股票往往是"图形好 + 逻辑硬 + 情绪热"三者共振，用乘数效应将超级牛股排序拔高到最顶层。
 
-### 2.2 技术面确定性打分 (`S_tech`, 权重 50%)
+### 2.2 技术面确定性打分 (`S_tech`, 权重 50%) — V3.1
 **文件**: `src/engine/tech_scorer.py` → `compute_tech_score()`
 
 零 LLM 依赖的纯确定性算法。基准分 50，逐条应用加减分规则，最终 clamp 到 [0, 100]。
+V3.1 引入 Z_ext_20 = (Close - MA20) / max(ATR20, 0.01) 动力学偏离度算子，替代旧版 BIAS_EMA5。
+
+**A. 筹码与结构（最高 +30）**:
 
 | 条件 | 加减分 | 设计意图 |
 |------|--------|----------|
 | compression_ratio < 0.6 ∧ vol_dry_up_days ≥ 3 | +15 | 筹码极度干净 |
 | wyckoff_ratio > 1.2 | +10 | 机构吸筹明显 |
 | is_higher_lows = true | +5 | 底部抬高确认 |
-| closing_range_pct > 90% | +10 | 光头大阳线 |
-| is_limit_up = true | +10 (豁免乖离扣分) | 涨停即正义 |
-| BIAS_EMA5 > 8% ∧ 未涨停 | -15 | 乖离反噬 |
-| closing_range_pct < 60% | -15 | 长上影抛压 |
+
+**B. 爆发与表态（互斥，最高 +15）**:
+
+| 条件 | 加减分 | 设计意图 |
+|------|--------|----------|
+| is_limit_up = true | +15 | 涨停表态（豁免动力学超买扣分） |
+| closing_range_pct > 90% ∧ ¬涨停 | +10 | 光头大阳线 |
+
+**C. 风险与阻尼（扣分无上限）**:
+
+| 条件 | 加减分 | 设计意图 |
+|------|--------|----------|
+| (close - pivot_low) > 2.5 × ATR20 | -15 | 止损成本过高 |
+| Z_ext_20 > 4.0 ∧ ¬涨停 | -20 | 动力学超买（短期赶顶） |
+| closing_range_pct < 40% | -15 | 长上影抛压（Shooting Star） |
 | base_max_depth_pct > 35% | -10 | 套牢盘太重 |
-| (close - pivot_low) > 2 × ATR20 | -15 | 止损成本过高 |
 
 ### 2.3 宏观三维打分 (`S_macro`, 权重 30%)
 **文件**: `src/engine/macro_scorer.py` → `compute_macro_score()`

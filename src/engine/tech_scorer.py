@@ -1,13 +1,16 @@
 """
-AlphaRadar V3.0 — 技术面确定性打分模块
+AlphaRadar V3.1 — 技术面确定性打分模块
 ========================================
 
-VCP 加减分规则从 master_agent.py Prompt 中提取，代码化为确定性算法。
-基准分 50，通过加分/扣分规则调整，最终 clamp 到 [0, 100]。
+V3.1 升级要点 (相对于 V3.0):
+  - 废除 BIAS_EMA5，引入 Z_ext_20 = (Close - MA20) / max(ATR20, 0.01) 动力学偏离度算子
+  - 涨停/光头阳线改为互斥逻辑 (if-else)，消除共线性双重计分
+  - 止损距离 2→2.5×ATR，长上影 <60%→<40%
+  - 涨停加分 +15 (含豁免动力学超买扣分)
 
 设计原则:
   - 所有规则为确定性数值计算，零 LLM 依赖
-  - 每个计分项有明确的设计意图注释
+  - 多维正交检验，自适应 A 股波动率
   - 输出结构化 dict，包含各维度分值和原因说明
 """
 
@@ -54,15 +57,21 @@ def compute_tech_score(signal_row: Dict[str, Any]) -> Dict[str, Any]:
     higher_lows = _b("is_higher_lows")
     closing_range = _f("closing_range_pct")
     is_limit_up = _b("is_limit_up")
-    bias_ema5 = _f("bias_ema5")
     base_depth = _f("base_max_depth_pct")
     close = _f("close")
+    ma20 = _f("ma20")
     pivot_low = _f("pivot_low")
     atr20 = _f("atr_20")
+
+    # ── V3.1 动力学偏离度算子 Z_ext_20 ────────────────────────────────
+    atr20_safe = max(atr20, 0.01)  # 防御性守卫，防止除零
+    z_ext_20 = (close - ma20) / atr20_safe if ma20 > 0 else 0.0
 
     # ═════════════════════════════════════════════════════════════
     #  加分规则
     # ═════════════════════════════════════════════════════════════
+
+    # ── A. 筹码与结构 (最高 +30) ──────────────────────────────────
 
     # 1. 筹码极度干净: compression_ratio < 0.6 且缩量天数 >= 3
     if compression > 0 and compression < 0.6 and vol_dry_up >= 3:
@@ -85,17 +94,18 @@ def compute_tech_score(signal_row: Dict[str, Any]) -> Dict[str, Any]:
             "points": 5,
         })
 
-    # 4. 光头大阳线: closing_range_pct > 90%
-    if closing_range > 90:
-        bonus_items.append({
-            "reason": "光头大阳线(收盘强度{:.1f}%>90%)".format(closing_range),
-            "points": 10,
-        })
+    # ── B. 爆发与表态 (互斥逻辑，最高 +15) ──────────────────────────
 
-    # 5. 涨停即正义: 涨停 +10, 豁免乖离扣分
+    # 4. 涨停表态 +15 (屏蔽光头阳线，豁免动力学超买)
+    #    或 光头大阳线 +10 (仅当未涨停时)
     if is_limit_up:
         bonus_items.append({
-            "reason": "涨停封板(豁免乖离扣分)",
+            "reason": "涨停封板(+15,豁免动力学超买)",
+            "points": 15,
+        })
+    elif closing_range > 90:
+        bonus_items.append({
+            "reason": "光头大阳线(收盘强度{:.1f}%>90%)".format(closing_range),
             "points": 10,
         })
 
@@ -103,36 +113,38 @@ def compute_tech_score(signal_row: Dict[str, Any]) -> Dict[str, Any]:
     #  扣分规则
     # ═════════════════════════════════════════════════════════════
 
-    # 1. 乖离反噬: BIAS_EMA5 > 8% 且未涨停
-    if bias_ema5 > 8 and not is_limit_up:
+    # ── C. 风险与阻尼 (扣分无上限) ────────────────────────────────
+
+    # 1. 静力学防线: 止损成本过高 (close - pivot_low) > 2.5 * ATR20
+    if pivot_low > 0 and atr20 > 0:
+        stop_distance = close - pivot_low
+        if stop_distance > 2.5 * atr20:
+            penalty_items.append({
+                "reason": "止损成本过高(距枢轴低点{:.2f}>2.5×ATR20={:.2f})".format(
+                    stop_distance, 2.5 * atr20),
+                "points": -15,
+            })
+
+    # 2. 动力学防线: Z_ext_20 > 4.0 且未涨停 → 短期赶顶风险
+    if z_ext_20 > 4.0 and not is_limit_up:
         penalty_items.append({
-            "reason": "乖离反噬(BIAS_EMA5={:.1f}%>8%,追高风险)".format(bias_ema5),
+            "reason": "动力学超买(Z_ext_20={:.1f}>4.0,短期赶顶风险)".format(z_ext_20),
+            "points": -20,
+        })
+
+    # 3. 日内抛压验证: closing_range_pct < 40% (Shooting Star)
+    if closing_range > 0 and closing_range < 40:
+        penalty_items.append({
+            "reason": "长上影抛压(收盘强度{:.1f}%<40%,Shooting Star)".format(closing_range),
             "points": -15,
         })
 
-    # 2. 长上影抛压: closing_range_pct < 60%
-    if closing_range > 0 and closing_range < 60:
-        penalty_items.append({
-            "reason": "长上影抛压(收盘强度{:.1f}%<60%)".format(closing_range),
-            "points": -15,
-        })
-
-    # 3. 套牢盘太重: base_max_depth_pct > 35%
+    # 4. 套牢阻力验证: base_max_depth_pct > 35%
     if base_depth > 35:
         penalty_items.append({
             "reason": "套牢盘太重(基底深度{:.1f}%>35%)".format(base_depth),
             "points": -10,
         })
-
-    # 4. 止损成本过高: (close - pivot_low) > 2 * ATR20
-    if pivot_low > 0 and atr20 > 0:
-        stop_distance = close - pivot_low
-        if stop_distance > 2 * atr20:
-            penalty_items.append({
-                "reason": "止损成本过高(距枢轴低点{:.2f}>2×ATR20={:.2f})".format(
-                    stop_distance, 2 * atr20),
-                "points": -15,
-            })
 
     # ── 汇总计算 ──────────────────────────────────────────────────
     total_bonus = sum(item["points"] for item in bonus_items)
@@ -162,7 +174,7 @@ def compute_tech_score(signal_row: Dict[str, Any]) -> Dict[str, Any]:
 
 # ── 快速验证 ──────────────────────────────────────────────────────────
 if __name__ == "__main__":
-    # 模拟一条高分信号
+    # 模拟一条高分信号 (涨停股，验证互斥逻辑)
     test_row_high = {
         "compression_ratio": 0.45,
         "vol_dry_up_days": 4,
@@ -170,19 +182,20 @@ if __name__ == "__main__":
         "is_higher_lows": 1,
         "closing_range_pct": 95.0,
         "is_limit_up": 1,
-        "bias_ema5": 12.0,
         "base_max_depth_pct": 20.0,
         "close": 25.0,
+        "ma20": 23.0,
         "pivot_low": 22.0,
         "atr_20": 1.5,
     }
     result = compute_tech_score(test_row_high)
-    print("高分信号测试:")
+    print("V3.1 高分信号测试 (涨停股，验证互斥):")
     print(f"  分数: {result['score']}")
     print(f"  原因: {result['reason']}")
+    print(f"  [验证] 涨停+光头阳线互斥: 仅触发涨停+15, 不双重计分")
     print()
 
-    # 模拟一条低分信号
+    # 模拟一条低分信号 (Z_ext_20 超买 + 长上影)
     test_row_low = {
         "compression_ratio": 0.8,
         "vol_dry_up_days": 1,
@@ -190,13 +203,37 @@ if __name__ == "__main__":
         "is_higher_lows": 0,
         "closing_range_pct": 35.0,
         "is_limit_up": 0,
-        "bias_ema5": 10.0,
         "base_max_depth_pct": 40.0,
-        "close": 10.0,
-        "pivot_low": 8.0,
-        "atr_20": 0.5,
+        "close": 30.0,
+        "ma20": 25.0,
+        "pivot_low": 20.0,
+        "atr_20": 1.0,
     }
     result = compute_tech_score(test_row_low)
-    print("低分信号测试:")
+    print("V3.1 低分信号测试 (Z_ext_20超买+Shooting Star):")
     print(f"  分数: {result['score']}")
     print(f"  原因: {result['reason']}")
+    print(f"  [验证] Z_ext_20=(30-25)/1.0=5.0>4.0, 触发动力学超买-20")
+    print(f"  [验证] closing_range=35%<40%, 触发Shooting Star-15")
+    print()
+
+    # 模拟一条正常中分信号 (无极端情况)
+    test_row_mid = {
+        "compression_ratio": 0.55,
+        "vol_dry_up_days": 3,
+        "wyckoff_ratio": 1.3,
+        "is_higher_lows": 1,
+        "closing_range_pct": 85.0,
+        "is_limit_up": 0,
+        "base_max_depth_pct": 25.0,
+        "close": 15.0,
+        "ma20": 14.0,
+        "pivot_low": 13.5,
+        "atr_20": 0.8,
+    }
+    result = compute_tech_score(test_row_mid)
+    print("V3.1 中分信号测试 (正常VCP突破):")
+    print(f"  分数: {result['score']}")
+    print(f"  原因: {result['reason']}")
+    print(f"  [验证] Z_ext_20=(15-14)/0.8=1.25, 不触发超买")
+    print(f"  [验证] 止损距离=(15-13.5)=1.5 < 2.5*0.8=2.0, 不触发止损扣分")
