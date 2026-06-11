@@ -161,11 +161,11 @@ V3.0 中 Agent D **被降维为纯粹的信息降噪器**，不再参与打分�
     "engine_states": {"is_resonance_active": false, "resonance_multiplier": 1.0},
     "structural_reasons": {"tech_reason": "...", "macro_reason": "...", "sentiment_reason": "..."},
     "tech_breakdown": {
-      "A_筹码与结构": {"筹码极度干净": 15, "机构吸筹": 10},
-      "B_爆发与表态": {"涨停封板(+15,豁免动力学超买)": 15},
-      "C_风险与阻尼": {"动力学超买(Z=4.36>4.0)": -20},
-      "_bonus_items": [],
-      "_penalty_items": []
+      "A_筹码与结构": {},
+      "B_爆发与表态": {},
+      "C_风险与阻尼": {},
+      "_bonus_items": [{"reason": "筹码极度干净(波动收敛比0.45<0.6,缩量4天)", "points": 15}, {"reason": "机构吸筹(威科夫资金比1.50>1.2)", "points": 10}],
+      "_penalty_items": [{"reason": "动力学超买(Z_ext_20=4.4>4.0,短期赶顶风险)", "points": -20}]
     }
   }
 }
@@ -369,7 +369,7 @@ python src/crawlers/feishu_adapter.py --clear-cache    # 清除当日缓存后�
 | market_breadth | 市场宽度 | date, count_250y, width_50 |
 | index_summary | 指数摘要 | date, ts_code, close, pct_chg |
 | market_macro_daily | 红绿灯 | date, traffic_climate, momentum_state, style_direction, action_instruction |
-| top_100_history | TOP100历史 | date, ts_code, rank, amount |
+| top_100_history | TOP100历史 | date, ts_code, name, amount, pct_chg |
 | ai_radar_reports | AI聚类报告 | date, theme_clusters (JSON) |
 | daily_indicators | 全市场每日指标 | date, ts_code, open, high, low, close, vol, vol_ma5, ma5, ma10, ma20 |
 | rs_daily | 全市场每日相对强度 | date, ts_code, rs |
@@ -453,7 +453,7 @@ python scripts/pipeline.py 20260610 --scan-limit 100           # 调试: 只扫�
 | DEEPSEEK_API_KEY | DeepSeek API Key |
 | DEEPSEEK_BASE_URL | API 地址（默认 https://api.deepseek.com） |
 | DEEPSEEK_MODEL | 对话模型名（deepseek-chat 可配置） |
-| DEEPSEEK_EMBEDDING_MODEL | Embedding 模型名（V3.0 新增，默认 deepseek-chat） |
+| DEEPSEEK_EMBEDDING_MODEL | Embedding 模型名（V3.0 新增，默认为空，自动降级为关键词匹配） |
 | SUPABASE_URL | Supabase 项目 URL |
 | SUPABASE_KEY | Supabase API Key |
 | FEISHU_SPIDER_DIR | 飞书爬虫模块目录路径（自动计算） |

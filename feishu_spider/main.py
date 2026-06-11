@@ -58,7 +58,7 @@ def run_post_market_pipeline():
 
     # Step 3：数据对齐 & 打印结果
     print(f"\n[数据对齐成功] 今日捕获到飞书私域小作文共 {len(essays)} 条，"
-          f"准备送入 Master Agent 进行情绪共振评分。")
+          f"准备送入打分引擎进行情绪共振评分。")
 
     # 预览前 5 条小作文
     if essays:

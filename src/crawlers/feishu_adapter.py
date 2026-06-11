@@ -7,7 +7,7 @@ AlphaRadar V1 — 飞书爬虫适配器 (Feishu Adapter)
 核心职责：
     1. 数据格式转换：feishu {"time", "content"} → 老格式 {"content", "datetime", "content_hash"}
     2. 本地 JSON 缓存：日缓存 + 全量累积，避免 debug 阶段频繁请求飞书 API
-    3. 情绪摘要接口：get_feishu_sentiment(date) → 拼接文本，供 Master Agent Prompt 使用
+    3. 情绪摘要接口：get_feishu_sentiment(date) → 拼接文本，供情绪打分模块消费
 
 数据流向：
     feishu_spider.fetch_latest_essays()
@@ -53,7 +53,7 @@ _MIN_BODY_LENGTH = 20
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-#  缓存层（与老爬虫 star_scraper.py 缓存机制对齐）
+#  缓存层（与老爬虫缓存机制对齐）
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def _daily_cache_path(target_date: str) -> Path:
@@ -168,7 +168,7 @@ def _adapt_feishu_to_legacy(essays: list) -> list:
     """将飞书爬虫的 {"time", "content"} 转换为老格式 {"content", "datetime", "content_hash"}。
 
     设计意图：
-        下游 master_agent.py 的 Prompt 构建逻辑依赖 content 字段，
+        下游 sentiment_scorer.py 的 Prompt 构建逻辑依赖 content 字段，
         老爬虫的 content_hash 用于去重，datetime 用于展示。
         本函数补齐这些字段，并过滤噪音，确保下游无感知。
     """
@@ -387,7 +387,7 @@ if __name__ == "__main__":
 
         # 测试情绪摘要
         print(f"\n{'='*60}")
-        print(f"  Master Agent 情绪摘要预览（前 500 字）")
+        print(f"  情绪摘要预览（前 500 字）")
         print(f"{'='*60}")
         sentiment = get_feishu_sentiment(target_date)
         print(sentiment[:500])

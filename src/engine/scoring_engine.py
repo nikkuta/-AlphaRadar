@@ -279,9 +279,9 @@ def generate_ai_evaluation(
     # 降级：平铺 bonus/penalty 列表
     if not tech_lines:
         for item in tech_breakdown.get("_bonus_items", []):
-            tech_lines.append(f"  +{item.get('score',0)}: {item.get('reason','')}")
+            tech_lines.append(f"  +{item.get('points',0)}: {item.get('reason','')}")
         for item in tech_breakdown.get("_penalty_items", []):
-            tech_lines.append(f"  {item.get('score',0)}: {item.get('reason','')}")
+            tech_lines.append(f"  {item.get('points',0)}: {item.get('reason','')}")
     tech_detail = "\n".join(tech_lines) if tech_lines else reasons.get("tech_reason", "")
 
     prompt = f"""你是 AlphaRadar V3.0 的 AI 投研助手。请基于以下量化打分结果，用专业但简洁的投研语言，生成一段 {signal_row.get('name','该股')} 的盘后评价。
