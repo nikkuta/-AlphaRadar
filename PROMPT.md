@@ -23,7 +23,7 @@
 
 ### 1.2 开发阶段顺序
 - **数据库先行 → 后端先行**。在前端未搭建前，不进行前端相关开发。
-- 当前阶段：后端数据管线仍在完善，前端（`frontend/.gitkeep`）尚未启动。
+- 当前阶段：前端 Phase 1-3 已完成（单文件 index.html，三层架构 + Modal K 线），后端 AI 总评 + Agent D 摘要已接入 scoring_engine。
 
 ### 1.3 RS 指标纯正性
 - 严格按通达信原始公式翻译：`RS1=CLOSE/INDEXC; RSS=SMA(RS1,20); RS=((RS1/RSS)-1)*10`
@@ -93,3 +93,5 @@ Tushare API → CSV 缓存 (cache/daily/*.csv)
 - 非连续运行：Tushare 会自动补拉缺失交易日，SQLite 表缺口是诚实的
 - **不写 README**，等项目稳定后再补
 - **V3.1 技术面打分改进**：废除 BIAS_EMA5，引入 Z_ext_20 动力学偏离度算子；涨停/光头阳线互斥；止损 2→2.5×ATR；长上影 <60%→<40%
+- **AI 总评（scoring_engine.generate_ai_evaluation）**：基于结构化打分结果调用 DeepSeek 生成 100-180 字投研评价，temperature=0.3。API 失败降级为公式化摘要
+- **Agent D（sentiment_summarizer）**：存储纯摘要到 signals.private_sentiment（不含"近5日捕捉到..."前缀），前端条件展示

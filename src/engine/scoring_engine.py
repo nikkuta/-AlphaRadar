@@ -72,14 +72,21 @@ def _update_signal_score(conn, date: str, ts_code: str, result: Dict[str, Any]):
     macro_score = result.get("scoring_engine", {}).get("scores", {}).get("macro_score", 0)
     sent_score = result.get("scoring_engine", {}).get("scores", {}).get("sentiment_score", 0)
 
-    # 构建融合 ai_reason
+    # AI 评价: 优先使用 LLM 生成的 ai_evaluation, 降级为公式化摘要
     reasons = result.get("scoring_engine", {}).get("structural_reasons", {})
-    ai_reason = (
-        f"[V3.0] 总分{total_score}=技术{tech_score}+宏观{macro_score}+情绪{sent_score}. "
-        f"技术:{reasons.get('tech_reason', '')[:80]}; "
-        f"宏观:{reasons.get('macro_reason', '')[:80]}; "
-        f"情绪:{reasons.get('sentiment_reason', '')[:80]}"
-    )
+    ai_eval = result.get("ai_evaluation", "")
+    if ai_eval:
+        ai_reason = ai_eval
+    else:
+        ai_reason = (
+            f"[V3.0] 总分{total_score}=技术{tech_score}+宏观{macro_score}+情绪{sent_score}. "
+            f"技术:{reasons.get('tech_reason', '')[:80]}; "
+            f"宏观:{reasons.get('macro_reason', '')[:80]}; "
+            f"情绪:{reasons.get('sentiment_reason', '')[:80]}"
+        )
+
+    # private_sentiment: 存 Agent D 纯摘要（不含"近5日捕捉到..."前缀）
+    private_sentiment = result.get("sentiment_summary", "")
 
     conn.execute(
         """UPDATE signals SET
@@ -96,7 +103,7 @@ def _update_signal_score(conn, date: str, ts_code: str, result: Dict[str, Any]):
             tech_score,
             total_score,  # master_confidence = 综合总分
             ai_reason,
-            reasons.get("sentiment_reason", ""),
+            private_sentiment,
             date,
             ts_code,
         ),
@@ -188,6 +195,8 @@ def score_single_stock(
         "ts_code": ts_code,
         "stock_name": stock_name,
         "trade_date": date,
+        "sentiment_summary": sentiment_summary,          # Agent D 纯摘要
+        "ai_evaluation": "",                             # LLM 总评（由 run_scoring_engine 回填）
         "scoring_engine": {
             "version": "3.0_Final",
             "weights": {
@@ -210,10 +219,124 @@ def score_single_stock(
                 "macro_reason": macro_reason,
                 "sentiment_reason": sent_reason,
             },
+            "tech_breakdown": {                        # A/B/C 分类加减分
+                "A_筹码与结构": {},
+                "B_爆发与表态": {},
+                "C_风险与阻尼": {},
+                "_bonus_items": tech_result.get("bonus_items", []),
+                "_penalty_items": tech_result.get("penalty_items", []),
+            },
         },
     }
 
     return result
+
+
+def generate_ai_evaluation(
+    signal_row: Dict[str, Any],
+    result: Dict[str, Any],
+) -> str:
+    """调用 DeepSeek API，基于结构化打分结果生成自然语言 AI 总评。
+
+    将技术/宏观/情绪的加减分逻辑、共振状态、策略/行业上下文，
+    浓缩为一段投研风格的自然语言评价（100-180 字）。
+
+    Args:
+        signal_row: signals 表原始行（含 name, industry, strategy, is_limit_up 等）
+        result: score_single_stock() 的完整返回（含 scoring_engine 嵌套结构）
+
+    Returns:
+        自然语言评价文本；API 失败/未配置 Key 时返回空字符串
+    """
+    if not DEEPSEEK_API_KEY:
+        return ""
+
+    import urllib.request
+    import urllib.error
+
+    engine = result.get("scoring_engine", {})
+    scores = engine.get("scores", {})
+    reasons = engine.get("structural_reasons", {})
+    states = engine.get("engine_states", {})
+    tech_breakdown = engine.get("tech_breakdown", {})
+
+    name = signal_row.get("name", result.get("stock_name", ""))
+    industry = signal_row.get("industry", "")
+    strategy = signal_row.get("strategy", "")
+    is_limit_up = signal_row.get("is_limit_up", 0)
+    is_big_yang = signal_row.get("is_big_yang", 0)
+
+    # 构建技术面加减分明细（优先用分类 breakdown，降级用 bonus/penalty 列表）
+    tech_breakdown = engine.get("tech_breakdown", {})
+    tech_lines = []
+    # 先尝试 A/B/C 分类格式
+    for cat_key in ["A_筹码与结构", "B_爆发与表态", "C_风险与阻尼"]:
+        items = tech_breakdown.get(cat_key, {})
+        if isinstance(items, dict):
+            for reason_text, score_val in items.items():
+                sign = "+" if score_val > 0 else ""
+                tech_lines.append(f"  {sign}{score_val}: {reason_text}")
+    # 降级：平铺 bonus/penalty 列表
+    if not tech_lines:
+        for item in tech_breakdown.get("_bonus_items", []):
+            tech_lines.append(f"  +{item.get('score',0)}: {item.get('reason','')}")
+        for item in tech_breakdown.get("_penalty_items", []):
+            tech_lines.append(f"  {item.get('score',0)}: {item.get('reason','')}")
+    tech_detail = "\n".join(tech_lines) if tech_lines else reasons.get("tech_reason", "")
+
+    prompt = f"""你是 AlphaRadar V3.0 的 AI 投研助手。请基于以下量化打分结果，用专业但简洁的投研语言，生成一段 {signal_row.get('name','该股')} 的盘后评价。
+
+股票: {name}
+行业: {industry or '未知'}
+策略: {strategy or '未分类'}
+涨跌: {'涨停' if is_limit_up else '大阳线' if is_big_yang else '正常波动'}
+
+得分:
+  技术面: {scores.get('tech_score',0)}/100
+  宏观面: {scores.get('macro_score',0)}/100
+  情绪面: {scores.get('sentiment_score',0)}/100
+  总分: {scores.get('total_score',0)}/100
+  共振: {"触发 Φ=1.15 加成" if states.get("is_resonance_active") else "未触发"}
+
+技术面加减分:
+{tech_detail}
+
+宏观面: {reasons.get('macro_reason','')}
+情绪面: {reasons.get('sentiment_reason','')}
+
+要求:
+1. 100-180 字，精炼，不堆砌数字
+2. 提炼核心亮点和主要风险
+3. 如果有共振加成，点明其意义
+4. 直接返回评价文本，不要标题、前缀、引号"""
+
+    url = f"{DEEPSEEK_BASE_URL}/v1/chat/completions"
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
+    }
+    payload = json.dumps({
+        "model": DEEPSEEK_MODEL,
+        "messages": [
+            {"role": "system", "content": "你是 AlphaRadar AI 投研助手，输出精炼专业的盘后评价。直接返回评价文本，不要任何前缀。"},
+            {"role": "user", "content": prompt},
+        ],
+        "temperature": 0.3,
+        "max_tokens": 300,
+    }).encode("utf-8")
+
+    try:
+        req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=25) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+        content = body["choices"][0]["message"]["content"].strip()
+        # 清理可能的引号包裹
+        if len(content) > 2 and content[0] == '"' and content[-1] == '"':
+            content = content[1:-1]
+        return content
+    except Exception as e:
+        print(f"    [AI_EVAL] DeepSeek 调用失败: {e}")
+        return ""
 
 
 def run_scoring_engine(date: str = None, dry_run: bool = False) -> List[Dict[str, Any]]:
@@ -287,6 +410,12 @@ def run_scoring_engine(date: str = None, dry_run: bool = False) -> List[Dict[str
                     macro_batch=macro_batch,
                 )
                 scores = result["scoring_engine"]["scores"]
+
+                # ── AI 总评生成（仅非 dry_run + API 已配置时） ──
+                if not dry_run and DEEPSEEK_API_KEY:
+                    ai_eval = generate_ai_evaluation(sig, result)
+                    if ai_eval:
+                        result["ai_evaluation"] = ai_eval
 
                 if not dry_run:
                     _update_signal_score(conn, date, ts_code, result)

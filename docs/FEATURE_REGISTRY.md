@@ -132,6 +132,7 @@ V3.0 中 Agent D **被降维为纯粹的信息降噪器**，不再参与打分�
 - 输入: 匹配到目标股票的小作文全文 (≤2000字)
 - 输出: ≤50字的逻辑提炼摘要
 - 极低温度 (temperature=0.1)，追求一致性
+- **存储**: 纯摘要存入 `signals.private_sentiment`（不含"近5日捕捉到..."前缀），前端条件展示
 
 ### 2.6 打分引擎主入口
 **文件**: `src/engine/scoring_engine.py` → `run_scoring_engine()`
@@ -140,7 +141,10 @@ V3.0 中 Agent D **被降维为纯粹的信息降噪器**，不再参与打分�
 1. 从 `signals` 表读取当日信号
 2. 批量预加载情绪数据 + 宏观市值数据
 3. 逐只执行三维融合打分
-4. 写入 `signals.scoring_json`（V3.0 定型 JSON）+ 兼容字段
+4. 调用 `generate_ai_evaluation()` 生成 LLM 投研评价（DeepSeek API，100-180 字）
+5. 写入 `signals.scoring_json`（V3.0 定型 JSON）+ `ai_reason` + `private_sentiment` 兼容字段
+
+**AI 总评函数**: `generate_ai_evaluation(signal_row, result)` — 基于结构化打分结果（三维分数/共振状态/A-B-C 加减分明细）调用 DeepSeek 生成投研风格评价，temperature=0.3。API 失败降级为公式化摘要。评价存入 `signals.ai_reason`，前端作为"AI 总评"展示。
 
 **V3.0 定型 JSON 结构**:
 ```json
@@ -148,12 +152,21 @@ V3.0 中 Agent D **被降维为纯粹的信息降噪器**，不再参与打分�
   "ts_code": "000823.SZ",
   "stock_name": "超声电子",
   "trade_date": "20260610",
+  "sentiment_summary": "PCB需求上修，谷歌/AWS供方",
+  "ai_evaluation": "超声电子今日涨停封板，筹码结构极度干净(+15)...",
   "scoring_engine": {
     "version": "3.0_Final",
     "weights": {"w_tech": 0.5, "w_macro": 0.3, "w_sent": 0.2},
-    "scores": {"total_score": 36, "tech_score": 50, "macro_score": 35, "sentiment_score": 0},
+    "scores": {"total_score": 78, "tech_score": 82, "macro_score": 65, "sentiment_score": 50},
     "engine_states": {"is_resonance_active": false, "resonance_multiplier": 1.0},
-    "structural_reasons": {"tech_reason": "...", "macro_reason": "...", "sentiment_reason": "..."}
+    "structural_reasons": {"tech_reason": "...", "macro_reason": "...", "sentiment_reason": "..."},
+    "tech_breakdown": {
+      "A_筹码与结构": {"筹码极度干净": 15, "机构吸筹": 10},
+      "B_爆发与表态": {"涨停封板(+15,豁免动力学超买)": 15},
+      "C_风险与阻尼": {"动力学超买(Z=4.36>4.0)": -20},
+      "_bonus_items": [],
+      "_penalty_items": []
+    }
   }
 }
 ```
