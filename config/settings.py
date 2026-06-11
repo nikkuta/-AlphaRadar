@@ -53,6 +53,12 @@ TUSHARE_TOKEN: str = _require_env(
     hint="前往 https://tushare.pro/register?reg=7 注册并获取 Token",
 )
 
+# Tushare API 限流配置
+# 积分与频次对照：2000积分=200次/分钟, 5000积分=500次/分钟
+# 如升级积分，在 .env 中设置 TUSHARE_CALLS_PER_MINUTE=500
+TUSHARE_CALLS_PER_MINUTE: int = int(os.getenv("TUSHARE_CALLS_PER_MINUTE", "200"))
+TUSHARE_API_SLEEP: float = 60.0 / TUSHARE_CALLS_PER_MINUTE
+
 # DeepSeek API Key（可选，AI 打分模块使用）
 DEEPSEEK_API_KEY: str = os.getenv("DEEPSEEK_API_KEY", "").strip()
 DEEPSEEK_BASE_URL: str = os.getenv(

@@ -38,6 +38,7 @@ for _p in [_SRC_DIR, str(_PROJECT_ROOT)]:
         sys.path.insert(0, _p)
 
 from core.db import get_connection, init_db
+from config.settings import DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, DEEPSEEK_MODEL
 
 # ── 权重配置 ──────────────────────────────────────────────────────────────────
 W_TECH = 0.5     # 技术面权重: 地基

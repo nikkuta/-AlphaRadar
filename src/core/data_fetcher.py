@@ -24,7 +24,7 @@ _CONFIG_DIR = Path(__file__).resolve().parent.parent.parent / "config"
 if str(_CONFIG_DIR) not in sys.path:
     sys.path.insert(0, str(_CONFIG_DIR))
 
-from settings import TUSHARE_TOKEN, CACHE_DIR  # noqa: E402
+from settings import TUSHARE_TOKEN, CACHE_DIR, TUSHARE_API_SLEEP  # noqa: E402
 
 # ── 初始化 Tushare Pro API ─────────────────────────────────────────────────────
 ts.set_token(TUSHARE_TOKEN)
@@ -167,7 +167,7 @@ def get_daily_data(
                     df.sort_values("trade_date", ascending=True, inplace=True)
                     df.reset_index(drop=True, inplace=True)
                     df.to_csv(cache_file, index=False, encoding="utf-8-sig")
-                    time.sleep(0.3)  # 限流: Tushare 2000积分 = 200次/分钟
+                    time.sleep(TUSHARE_API_SLEEP)  # 限流: Tushare 积分越高频次越高
             except Exception as e:
                 pass  # 增量失败不阻塞，使用已有缓存数据
 
@@ -192,7 +192,7 @@ def get_daily_data(
 
     # ── Step 3: 写入本地缓存 ──────────────────────────────────────────────────
     df.to_csv(cache_file, index=False, encoding="utf-8-sig")
-    time.sleep(0.3)  # 限流: Tushare 2000积分 = 200次/分钟
+    time.sleep(TUSHARE_API_SLEEP)  # 限流: Tushare 积分越高频次越高
 
     return df
 

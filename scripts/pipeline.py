@@ -30,6 +30,61 @@ from pathlib import Path
 # ── 项目根目录 ─────────────────────────────────────────────────────────────────
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
+# ── 引入 settings.py 中的全局配置 ──────────────────────────────────────────────
+_CONFIG_DIR = str(PROJECT_ROOT / "config")
+if _CONFIG_DIR not in sys.path:
+    sys.path.insert(0, _CONFIG_DIR)
+
+from settings import TUSHARE_TOKEN  # noqa: E402
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+#  Tushare 数据就绪检查（盘后 17:00-17:30 窗口）
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def _wait_for_tushare_data(
+    date_str: str,
+    max_retries: int = 3,
+    retry_delay_sec: int = 300,
+) -> bool:
+    """等待 Tushare 日线数据更新到目标日期。
+
+    通过查询 000001.SZ（平安银行）在 target_date 是否有日线数据来判断。
+    若数据未就绪，每隔 retry_delay_sec 秒重试一次，最多 max_retries 次。
+
+    返回:
+        True  — 数据已就绪
+        False — 重试耗尽仍无数据（可能是非交易日或 Tushare 延迟）
+    """
+    import tushare as ts
+
+    ts.set_token(TUSHARE_TOKEN)
+    pro = ts.pro_api()
+
+    for attempt in range(1, max_retries + 1):
+        try:
+            df = pro.daily(ts_code="000001.SZ", trade_date=date_str)
+            if df is not None and len(df) > 0:
+                print(f"[PIPELINE] ✔ Tushare 日线数据已更新至 {date_str}（第 {attempt} 次检查）")
+                return True
+        except Exception as e:
+            print(f"[PIPELINE] ⚠ Tushare 查询异常 (attempt {attempt}/{max_retries}): {e}")
+
+        if attempt < max_retries:
+            wait_min = retry_delay_sec // 60
+            print(
+                f"[PIPELINE] ⏳ {date_str} 日线数据尚未就绪，"
+                f"{wait_min} 分钟后重试 (attempt {attempt}/{max_retries})..."
+            )
+            time.sleep(retry_delay_sec)
+        else:
+            print(
+                f"[PIPELINE] ❌ 已等待 {(max_retries * retry_delay_sec) // 60} 分钟，"
+                f"{date_str} 数据仍未就绪。可能是非交易日或 Tushare 延迟。"
+            )
+
+    return False
+
 
 # ═══════════════════════════════════════════════════════════════════════════════
 #  管线步骤执行器
@@ -115,8 +170,16 @@ def run_pipeline(
         print(f"#  调试: scan_limit={scan_limit}")
     print(f"{'#'*60}")
 
+    # ── 数据就绪预检：确保 Tushare 今天日线已更新 ────────────────────────────
+    print(f"\n[PIPELINE] ⏳ 等待 Tushare 日线数据就绪 ({date})...")
+    if not _wait_for_tushare_data(date):
+        print(f"[PIPELINE] ⚠ Tushare 数据尚未更新，仍将继续执行（可能使用前一日数据）")
+        # 不致命，继续跑——数据可能是非交易日延迟
+
     # ── Step 1: 全市场扫描 ────────────────────────────────
     scan_cmd = [sys.executable, "scripts/scan_market.py", date]
+    if scan_limit > 0:
+        scan_cmd.append(f"--scan-limit={scan_limit}")
     results["scan"] = _run_step("Step 1/6: 全市场扫描 (Tushare)", scan_cmd)
 
     if not results["scan"]["success"]:

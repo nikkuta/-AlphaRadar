@@ -43,12 +43,13 @@ START_DATE = "20220101"  # 拉取 K 线起始日期
 # 快照文件路径 (供 theme_radar 读取)
 SNAPSHOT_FILE = Path(__file__).resolve().parent.parent / "cache" / "snapshot_today.csv"
 
-# 回溯模式：命令行第一个非标志参数作为 END_DATE，否则默认今天
+# 回溯模式 / --scan-limit：命令行参数解析
 _date_arg = None
 for _a in sys.argv[1:]:
-    if not _a.startswith("--") and len(_a) == 8 and _a.isdigit():
+    if _a.startswith("--scan-limit="):
+        SCAN_LIMIT = int(_a.split("=")[1])
+    elif not _a.startswith("--") and len(_a) == 8 and _a.isdigit():
         _date_arg = _a
-        break
 
 if _date_arg:
     END_DATE = _date_arg
@@ -101,6 +102,8 @@ def main():
     # 收集全量数据用于温度计/板块计算
     all_stock_data = []       # list of (ts_code, df) — 所有有效股票
     signal_rows = []          # 命中股的完整信号记录
+    daily_rows = []           # 全市场每日指标 (合并到第一遍)
+    rs_rows = []              # 全市场 RS 相对强度 (合并到第一遍)
 
     # ── Step 2: 逐只扫描 ───────────────────────────────────────────────────
     for i, (idx, row) in enumerate(scan_list.iterrows(), 1):
@@ -129,6 +132,43 @@ def main():
 
         # 保存全量数据（用于温度计/板块计算）
         all_stock_data.append((ts_code, df))
+
+        # ── 全市场每日指标 + RS（原第二遍循环，合并到第一遍）──
+        if len(df) >= 5:
+            close_s = df["close"]
+            vol_s = df["vol"]
+            last = df.iloc[-1]
+
+            ma5_v = close_s.rolling(5, min_periods=5).mean().iloc[-1]
+            ma10_v = close_s.rolling(10, min_periods=10).mean().iloc[-1]
+            ma20_v = close_s.rolling(20, min_periods=20).mean().iloc[-1]
+            vol_ma5_v = vol_s.rolling(5, min_periods=5).mean().iloc[-1]
+
+            daily_rows.append({
+                "date": END_DATE,
+                "ts_code": ts_code,
+                "open": round(float(last.get("open", 0)), 2),
+                "high": round(float(last.get("high", 0)), 2),
+                "low": round(float(last.get("low", 0)), 2),
+                "close": round(float(last.get("close", 0)), 2),
+                "vol": round(float(last.get("vol", 0)), 2),
+                "vol_ma5": round(float(vol_ma5_v), 2) if pd.notna(vol_ma5_v) else None,
+                "ma5": round(float(ma5_v), 2) if pd.notna(ma5_v) else None,
+                "ma10": round(float(ma10_v), 2) if pd.notna(ma10_v) else None,
+                "ma20": round(float(ma20_v), 2) if pd.notna(ma20_v) else None,
+            })
+
+            # RS 计算（需 20 天数据）
+            if not sh_index_df.empty and len(df) >= 21:
+                rs_result = calculate_original_rs(df, sh_index_df)
+                if not rs_result.empty:
+                    last_rs = rs_result["rs"].iloc[-1]
+                    if pd.notna(last_rs):
+                        rs_rows.append({
+                            "date": END_DATE,
+                            "ts_code": ts_code,
+                            "rs": round(float(last_rs), 2),
+                        })
 
         # 喂入策略引擎
         result = MomentumCoarseFilter.scan(df)
@@ -201,49 +241,7 @@ def main():
         upsert_market_breadth(conn, breadth)
         print(f"  width_50={breadth['width_50']}% | count_250y={breadth['count_250y']}")
 
-        # 3b: 全市场每日指标 (daily_indicators + rs_daily)
-        print(f"[DB] 计算全市场每日指标...")
-        daily_rows = []
-        rs_rows = []
-        for ts_code, df in all_stock_data:
-            if len(df) < 5:
-                continue
-
-            close_s = df["close"]
-            vol_s = df["vol"]
-            last = df.iloc[-1]
-
-            ma5_v = close_s.rolling(5, min_periods=5).mean().iloc[-1]
-            ma10_v = close_s.rolling(10, min_periods=10).mean().iloc[-1]
-            ma20_v = close_s.rolling(20, min_periods=20).mean().iloc[-1]
-            vol_ma5_v = vol_s.rolling(5, min_periods=5).mean().iloc[-1]
-
-            daily_rows.append({
-                "date": END_DATE,
-                "ts_code": ts_code,
-                "open": round(float(last.get("open", 0)), 2),
-                "high": round(float(last.get("high", 0)), 2),
-                "low": round(float(last.get("low", 0)), 2),
-                "close": round(float(last.get("close", 0)), 2),
-                "vol": round(float(last.get("vol", 0)), 2),
-                "vol_ma5": round(float(vol_ma5_v), 2) if pd.notna(vol_ma5_v) else None,
-                "ma5": round(float(ma5_v), 2) if pd.notna(ma5_v) else None,
-                "ma10": round(float(ma10_v), 2) if pd.notna(ma10_v) else None,
-                "ma20": round(float(ma20_v), 2) if pd.notna(ma20_v) else None,
-            })
-
-            # RS 计算（需 20 天数据）
-            if not sh_index_df.empty and len(df) >= 21:
-                rs_result = calculate_original_rs(df, sh_index_df)
-                if not rs_result.empty:
-                    last_rs = rs_result["rs"].iloc[-1]
-                    if pd.notna(last_rs):
-                        rs_rows.append({
-                            "date": END_DATE,
-                            "ts_code": ts_code,
-                            "rs": round(float(last_rs), 2),
-                        })
-
+        # 3b: 全市场每日指标 (daily_indicators + rs_daily) — 已在第一遍循环中计算
         upsert_daily_indicators(conn, daily_rows)
         upsert_rs_daily(conn, rs_rows)
         print(f"  daily_indicators: {len(daily_rows)} 行")
