@@ -414,6 +414,8 @@ python scripts/sync_to_supabase.py --check      # 检查差异
 7. 全市场每日指标写入 daily_indicators + rs_daily（逐日时序，前端图表数据源）
 
 > ⚠️ **重要**：scan 每次只写**当天**一行/股到 `daily_indicators` / `rs_daily`。新环境首次 scan 后这两个表只有 1 天数据，需执行回填脚本补充历史。
+>
+> 🆕 **V3.0+ 自动回溯**：`scan_market.py` 内置 `market_breadth` 缺口检测。若上次记录日期与本次 END_DATE 之间有交易日缺失，自动从 CSV 缓存补算缺失日期的宽度数据（零 API 调用），确保前端趋势图连续性。
 
 **用法**:
 ```bash
@@ -514,6 +516,9 @@ INDEX_LIST = {
 - DeepSeek API 必须加 `"thinking": {"type": "disabled"}`
 - PowerShell 中命令分隔符用 `;` 而非 `&&`
 - Supabase 同步前需确保表结构一致
+- **Supabase URL 不能带 `/rest/v1/` 后缀**（SDK 内部自动拼接，双路径导致 PGRST125）
+- **`.env` 用 `service_role` key**（后端写入），**前端 `index.html` 用 `anon public` key**（前端只读），混用会导致 401 或权限不足
+- **Supabase CDN SDK 自带全局 `supabase` 变量**，前端代码中避免声明同名变量（应命名为 `sbClient` 等）
 - `ModuleNotFoundError: No module named 'config'` → 检查 sys.path 是否包含项目根目录
 - **新环境首次 setup**：跑完 `scan_market.py` 后需执行 `backfill_historical_indicators.py` 回填历史 K 线/RS 数据，否则前端无法展示 100 天趋势图
 

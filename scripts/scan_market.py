@@ -235,8 +235,22 @@ def main():
     print("\n[DB] 正在写入 SQLite...")
     conn = get_connection()
     try:
-        # 3a: 市场温度计
+        # 3a: 市场温度计（含自动缺口回溯）
         print("[DB] 计算市场温度计 + 宽度指标...")
+
+        # ── 自动回溯：检测 market_breadth 缺口的交易日并补算 ──
+        cursor = conn.execute("SELECT MAX(date) FROM market_breadth")
+        last_breadth_date = cursor.fetchone()[0]
+        if last_breadth_date and last_breadth_date < END_DATE:
+            sample_dates = sorted(set(all_stock_data[0][1]["trade_date"].tolist()))
+            missing_dates = [d for d in sample_dates if last_breadth_date < d <= END_DATE]
+            if missing_dates:
+                print(f"  [AUTO-FILL] 检测到 {len(missing_dates)} 个缺口: {missing_dates[0]} ~ {missing_dates[-1]}")
+                for fd in missing_dates:
+                    bd = compute_market_breadth(all_stock_data, fd)
+                    upsert_market_breadth(conn, bd)
+                print(f"  [AUTO-FILL] 已补算 {len(missing_dates)} 天")
+
         breadth = compute_market_breadth(all_stock_data, END_DATE)
         upsert_market_breadth(conn, breadth)
         print(f"  width_50={breadth['width_50']}% | count_250y={breadth['count_250y']}")

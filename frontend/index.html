@@ -374,8 +374,8 @@
 <!-- ═══════════════════════════════════════════════════════════ -->
 <script>
 // ── Supabase 配置 (填入真实值后自动启用) ───────────────────
-const SUPABASE_URL = 'https://your-project.supabase.co';
-const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIs...';
+const SUPABASE_URL = 'https://uqwiidfujmhejlajgavt.supabase.co';
+const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVxd2lpZGZ1am1oZWpsYWpnYXZ0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODA4MTI1MzAsImV4cCI6MjA5NjM4ODUzMH0.zo6njzEOC213NFLjmyM9QuXIFu6nLLPaq-xj72gyX4w';
 
 // ── 状态 ──────────────────────────────────────────────────
 let currentDate = '20260610';
@@ -383,14 +383,14 @@ let allData = null;
 let useSupabase = false;
 
 // ── Supabase 客户端初始化 ──────────────────────────────────
-let supabase = null;
+let sbClient = null;
 function initSupabase() {
     if (SUPABASE_URL.includes('your-project') || SUPABASE_KEY.includes('...')) {
         console.log('[AlphaRadar] Supabase 未配置，使用 Mock 数据');
         return false;
     }
     try {
-        supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+        sbClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
         console.log('[AlphaRadar] Supabase 已连接');
         return true;
     } catch (e) {
@@ -603,7 +603,7 @@ async function loadData(date) {
 
     // 尝试 Supabase（如果配置了真实凭证）
     let supabaseData = null;
-    if (useSupabase && supabase) {
+    if (useSupabase && sbClient) {
         try {
             supabaseData = await fetchSupabaseData(nearestDate);
         } catch (e) {
@@ -619,12 +619,12 @@ async function loadData(date) {
 
 async function fetchSupabaseData(date) {
     const [macroRes, indexRes, breadthRes, aiRes, signalsRes] = await Promise.all([
-        supabase.from('market_macro_daily').select('*').eq('date', date).single(),
-        supabase.from('index_summary').select('*').eq('date', date)
+        sbClient.from('market_macro_daily').select('*').eq('date', date).single(),
+        sbClient.from('index_summary').select('*').eq('date', date)
             .in('ts_code', ['000001.SH','399006.SZ','399001.SZ','000688.SH','000985.CSI','931643.CSI','399303.SZ']),
-        supabase.from('market_breadth').select('*').order('date', { ascending: true }).limit(60),
-        supabase.from('ai_radar_reports').select('market_summary,theme_clusters').eq('date', date).single(),
-        supabase.from('signals').select('*').eq('date', date).eq('is_hidden', false).order('total_score', { ascending: false }),
+        sbClient.from('market_breadth').select('*').order('date', { ascending: true }).limit(60),
+        sbClient.from('ai_radar_reports').select('market_summary,theme_clusters').eq('date', date).single(),
+        sbClient.from('signals').select('*').eq('date', date).eq('is_hidden', false).order('total_score', { ascending: false }),
     ]);
 
     const macro = macroRes.data;
@@ -1228,13 +1228,13 @@ function getKlineData(tsCode) {
 }
 
 async function fetchKlineFromSupabase(tsCode) {
-    if (!useSupabase || !supabase) return null;
+    if (!useSupabase || !sbClient) return null;
     try {
         const [indRes, rsRes] = await Promise.all([
-            supabase.from('daily_indicators')
+            sbClient.from('daily_indicators')
                 .select('*').eq('ts_code', tsCode)
                 .order('date', { ascending: true }).limit(100),
-            supabase.from('rs_daily')
+            sbClient.from('rs_daily')
                 .select('*').eq('ts_code', tsCode)
                 .order('date', { ascending: true }).limit(100),
         ]);

@@ -96,8 +96,17 @@ def sync_table(client, table_name: str, df: pd.DataFrame) -> dict:
     if df.empty:
         return {"success": 0, "failed": 0}
 
+    # 移除本地独有、Supabase 不存在的旧列（schema 演化兼容）
+    _LEGACY_DROP = {
+        "signals": ["rs_rating"],
+    }
+    for col in _LEGACY_DROP.get(table_name, []):
+        if col in df.columns:
+            df = df.drop(columns=[col])
+
     # 转换 NaN 为 None（Supabase SDK 要求）
-    df = df.where(pd.notna(df), None)
+    # 先转 object dtype，防止 float 列中 None 被重新转为 NaN
+    df = df.astype(object).where(pd.notna(df), None)
 
     # 布尔字段转换
     if "is_hidden" in df.columns:
