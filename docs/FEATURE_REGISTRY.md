@@ -413,6 +413,8 @@ python scripts/sync_to_supabase.py --check      # 检查差异
 6. 写入 signals 表 + snapshot_today.csv
 7. 全市场每日指标写入 daily_indicators + rs_daily（逐日时序，前端图表数据源）
 
+> ⚠️ **重要**：scan 每次只写**当天**一行/股到 `daily_indicators` / `rs_daily`。新环境首次 scan 后这两个表只有 1 天数据，需执行回填脚本补充历史。
+
 **用法**:
 ```bash
 python scripts/scan_market.py 20260610
@@ -439,6 +441,24 @@ python scripts/pipeline.py 20260610 --skip-scoring             # 跳过打分
 python scripts/pipeline.py 20260610 --skip-sync                # 跳过云同步
 python scripts/pipeline.py 20260610 --scan-limit 100           # 调试: 只扫前100只
 ```
+
+### 10.3 backfill_historical_indicators.py（历史指标回填）🆕
+**文件**: `scripts/backfill_historical_indicators.py`
+
+**用途**: 从本地 CSV 缓存反算 `daily_indicators` 和 `rs_daily` 的历史数据。零 API 调用，纯本地 CSV → SQLite。
+
+**为什么需要**: scan_market.py 每次只写当天数据，新环境首次 scan 后 daily_indicators/rs_daily 只有 1 天数据，前端 100 天 K 线图和 RS 趋势线无法渲染。
+
+**前置条件**: 需已有 `cache/daily/*.csv`（5296 个）和 `cache/index_daily/000001.SH.csv`（即先跑完 scan_market.py）。
+
+**用法**:
+```bash
+python scripts/backfill_historical_indicators.py        # 默认最近 100 天
+python scripts/backfill_historical_indicators.py 200    # 最近 200 天
+python scripts/backfill_historical_indicators.py 0      # 全部历史（~1072 天）
+```
+
+**性能**: 100 天 ≈ 10 分钟 | 1072 天全量 ≈ 60 分钟（纯本地 IO，无需联网）
 
 ---
 
@@ -495,6 +515,7 @@ INDEX_LIST = {
 - PowerShell 中命令分隔符用 `;` 而非 `&&`
 - Supabase 同步前需确保表结构一致
 - `ModuleNotFoundError: No module named 'config'` → 检查 sys.path 是否包含项目根目录
+- **新环境首次 setup**：跑完 `scan_market.py` 后需执行 `backfill_historical_indicators.py` 回填历史 K 线/RS 数据，否则前端无法展示 100 天趋势图
 
 ---
 
@@ -506,6 +527,7 @@ INDEX_LIST = {
 | `scripts/pipeline.py` | 完整流水线 | ✅ |
 | `scripts/export.py` | CSV导出工具 | ✅ |
 | `scripts/sync_to_supabase.py` | 云同步 | ✅ |
+| `scripts/backfill_historical_indicators.py` | 历史指标回填（CSV→daily_indicators+rs_daily）🆕 | ✅ |
 | `scripts/compute_historical_breadth.py` | 历史宽度计算 | ✅ |
 | `scripts/init_star_login.py` | ~~知识星球登录~~ | ❌ 已废弃 |
 | ~~`src/ai/master_agent.py`~~ | ~~多源融合AI打分~~（V3.0 已删除，由 scoring_engine 替代） | ❌ 已删除 |
