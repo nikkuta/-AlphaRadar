@@ -113,12 +113,15 @@ ALTER TABLE market_breadth ENABLE ROW LEVEL SECURITY;
 ALTER TABLE index_summary ENABLE ROW LEVEL SECURITY;
 
 -- 公开读取策略: 匿名用户可读非隐藏数据
+DROP POLICY IF EXISTS "Public read visible signals" ON signals;
 CREATE POLICY "Public read visible signals" ON signals
     FOR SELECT USING (is_hidden = false);
 
+DROP POLICY IF EXISTS "Public read market_breadth" ON market_breadth;
 CREATE POLICY "Public read market_breadth" ON market_breadth
     FOR SELECT USING (true);
 
+DROP POLICY IF EXISTS "Public read index_summary" ON index_summary;
 CREATE POLICY "Public read index_summary" ON index_summary
     FOR SELECT USING (true);
 
@@ -144,6 +147,31 @@ ALTER TABLE signals ADD COLUMN IF NOT EXISTS technical_commentary TEXT DEFAULT '
 -- ── 迁移: 为已存在的 signals 表添加 V3.0 列 ───────
 ALTER TABLE signals ADD COLUMN IF NOT EXISTS scoring_json         TEXT DEFAULT '{}';
 ALTER TABLE signals ADD COLUMN IF NOT EXISTS total_score          REAL DEFAULT 0;
+
+-- ── 迁移: signals 表扩展列（交易计划拆解 + 额外指标）───
+ALTER TABLE signals ADD COLUMN IF NOT EXISTS financial_alert      TEXT DEFAULT '';
+ALTER TABLE signals ADD COLUMN IF NOT EXISTS vol_ma10             REAL;
+ALTER TABLE signals ADD COLUMN IF NOT EXISTS vol_ma20             REAL;
+ALTER TABLE signals ADD COLUMN IF NOT EXISTS rs_rating            REAL;
+ALTER TABLE signals ADD COLUMN IF NOT EXISTS entry_point          REAL;
+ALTER TABLE signals ADD COLUMN IF NOT EXISTS stop_loss            REAL;
+ALTER TABLE signals ADD COLUMN IF NOT EXISTS take_profit          REAL;
+ALTER TABLE signals ADD COLUMN IF NOT EXISTS risk_reward_ratio    REAL;
+ALTER TABLE signals ADD COLUMN IF NOT EXISTS pattern_strength     INTEGER;
+
+-- ── 迁移: market_breadth 扩展列 ────────────────────
+ALTER TABLE market_breadth ADD COLUMN IF NOT EXISTS valid_count       INTEGER;
+ALTER TABLE market_breadth ADD COLUMN IF NOT EXISTS above_ma20_count  INTEGER;
+ALTER TABLE market_breadth ADD COLUMN IF NOT EXISTS above_ma20_pct    REAL;
+ALTER TABLE market_breadth ADD COLUMN IF NOT EXISTS above_ma50_count  INTEGER;
+ALTER TABLE market_breadth ADD COLUMN IF NOT EXISTS above_ma50_pct    REAL;
+ALTER TABLE market_breadth ADD COLUMN IF NOT EXISTS new_high_100      INTEGER;
+ALTER TABLE market_breadth ADD COLUMN IF NOT EXISTS new_high_250      INTEGER;
+ALTER TABLE market_breadth ADD COLUMN IF NOT EXISTS flat_count        INTEGER;
+ALTER TABLE market_breadth ADD COLUMN IF NOT EXISTS avg_close         REAL;
+
+-- ── 迁移: index_summary 扩展列 ─────────────────────
+ALTER TABLE index_summary ADD COLUMN IF NOT EXISTS ma13  REAL;
 
 -- ── 4. market_macro_daily 每日宏观快照 ───────────────────────
 CREATE TABLE IF NOT EXISTS market_macro_daily (
@@ -220,20 +248,25 @@ ALTER TABLE market_macro_daily ENABLE ROW LEVEL SECURITY;
 ALTER TABLE top_100_history ENABLE ROW LEVEL SECURITY;
 ALTER TABLE ai_radar_reports ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "Public read market_macro_daily" ON market_macro_daily;
 CREATE POLICY "Public read market_macro_daily" ON market_macro_daily
     FOR SELECT USING (true);
 
+DROP POLICY IF EXISTS "Public read top_100_history" ON top_100_history;
 CREATE POLICY "Public read top_100_history" ON top_100_history
     FOR SELECT USING (true);
 
+DROP POLICY IF EXISTS "Public read ai_radar_reports" ON ai_radar_reports;
 CREATE POLICY "Public read ai_radar_reports" ON ai_radar_reports
     FOR SELECT USING (true);
 
 ALTER TABLE daily_indicators ENABLE ROW LEVEL SECURITY;
 ALTER TABLE rs_daily ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "Public read daily_indicators" ON daily_indicators;
 CREATE POLICY "Public read daily_indicators" ON daily_indicators
     FOR SELECT USING (true);
 
+DROP POLICY IF EXISTS "Public read rs_daily" ON rs_daily;
 CREATE POLICY "Public read rs_daily" ON rs_daily
     FOR SELECT USING (true);

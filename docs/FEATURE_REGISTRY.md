@@ -1,7 +1,7 @@
 # AlphaRadar V3.0 — 功能清单与模块地图
 
 > **用途**：AI 修改代码前必须先查阅此文档，确认功能已存在及对应文件位置，避免重复开发或误改。
-> **版本**: V3.0 三维决策打分融合引擎 | **更新**: 2026-06-10
+> **版本**: V3.1 | **更新**: 2026-06-11 — Mock 数据已移除，前端全链路走 Supabase
 
 ---
 
@@ -376,6 +376,8 @@ python src/crawlers/feishu_adapter.py --clear-cache    # 清除当日缓存后�
 
 **V3.0 新增表**: `daily_indicators`, `rs_daily`（全市场逐日时序数据，前端图表数据源）
 
+> ✅ 历史数据已通过回填脚本补充完毕：SQLite 658K+ 行，Supabase 558K+ 行。前端 K 线图、宽度趋势图均从 Supabase 实时查询，无 Mock 降级。
+
 **V3.0 新增字段**:
 
 | 表 | 字段 | 变更说明 |
@@ -413,7 +415,14 @@ python scripts/sync_to_supabase.py --check      # 检查差异
 6. 写入 signals 表 + snapshot_today.csv
 7. 全市场每日指标写入 daily_indicators + rs_daily（逐日时序，前端图表数据源）
 
-> ⚠️ **重要**：scan 每次只写**当天**一行/股到 `daily_indicators` / `rs_daily`。新环境首次 scan 后这两个表只有 1 天数据，需执行回填脚本补充历史。
+> **前端数据流 (V3.1)**：
+>
+> - **日期选择**：前端 `loadAvailableDates()` 从 Supabase `signals` 表查询所有管线运行过的日期，构建日期下拉列表
+> - **空窗日处理**：选中无数据日期时，`getNearestDate()` 自动 fallback 到最近一个有数据的交易日，页面顶部标注"数据来源: YYYYMMDD"
+> - **无数据提示**：管线从未运行过 → 直接提示"管线未运行 — 该日期无分析数据"，**不再编造 Mock 假数据**
+> - **K 线图**：`fetchKlineFromSupabase()` 从 `daily_indicators` 表拉取最新 120 天 OHLCV + MA，`rs_daily` 查询可选（查询失败不影响 K 线展示）
+>
+> > ⚠️ **重要**：scan 每次只写**当天**一行/股到 `daily_indicators` / `rs_daily`。新环境首次 scan 后这两个表只有 1 天数据，需执行回填脚本补充历史。
 >
 > 🆕 **V3.0+ 自动回溯**：`scan_market.py` 内置 `market_breadth` 缺口检测。若上次记录日期与本次 END_DATE 之间有交易日缺失，自动从 CSV 缓存补算缺失日期的宽度数据（零 API 调用），确保前端趋势图连续性。
 
@@ -520,7 +529,7 @@ INDEX_LIST = {
 - **`.env` 用 `service_role` key**（后端写入），**前端 `index.html` 用 `anon public` key**（前端只读），混用会导致 401 或权限不足
 - **Supabase CDN SDK 自带全局 `supabase` 变量**，前端代码中避免声明同名变量（应命名为 `sbClient` 等）
 - `ModuleNotFoundError: No module named 'config'` → 检查 sys.path 是否包含项目根目录
-- **新环境首次 setup**：跑完 `scan_market.py` 后需执行 `backfill_historical_indicators.py` 回填历史 K 线/RS 数据，否则前端无法展示 100 天趋势图
+- **新环境首次 setup**：跑完 `scan_market.py` 后需执行 `scripts/backfill_historical_indicators.py` 回填历史 K 线/RS 数据，否则前端无法展示 100 天趋势图；回填后执行 `sync_to_supabase.py` 同步至云端
 
 ---
 

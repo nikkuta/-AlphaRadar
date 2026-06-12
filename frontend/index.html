@@ -320,7 +320,7 @@ const SUPABASE_URL = 'https://uqwiidfujmhejlajgavt.supabase.co';
 const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InVxd2lpZGZ1am1oZWpsYWpnYXZ0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODA4MTI1MzAsImV4cCI6MjA5NjM4ODUzMH0.zo6njzEOC213NFLjmyM9QuXIFu6nLLPaq-xj72gyX4w';
 
 // ── 状态 ──────────────────────────────────────────────────
-let currentDate = '20260610';
+let currentDate = '20260611';
 let allData = null;
 let useSupabase = false;
 
@@ -328,7 +328,7 @@ let useSupabase = false;
 let sbClient = null;
 function initSupabase() {
     if (SUPABASE_URL.includes('your-project') || SUPABASE_KEY.includes('...')) {
-        console.log('[AlphaRadar] Supabase 未配置，使用 Mock 数据');
+        console.log('[AlphaRadar] Supabase 未配置，请检查 .env 配置');
         return false;
     }
     try {
@@ -341,222 +341,79 @@ function initSupabase() {
     }
 }
 
-// ── Mock 数据 ─────────────────────────────────────────────
-const MOCK_DATA = {
-    '20260610': {
-        pipeline: { run_time: '2026-06-10 18:30:15', status: 'ok' },
-        indices: [
-            { ts_code: '000001.SH', name: '上证指数', close: 3352.68, pct_chg: 0.72 },
-            { ts_code: '399006.SZ', name: '创业板指', close: 2185.37, pct_chg: 2.21 },
-            { ts_code: '399001.SZ', name: '深证成指', close: 10835.91, pct_chg: 1.13 },
-            { ts_code: '000688.SH', name: '科创50',   close: 982.45,  pct_chg: -0.35 },
-        ],
-        traffic: {
-            traffic_climate: 'yellow',
-            momentum_state: '全面退潮',
-            action_instruction: '全面防守',
-            max_position_pct: 30,
-            index_close: 6254.74,
-            index_pct_chg: 1.08,
-        },
-        breadth: [
-            { date: '2026-05-20', count_250y: 48,  width_50: 42.3 },
-            { date: '2026-05-21', count_250y: 52,  width_50: 43.8 },
-            { date: '2026-05-22', count_250y: 45,  width_50: 41.2 },
-            { date: '2026-05-23', count_250y: 38,  width_50: 39.5 },
-            { date: '2026-05-26', count_250y: 41,  width_50: 40.1 },
-            { date: '2026-05-27', count_250y: 55,  width_50: 44.6 },
-            { date: '2026-05-28', count_250y: 60,  width_50: 46.8 },
-            { date: '2026-05-29', count_250y: 58,  width_50: 45.9 },
-            { date: '2026-05-30', count_250y: 53,  width_50: 44.2 },
-            { date: '2026-06-03', count_250y: 42,  width_50: 40.8 },
-            { date: '2026-06-04', count_250y: 35,  width_50: 38.3 },
-            { date: '2026-06-05', count_250y: 28,  width_50: 35.1 },
-            { date: '2026-06-06', count_250y: 22,  width_50: 31.7 },
-            { date: '2026-06-09', count_250y: 15,  width_50: 26.4 },
-            { date: '2026-06-10', count_250y: 5,   width_50: 19.8 },
-        ],
-        style: {
-            cy50_pct_chg: 1.85,
-            csi2000_pct_chg: 1.62,
-            style_delta: 0.23,
-            style_direction: '均衡',
-            style_stable: true,
-        },
-        market_summary: '今日市场呈现缩量震荡格局，资金聚焦科技自主可控方向。算力硬件链（光模块/PCB/服务器）延续强势，但板块内部轮动加快，高位标的出现筹码松动。中小盘表现略强于大市值，国证2000相对活跃，但整体交投情绪偏谨慎。width_50 跌破 20% 进入冰点区间，count_250y 降至 5 家，显示市场广度极度收缩。当前处于黄灯全面退潮阶段，建议控仓等待明确主线信号。',
-        theme_clusters: {
-            market_summary: '今日资金聚焦科技自主可控方向，算力链与固态电池双线并行。',
-            clusters: [
-                {
-                    cluster_name: '北美 AI 光模块/PCB',
-                    cluster_type: '今日绝对主线',
-                    core_logic: '英伟达GB300加单预期驱动，核心中军放量大阳线共振，产业链订单能见度延长至2027。',
-                    stocks: [
-                        { code: '300308', name: '中际旭创', tags: ['[坚实大阳]', '[常驻中军]'] },
-                        { code: '300502', name: '新易盛',   tags: ['[坚实大阳]', '[常驻中军]'] },
-                        { code: '000823', name: '超声电子', tags: ['[坚实大阳]', '[插班生]'] },
-                    ]
-                },
-                {
-                    cluster_name: '固态电池新技术',
-                    cluster_type: '新主线发车',
-                    core_logic: '宁德时代宣布固态电池量产时间表提前至2027，产业链配套标的集体右侧新高。',
-                    stocks: [
-                        { code: '300750', name: '宁德时代', tags: ['[右侧新高附近]', '[新晋]'] },
-                        { code: '002074', name: '国轩高科', tags: ['[右侧新高附近]', '[新晋]'] },
-                        { code: '300014', name: '亿纬锂能', tags: ['[右侧新高附近]', '[插班生]'] },
-                    ]
-                },
-                {
-                    cluster_name: '银行高股息',
-                    cluster_type: '防守阵地',
-                    core_logic: '避险资金抱团高股息板块，六大行获险资增持，缺乏攻击性大阳线。',
-                    stocks: [
-                        { code: '601939', name: '建设银行', tags: ['[常驻中军]'] },
-                        { code: '601398', name: '工商银行', tags: ['[常驻中军]'] },
-                    ]
-                },
-                {
-                    cluster_name: '低空经济',
-                    cluster_type: '轮动/诱多噪音',
-                    core_logic: '政策催化脉冲式拉升，大面积长上影诱多，缺乏持续性资金。',
-                    stocks: [
-                        { code: '002085', name: '万丰奥威', tags: ['[长上影诱多]', '[左侧超跌脉冲]'] },
-                    ]
-                },
-            ]
-        },
-        signals: [
-            { ts_code: '000823.SZ', name: '超声电子', industry: '电子元器件', pct_chg: 9.98, strategy: 'VCP突破',
-              total_score: 78, scoring_json: '{"scoring_engine":{"version":"3.1","weights":{"w_tech":0.5,"w_macro":0.3,"w_sent":0.2},"scores":{"total_score":78,"tech_score":82,"macro_score":65,"sentiment_score":50},"engine_states":{"is_resonance_active":false,"resonance_multiplier":1.0},"structural_reasons":{"tech_reason":"筹码极度干净+15, 涨停封板+15, 动力学超买(Z=4.36)-20","macro_reason":"黄灯30%仓位, 风格未错配","sentiment_reason":"飞书提及2次"},"tech_breakdown":{"A_筹码与结构":{"筹码极度干净":15,"机构吸筹":10},"B_爆发与表态":{"涨停封板(+15,豁免动力学超买)":15},"C_风险与阻尼":{"动力学超买(Z=4.36>4.0)":-20}}}}',
-              ai_evaluation: '技术面强势（涨停封板+15、筹码极度干净+15），但Z_ext_20=4.36触发动力学超买-20。宏观黄灯压制仓位至30%。飞书私域2次提及形成情绪共识。综合评价：图形好但追高风险大，建议等回踩MA5再介入。',
-              private_sentiment: '超声电子受益PCB需求上修，谷歌/AWS核心供方，VPD电源载板放量。',
-              is_limit_up: true, is_big_yang: true,
-              trade_plan: '{"entry_price":26.50,"stop_loss":24.30,"target_price":32.00,"position_pct":15,"risk_reward_ratio":2.6}' },
-            { ts_code: '300308.SZ', name: '中际旭创', industry: '通信设备', pct_chg: 7.25, strategy: 'VCP突破',
-              total_score: 85, scoring_json: '{"scoring_engine":{"version":"3.1","weights":{"w_tech":0.5,"w_macro":0.3,"w_sent":0.2},"scores":{"total_score":85,"tech_score":90,"macro_score":70,"sentiment_score":75},"engine_states":{"is_resonance_active":false,"resonance_multiplier":1.0},"structural_reasons":{"tech_reason":"筹码极度干净+15, 机构吸筹+10, 光头阳线+10","macro_reason":"黄灯30%仓位, 主线匹配+30","sentiment_reason":"飞书提及2次"}}}',
-              ai_evaluation: '技术面全面占优：筹码极度干净（VCP收敛比<0.6）、威科夫资金比1.45显示机构吸筹、光头大阳线收盘强度>90%。宏观面主线匹配度极高（AI光模块绝对主线）。唯一风险：追高止损距离偏大。',
-              private_sentiment: '中际旭创800G光模块Q2出货超预期，英伟达GB300独供份额提升至60%。',
-              is_limit_up: false, is_big_yang: true,
-              trade_plan: '{"entry_price":172.00,"stop_loss":158.00,"target_price":210.00,"position_pct":20,"risk_reward_ratio":2.7}' },
-            { ts_code: '300502.SZ', name: '新易盛',   industry: '通信设备', pct_chg: 5.81, strategy: 'VCP突破',
-              total_score: 72, scoring_json: '{"scoring_engine":{"version":"3.1","weights":{"w_tech":0.5,"w_macro":0.3,"w_sent":0.2},"scores":{"total_score":72,"tech_score":75,"macro_score":70,"sentiment_score":50},"engine_states":{"is_resonance_active":false,"resonance_multiplier":1.0},"structural_reasons":{"tech_reason":"机构吸筹+10, 底部抬高+5, 光头阳线+10","macro_reason":"黄灯30%仓位, 主线匹配+30","sentiment_reason":"飞书提及1次"}}}',
-              ai_evaluation: '技术面偏多：机构吸筹确认（威科夫比>1.2）、底部抬高形态健康。收盘强度>90%光头阳线表态。但量比略偏低（1.15），突破力度不够饱满。宏观面主线匹配度高，飞书仅有1次提及。',
-              private_sentiment: '新易盛LPO方案获Meta认证，2026H2有望导入NVSwitch互联。',
-              is_limit_up: false, is_big_yang: true },
-            { ts_code: '002074.SZ', name: '国轩高科', industry: '电气设备', pct_chg: 6.52, strategy: '突破确认',
-              total_score: 65, scoring_json: '{"scoring_engine":{"version":"3.1","weights":{"w_tech":0.5,"w_macro":0.3,"w_sent":0.2},"scores":{"total_score":65,"tech_score":60,"macro_score":65,"sentiment_score":75},"engine_states":{"is_resonance_active":false,"resonance_multiplier":1.0},"structural_reasons":{"tech_reason":"基准50分, 底部抬高+5, 机构吸筹+10, 套牢阻力-10","macro_reason":"黄灯30%仓位, 主线匹配(新主线发车)+30","sentiment_reason":"飞书提及2次"}}}',
-              ai_evaluation: '技术面中性偏多：底部抬升结构健康，威科夫资金比>1.2显示吸筹。但base_max_depth_pct=38%突破35%警戒线，上方套牢盘压力较大，-10分。宏观面受益固态电池新主线发车+30。飞书2次提及形成共识。',
-              private_sentiment: '',
-              is_limit_up: false, is_big_yang: false },
-            { ts_code: '300750.SZ', name: '宁德时代', industry: '电气设备', pct_chg: 4.12, strategy: '动量延续',
-              total_score: 70, scoring_json: '{"scoring_engine":{"version":"3.1","weights":{"w_tech":0.5,"w_macro":0.3,"w_sent":0.2},"scores":{"total_score":70,"tech_score":55,"macro_score":80,"sentiment_score":100},"engine_states":{"is_resonance_active":true,"resonance_multiplier":1.15},"structural_reasons":{"tech_reason":"基准50分, 机构吸筹+10, 止损距离过大-15","macro_reason":"黄灯30%仓位, 大盘股风格匹配+30, 主线(新主线发车)+30","sentiment_reason":"飞书提及4次(情绪高潮)"}}}',
-              ai_evaluation: '⚡共振触发(Φ=1.15)：宏观80分+情绪100分同时触发共振乘数。飞书私域4次独立提及，情绪达到高潮。但技术面偏保守（止损距离>2.5ATR扣-15），追高性价比不高。建议等Pivot Low附近低吸。',
-              private_sentiment: '宁德固态电池量产提前至2027，大众/福特锁定产能，技术路线获整车厂认可。',
-              is_limit_up: false, is_big_yang: false,
-              trade_plan: '{"entry_price":210.00,"stop_loss":195.00,"target_price":250.00,"position_pct":10,"risk_reward_ratio":2.7}' },
-            { ts_code: '300014.SZ', name: '亿纬锂能', industry: '电气设备', pct_chg: 5.37, strategy: 'VCP突破',
-              total_score: 58, scoring_json: '{"scoring_engine":{"version":"3.1","weights":{"w_tech":0.5,"w_macro":0.3,"w_sent":0.2},"scores":{"total_score":58,"tech_score":50,"macro_score":65,"sentiment_score":50},"engine_states":{"is_resonance_active":false,"resonance_multiplier":1.0},"structural_reasons":{"tech_reason":"基准50分, 无额外加减分","macro_reason":"黄灯30%仓位, 主线匹配(新主线发车)+30","sentiment_reason":"飞书提及1次"}}}',
-              ai_evaluation: '技术面中规中矩：基准50分无突出加分项也无明显扣分。VCP形态不典型（compression_ratio=0.72未触发加分）。宏观面受益新主线发车+30，飞书1次提及。整体偏中性，适合观察不入场。',
-              private_sentiment: '',
-              is_limit_up: false, is_big_yang: false },
-            { ts_code: '601939.SH', name: '建设银行', industry: '银行',     pct_chg: 1.05, strategy: '高股息防御',
-              total_score: 40, scoring_json: '{"scoring_engine":{"version":"3.1","weights":{"w_tech":0.5,"w_macro":0.3,"w_sent":0.2},"scores":{"total_score":40,"tech_score":30,"macro_score":55,"sentiment_score":0},"engine_states":{"is_resonance_active":false,"resonance_multiplier":1.0},"structural_reasons":{"tech_reason":"基准50分, 止损距离过大-15, 无明显VCP特征","macro_reason":"黄灯30%仓位, 大盘股匹配+20","sentiment_reason":"飞书无私域提及"}}}',
-              ai_evaluation: '纯防守标的：技术面无VCP特征（压缩比=0.95），止损距离过大（>3倍ATR），不适合趋势跟踪策略。银行股在当前黄灯环境下作为防守配置可考虑，但不属于本系统核心策略标的。',
-              private_sentiment: '',
-              is_limit_up: false, is_big_yang: false },
-            { ts_code: '002085.SZ', name: '万丰奥威', industry: '汽车零部件', pct_chg: -2.15, strategy: '低空经济',
-              total_score: 25, scoring_json: '{"scoring_engine":{"version":"3.1","weights":{"w_tech":0.5,"w_macro":0.3,"w_sent":0.2},"scores":{"total_score":25,"tech_score":20,"macro_score":35,"sentiment_score":0},"engine_states":{"is_resonance_active":false,"resonance_multiplier":1.0},"structural_reasons":{"tech_reason":"基准50分, 长上影抛压-15, 套牢盘-10, 止损过大-15","macro_reason":"黄灯30%仓位, 中小盘风格匹配+15","sentiment_reason":"飞书无私域提及"}}}',
-              ai_evaluation: '⚠️典型Shooting Star：长上影（closing_range_pct=32%<-40%触发-15），套牢盘压力大（base_max_depth_pct=42%）。低空经济概念沦为主力出货工具，技术面全面恶化，坚决回避。',
-              private_sentiment: '',
-              is_limit_up: false, is_big_yang: false },
-        ],
-    },
-    '20260609': {
-        pipeline: { run_time: '2026-06-09 18:25:42', status: 'ok' },
-        indices: [
-            { ts_code: '000001.SH', name: '上证指数', close: 3328.73, pct_chg: -0.45 },
-            { ts_code: '399006.SZ', name: '创业板指', close: 2138.12, pct_chg: -1.52 },
-            { ts_code: '399001.SZ', name: '深证成指', close: 10714.81, pct_chg: -0.89 },
-            { ts_code: '000688.SH', name: '科创50',   close: 985.91,  pct_chg: -1.21 },
-        ],
-        traffic: {
-            traffic_climate: 'yellow',
-            momentum_state: '全面退潮',
-            action_instruction: '全面防守',
-            max_position_pct: 30,
-            index_close: 6187.90,
-            index_pct_chg: -0.78,
-        },
-        breadth: [
-            { date: '2026-05-19', count_250y: 46,  width_50: 41.8 },
-            { date: '2026-05-20', count_250y: 48,  width_50: 42.3 },
-            { date: '2026-05-21', count_250y: 52,  width_50: 43.8 },
-            { date: '2026-05-22', count_250y: 45,  width_50: 41.2 },
-            { date: '2026-05-23', count_250y: 38,  width_50: 39.5 },
-            { date: '2026-05-26', count_250y: 41,  width_50: 40.1 },
-            { date: '2026-05-27', count_250y: 55,  width_50: 44.6 },
-            { date: '2026-05-28', count_250y: 60,  width_50: 46.8 },
-            { date: '2026-05-29', count_250y: 58,  width_50: 45.9 },
-            { date: '2026-05-30', count_250y: 53,  width_50: 44.2 },
-            { date: '2026-06-03', count_250y: 42,  width_50: 40.8 },
-            { date: '2026-06-04', count_250y: 35,  width_50: 38.3 },
-            { date: '2026-06-05', count_250y: 28,  width_50: 35.1 },
-            { date: '2026-06-06', count_250y: 22,  width_50: 31.7 },
-            { date: '2026-06-09', count_250y: 15,  width_50: 26.4 },
-        ],
-        style: {
-            cy50_pct_chg: -0.95,
-            csi2000_pct_chg: -1.18,
-            style_delta: 0.23,
-            style_direction: '均衡',
-            style_stable: true,
-        },
-        market_summary: '市场继续缩量回调，创业板指领跌。盘面缺乏持续性主线，资金避险情绪升温。width_50 和 count_250y 双双走低，市场宽度继续恶化。',
-    },
-};
+// ── 所有数据从 Supabase 实时获取，无本地 Mock ────────────
 
-// ── 补齐空窗日数据 ──────────────────────────────────────
-function getAvailableDates() {
-    return Object.keys(MOCK_DATA).sort().reverse();
+// ── 可用日期（从 Supabase signals 表获取真实管线日期）────────
+let availableDates = [];
+let availableDatesLoaded = false;
+
+async function loadAvailableDates() {
+    if (availableDatesLoaded) return availableDates;
+    if (!useSupabase || !sbClient) {
+        availableDatesLoaded = true;
+        return [];
+    }
+    try {
+        const { data } = await sbClient.from('signals').select('date').order('date', { ascending: false });
+        const seen = new Set();
+        availableDates = [];
+        (data || []).forEach(r => {
+            const d = r.date.replace(/-/g, '');
+            if (!seen.has(d)) { seen.add(d); availableDates.push(d); }
+        });
+        console.log('[AlphaRadar] 可用管线日期: ' + availableDates.length + ' 天');
+    } catch (e) {
+        console.warn('[AlphaRadar] 获取可用日期失败:', e.message);
+    }
+    availableDatesLoaded = true;
+    return availableDates;
 }
 
-function getNearestDate(target) {
-    const dates = getAvailableDates();
-    // 精确匹配
+function getNearestDate(target, dates) {
+    if (!dates || dates.length === 0) return null;
     if (dates.includes(target)) return target;
-    // 找最近的交易日（≤ target 中最大的）
     for (const d of dates) {
         if (d <= target) return d;
     }
-    return dates[dates.length - 1]; // fallback
+    return dates[dates.length - 1];
 }
 
 // ── 数据加载 ─────────────────────────────────────────────
 async function loadData(date) {
-    const nearestDate = getNearestDate(date);
-    const isExact = nearestDate === date;
-
-    const mock = MOCK_DATA[nearestDate];
-    if (!mock) {
-        showError('无可用数据');
+    if (!useSupabase || !sbClient) {
+        showError('Supabase 未连接');
         return null;
     }
 
-    // 尝试 Supabase（如果配置了真实凭证）
-    let supabaseData = null;
-    if (useSupabase && sbClient) {
+    await loadAvailableDates();
+
+    try {
+        const data = await fetchSupabaseData(date);
+        if (data && (data.signals?.length > 0 || data.traffic?.traffic_climate)) {
+            data._nearestDate = date;
+            data._isExact = true;
+            return data;
+        }
+    } catch (e) {
+        console.warn('[AlphaRadar] Supabase 查询异常:', e.message);
+    }
+
+    const nearestDate = getNearestDate(date, availableDates);
+    if (nearestDate && nearestDate !== date) {
         try {
-            supabaseData = await fetchSupabaseData(nearestDate);
+            const data = await fetchSupabaseData(nearestDate);
+            if (data && (data.signals?.length > 0 || data.traffic?.traffic_climate)) {
+                data._nearestDate = nearestDate;
+                data._isExact = false;
+                return data;
+            }
         } catch (e) {
-            console.warn('[AlphaRadar] Supabase 查询失败，降级 Mock:', e.message);
+            console.warn('[AlphaRadar] 最近日期查询也失败:', e.message);
         }
     }
 
-    const data = supabaseData || mock;
-    data._nearestDate = nearestDate;
-    data._isExact = isExact;
-    return data;
+    showError('管线未运行 — 该日期无分析数据');
+    return null;
 }
 
 async function fetchSupabaseData(date) {
@@ -1034,7 +891,7 @@ function applySignalFilter(signals) {
                     <div class="py-2 sm:py-3 space-y-2 border-t border-slate-700/20">
                         <div>
                             <span class="text-[10px] text-sky-400 font-semibold uppercase tracking-wider">AI 核心驱动逻辑</span>
-                            <p class="text-xs text-slate-300 mt-0.5 leading-relaxed">${s.ai_evaluation || '（后端待开发，当前为 Mock 数据）'}</p>
+                            <p class="text-xs text-slate-300 mt-0.5 leading-relaxed">${s.ai_evaluation || '（AI 评估暂未生成）'}</p>
                         </div>
                         ${s.private_sentiment ? `
                         <div class="bg-violet-500/5 border border-violet-500/15 rounded p-2">
@@ -1061,139 +918,53 @@ function toggleSignalDetail(detailId, rowId) {
     }
 }
 
-// ── K 线 Mock 数据生成器 ───────────────────────────────
-let klineCache = {};
-function generateKlineData(tsCode, basePrice, trendUp) {
-    if (klineCache[tsCode]) return klineCache[tsCode];
-
-    const days = 100;
-    const dates = [];
-    const klines = [];
-    const volumes = [];
-    const rsValues = [];
-
-    // Generate date range ending at 20260610
-    const end = new Date(2026, 5, 10); // June 10, 2026
-    const start = new Date(end);
-    start.setDate(start.getDate() - 150); // Extra buffer for weekends
-
-    let currentDate = new Date(start);
-    const dateList = [];
-    while (dateList.length < days) {
-        const day = currentDate.getDay();
-        if (day !== 0 && day !== 6) {
-            dateList.push(new Date(currentDate));
-        }
-        currentDate.setDate(currentDate.getDate() + 1);
-    }
-    // Trim to last 100
-    const finalDates = dateList.slice(-days);
-
-    const drift = trendUp ? 0.0012 : -0.0003;
-    const volatility = 0.022;
-    let price = basePrice * (trendUp ? 0.85 : 1.05); // Start lower if uptrend
-    let rsBase = 0;
-
-    for (let i = 0; i < days; i++) {
-        const d = finalDates[i];
-        const dateStr = d.getFullYear() +
-            String(d.getMonth() + 1).padStart(2, '0') +
-            String(d.getDate()).padStart(2, '0');
-
-        // Simulate price movement
-        const dailyReturn = drift + (Math.random() - 0.5) * volatility * 2;
-        const open = price;
-        const close = price * (1 + dailyReturn);
-        const high = Math.max(open, close) * (1 + Math.random() * 0.015);
-        const low = Math.min(open, close) * (1 - Math.random() * 0.015);
-
-        // Volume: higher on trend days, spike on breakout
-        const baseVol = 50000 + Math.random() * 80000;
-        const vol = i >= days - 3 ? baseVol * (1.5 + Math.random()) : baseVol;
-
-        // RS: trend following with noise
-        rsBase += (Math.random() - 0.45) * 0.8;
-        const rs = Math.max(-15, Math.min(15, rsBase));
-
-        klines.push([open, close, low, high]);
-        volumes.push(vol);
-        rsValues.push(+rs.toFixed(2));
-        dates.push(dateStr);
-        price = close;
-    }
-
-    // Calculate MAs
-    function sma(arr, n) {
-        const result = [];
-        for (let i = 0; i < arr.length; i++) {
-            if (i < n - 1) { result.push(null); continue; }
-            let sum = 0;
-            for (let j = i - n + 1; j <= i; j++) sum += arr[j];
-            result.push(+(sum / n).toFixed(2));
-        }
-        return result;
-    }
-
-    const closes = klines.map(k => k[1]);
-    const ma5 = sma(closes, 5);
-    const ma10 = sma(closes, 10);
-    const ma20 = sma(closes, 20);
-    const volMa5 = sma(volumes, 5);
-
-    const result = { dates, klines, volumes, rsValues, ma5, ma10, ma20, volMa5 };
-    klineCache[tsCode] = result;
-    return result;
-}
-
-// Default K-line seeds for mock signal stocks
-const KL_SEEDS = {
-    '000823.SZ': { basePrice: 25.80, trendUp: true },
-    '300308.SZ': { basePrice: 168.50, trendUp: true },
-    '300502.SZ': { basePrice: 82.30, trendUp: true },
-    '002074.SZ': { basePrice: 18.60, trendUp: true },
-    '300750.SZ': { basePrice: 205.00, trendUp: true },
-    '300014.SZ': { basePrice: 45.20, trendUp: false },
-    '601939.SH': { basePrice: 7.85, trendUp: false },
-    '002085.SZ': { basePrice: 12.40, trendUp: false },
-};
-
-function getKlineData(tsCode) {
-    const seed = KL_SEEDS[tsCode] || { basePrice: 20 + Math.random() * 50, trendUp: Math.random() > 0.5 };
-    return generateKlineData(tsCode, seed.basePrice, seed.trendUp);
-}
+// ── K 线数据已废弃 Mock，全部从 Supabase daily_indicators 获取 ──
 
 async function fetchKlineFromSupabase(tsCode) {
     if (!useSupabase || !sbClient) return null;
+
+    // 分别查询 daily_indicators（必须）和 rs_daily（可选），避免 rs_daily 失败拖累 K 线
+    let indRes;
     try {
-        const [indRes, rsRes] = await Promise.all([
-            sbClient.from('daily_indicators')
-                .select('*').eq('ts_code', tsCode)
-                .order('date', { ascending: true }).limit(100),
-            sbClient.from('rs_daily')
-                .select('*').eq('ts_code', tsCode)
-                .order('date', { ascending: true }).limit(100),
-        ]);
-        const indRows = indRes.data || [];
-        const rsRows = rsRes.data || [];
-        if (indRows.length === 0) return null;
-
-        const dates = indRows.map(r => r.date);
-        const klines = indRows.map(r => [r.open, r.close, r.low, r.high]);
-        const volumes = indRows.map(r => r.vol);
-        const ma5 = indRows.map(r => r.ma5 || null);
-        const ma10 = indRows.map(r => r.ma10 || null);
-        const ma20 = indRows.map(r => r.ma20 || null);
-        const volMa5 = indRows.map(r => r.vol_ma5 || null);
-
-        const rsMap = {};
-        rsRows.forEach(r => { rsMap[r.date] = r.rs; });
-        const rsValues = dates.map(d => rsMap[d] ?? null);
-
-        return { dates, klines, volumes, rsValues, ma5, ma10, ma20, volMa5, fromSupabase: true };
-    } catch(e) {
-        console.warn('[AlphaRadar] K线 Supabase 查询失败:', e.message);
+        indRes = await sbClient.from('daily_indicators')
+            .select('*').eq('ts_code', tsCode)
+            .order('date', { ascending: true }).limit(120);
+    } catch (e) {
+        console.warn('[AlphaRadar] daily_indicators 查询失败:', e.message);
         return null;
     }
+
+    const indRows = indRes.data || [];
+    if (indRows.length === 0) {
+        console.warn('[AlphaRadar] Supabase 无 ' + tsCode + ' K线数据');
+        return null;
+    }
+
+    // RS 可选：失败不影响 K 线展示
+    let rsRows = [];
+    try {
+        const rsRes = await sbClient.from('rs_daily')
+            .select('*').eq('ts_code', tsCode)
+            .order('date', { ascending: true }).limit(120);
+        rsRows = rsRes.data || [];
+    } catch (e) {
+        console.warn('[AlphaRadar] rs_daily 查询失败（K线仍可用）:', e.message);
+    }
+
+    const dates = indRows.map(r => r.date);
+    const klines = indRows.map(r => [r.open, r.close, r.low, r.high]);
+    const volumes = indRows.map(r => r.vol);
+    const ma5 = indRows.map(r => r.ma5 || null);
+    const ma10 = indRows.map(r => r.ma10 || null);
+    const ma20 = indRows.map(r => r.ma20 || null);
+    const volMa5 = indRows.map(r => r.vol_ma5 || null);
+
+    const rsMap = {};
+    rsRows.forEach(r => { rsMap[r.date] = r.rs; });
+    const rsValues = dates.map(d => rsMap[d] ?? null);
+
+    console.log('[AlphaRadar] Supabase K线: ' + tsCode + ' ' + indRows.length + ' 天 (RS: ' + rsRows.length + ' 天)');
+    return { dates, klines, volumes, rsValues, ma5, ma10, ma20, volMa5, fromSupabase: true };
 }
 
 // ── Modal 打开 / 关闭 ───────────────────────────────────
@@ -1206,25 +977,36 @@ async function openKlineModal(tsCode) {
     document.getElementById('modalStockName').textContent = signal.name;
     document.getElementById('modalStockCode').textContent = tsCode;
 
-    // K-line data: Supabase 优先 → Mock 降级
+    // K-line: 仅从 Supabase 获取，无数据则显示提示
     let kd = await fetchKlineFromSupabase(tsCode);
-    if (!kd) kd = getKlineData(tsCode);
+    if (kd && kd.dates && kd.dates.length < 20) {
+        console.warn('[AlphaRadar] Supabase K线仅 ' + kd.dates.length + ' 天，数据不足');
+        kd = null;
+    }
 
-    // Render charts (defer to next frame for DOM readiness)
     document.getElementById('klineModal').classList.remove('hidden');
     document.body.style.overflow = 'hidden';
 
-    requestAnimationFrame(() => {
-        renderStockChart(kd);
-        renderKlineAnnotations(kd);
-    });
+    if (!kd) {
+        requestAnimationFrame(() => {
+            const container = document.getElementById('tvStockChart');
+            container.innerHTML = '<div class="flex items-center justify-center h-64 text-slate-500 text-sm">K线数据不可用<br>请确认 daily_indicators 表已同步</div>';
+            document.getElementById('tvChartLegend').textContent = '无数据';
+            document.getElementById('klineAnnotations').innerHTML = '<h3 class="text-xs text-slate-500 mb-2">📌 当日数值</h3><p class="text-xs text-slate-600">无可用数据</p>';
+        });
+    } else {
+        requestAnimationFrame(() => {
+            renderStockChart(kd);
+            renderKlineAnnotations(kd);
+        });
+    }
 
     // Scoring breakdown + trade plan
     renderModalScoring(signal);
     renderModalTradePlan(signal);
 
     // AI evaluation + Agent D
-    document.getElementById('modalAiEval').textContent = signal.ai_evaluation || '（后端待开发，当前为 Mock 数据）';
+    document.getElementById('modalAiEval').textContent = signal.ai_evaluation || '（AI 评估暂未生成）';
     const agentDDiv = document.getElementById('modalAgentD');
     if (signal.private_sentiment) {
         agentDDiv.classList.remove('hidden');
@@ -1520,9 +1302,28 @@ async function init() {
     useSupabase = initSupabase();
     setupFilterEvents();
 
-    // 设置日期选择器默认值为最新交易日
-    const dates = getAvailableDates();
-    const latest = dates[0];
+    // 从 Supabase 获取最新日期
+    let latest = null;
+    if (useSupabase && sbClient) {
+        try {
+            const { data: sigDates } = await sbClient.from('signals').select('date').order('date', { ascending: false }).limit(1);
+            if (sigDates && sigDates.length > 0) {
+                latest = sigDates[0].date.replace(/-/g, '');
+                console.log('[AlphaRadar] Supabase 最新日期:', latest);
+            }
+        } catch(e) {
+            console.warn('[AlphaRadar] 获取 Supabase 最新日期失败:', e.message);
+        }
+    }
+    if (!latest) {
+        const dates = await loadAvailableDates();
+        latest = dates[0] || null;
+    }
+    if (!latest) {
+        showError('无可用数据 — 请检查 Supabase 连接和管线');
+        return;
+    }
+
     currentDate = latest;
     const isoDate = latest.slice(0,4) + '-' + latest.slice(4,6) + '-' + latest.slice(6,8);
     document.getElementById('datePicker').value = isoDate;
