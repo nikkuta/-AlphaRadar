@@ -24,6 +24,9 @@
     <!-- ECharts CDN -->
     <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
 
+    <!-- TradingView Lightweight Charts CDN (专业K线图) -->
+    <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
+
     <!-- Supabase JS SDK CDN -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 
@@ -66,17 +69,16 @@
         .modal-panel::-webkit-scrollbar-thumb { background: #475569; border-radius: 3px; }
         .chart-container { width: 100%; }
         .kline-annotation { font-family: 'Courier New', monospace; font-size: 11px; }
+        #tvStockChart { width: 100%; border-radius: 8px; overflow: hidden; }
         @media (max-width: 640px) {
             .modal-panel { border-radius: 0.75rem; max-height: 95vh; }
             .kline-annotation { font-size: 10px; }
             .cockpit-chart { height: 160px; }
-            .modal-kline-chart { height: 240px; }
-            .modal-sub-chart { height: 110px; }
+            #tvStockChart { height: 420px; }
         }
         @media (min-width: 641px) {
             .cockpit-chart { height: 200px; }
-            .modal-kline-chart { height: 340px; }
-            .modal-sub-chart { height: 140px; }
+            #tvStockChart { height: 520px; }
         }
     </style>
 </head>
@@ -259,22 +261,14 @@
         <div class="p-3 sm:p-5 space-y-4">
             <!-- 三栏图表 -->
             <div class="grid grid-cols-1 lg:grid-cols-4 gap-3">
-                <!-- 左侧图表区 (3/4) -->
-                <div class="lg:col-span-3 space-y-3">
-                    <!-- 主图：K线 + MA5/MA10/MA20 -->
+                <!-- 统一 K 线图（蜡烛 + 均线 + 成交量 + RS） -->
+                <div class="lg:col-span-3">
                     <div class="glass-card rounded-lg p-2 sm:p-3">
-                        <h3 class="text-xs text-slate-500 mb-1">📈 K线图 · 近100日</h3>
-                        <div id="chartKline" class="chart-container modal-kline-chart"></div>
-                    </div>
-                    <!-- 附图1：成交量 + vol_MA5 -->
-                    <div class="glass-card rounded-lg p-2 sm:p-3">
-                        <h3 class="text-xs text-slate-500 mb-1">📊 成交量</h3>
-                        <div id="chartVolume" class="chart-container modal-sub-chart"></div>
-                    </div>
-                    <!-- 附图2：RS 相对强度 -->
-                    <div class="glass-card rounded-lg p-2 sm:p-3">
-                        <h3 class="text-xs text-slate-500 mb-1">📉 RS 相对强度趋势</h3>
-                        <div id="chartRS" class="chart-container modal-sub-chart"></div>
+                        <div class="flex items-center justify-between mb-1">
+                            <h3 class="text-xs text-slate-500">📈 K线 · 均线 · 量 · RS（近100日）</h3>
+                            <div id="tvChartLegend" class="text-[10px] text-slate-500 font-mono"></div>
+                        </div>
+                        <div id="tvStockChart"></div>
                     </div>
                 </div>
                 <!-- 右侧数值标注 -->
@@ -1221,9 +1215,7 @@ async function openKlineModal(tsCode) {
     document.body.style.overflow = 'hidden';
 
     requestAnimationFrame(() => {
-        renderKlineMainChart(kd);
-        renderVolumeChart(kd);
-        renderRSChart(kd);
+        renderStockChart(kd);
         renderKlineAnnotations(kd);
     });
 
@@ -1245,128 +1237,124 @@ async function openKlineModal(tsCode) {
 function closeKlineModal() {
     document.getElementById('klineModal').classList.add('hidden');
     document.body.style.overflow = '';
-    Object.values(modalCharts).forEach(c => { try { c.dispose(); } catch(e) {} });
+    if (modalCharts.tvChart) { try { modalCharts.tvChart.remove(); } catch(e) {} }
     modalCharts = {};
 }
 
 // ESC 关闭
 window.addEventListener('keydown', e => { if (e.key === 'Escape') closeKlineModal(); });
 
-// ── Modal 图表渲染 ──────────────────────────────────────
-function renderKlineMainChart(kd) {
-    const dom = document.getElementById('chartKline');
-    if (modalCharts.kline) modalCharts.kline.dispose();
-    const chart = echarts.init(dom);
-    modalCharts.kline = chart;
+// ── 统一 K 线图渲染（TradingView Lightweight Charts）──────────
+function renderStockChart(kd) {
+    const container = document.getElementById('tvStockChart');
+    if (modalCharts.tvChart) { try { modalCharts.tvChart.remove(); } catch(e) {} }
 
-    const dates = kd.dates;
-    const last = dates.length - 1;
-
-    chart.setOption({
-        grid: { top: 12, right: 15, bottom: 25, left: 50 },
-        xAxis: {
-            type: 'category', data: dates,
-            axisLine: { lineStyle: { color: '#475569' } },
-            axisLabel: { color: '#94a3b8', fontSize: 9, rotate: 30, formatter: v => v.slice(5) },
+    const chart = LightweightCharts.createChart(container, {
+        layout: {
+            background: { type: 'solid', color: '#0f172a' },
+            textColor: '#94a3b8',
+            fontSize: 11,
         },
-        yAxis: {
-            type: 'value', scale: true,
-            axisLine: { lineStyle: { color: '#475569' } },
-            axisLabel: { color: '#94a3b8', fontSize: 10 },
-            splitLine: { lineStyle: { color: '#1e293b' } },
+        grid: {
+            vertLines: { color: '#1e293b' },
+            horzLines: { color: '#1e293b' },
         },
-        series: [
-            {
-                name: 'K线', type: 'candlestick', data: kd.klines,
-                itemStyle: { color: '#ef4444', color0: '#22c55e', borderColor: '#ef4444', borderColor0: '#22c55e' },
-                markPoint: {
-                    data: [{ name: '当日', coord: [last, kd.klines[last][1]], value: kd.klines[last][1].toFixed(2),
-                        symbol: 'pin', symbolSize: 36,
-                        label: { color: '#fff', fontSize: 10, fontWeight: 'bold' },
-                        itemStyle: { color: '#38bdf8' } }],
-                },
-            },
-            { name: 'MA5',  type: 'line', data: kd.ma5,  lineStyle: { color: '#f59e0b', width: 1 }, symbol: 'none', smooth: true },
-            { name: 'MA10', type: 'line', data: kd.ma10, lineStyle: { color: '#a78bfa', width: 1 }, symbol: 'none', smooth: true },
-            { name: 'MA20', type: 'line', data: kd.ma20, lineStyle: { color: '#38bdf8', width: 1.5 }, symbol: 'none', smooth: true },
-        ],
-        tooltip: { show: false },
+        crosshair: {
+            mode: LightweightCharts.CrosshairMode.Normal,
+            vertLine: { color: '#475569', width: 1, style: LightweightCharts.LineStyle.Dashed, labelBackgroundColor: '#334155' },
+            horzLine: { color: '#475569', width: 1, style: LightweightCharts.LineStyle.Dashed, labelBackgroundColor: '#334155' },
+        },
+        timeScale: {
+            borderColor: '#334155',
+            timeVisible: false,
+            rightOffset: 5,
+            barSpacing: 8,
+            minBarSpacing: 4,
+        },
+        rightPriceScale: {
+            borderColor: '#334155',
+            scaleMargins: { top: 0.05, bottom: 0.25 },
+        },
+        handleScroll: { vertTouchDrag: false },
     });
-}
+    modalCharts.tvChart = chart;
 
-function renderVolumeChart(kd) {
-    const dom = document.getElementById('chartVolume');
-    if (modalCharts.volume) modalCharts.volume.dispose();
-    const chart = echarts.init(dom);
-    modalCharts.volume = chart;
-
-    const dates = kd.dates;
-    const colors = kd.klines.map(k => k[1] >= k[0] ? '#ef444480' : '#22c55e80');
-
-    chart.setOption({
-        grid: { top: 8, right: 15, bottom: 0, left: 50 },
-        xAxis: {
-            type: 'category', data: dates,
-            axisLine: { lineStyle: { color: '#475569' } },
-            axisLabel: { show: false },
-        },
-        yAxis: {
-            type: 'value',
-            axisLine: { lineStyle: { color: '#475569' } },
-            axisLabel: { color: '#94a3b8', fontSize: 9, formatter: v => (v/10000).toFixed(0)+'万' },
-            splitLine: { lineStyle: { color: '#1e293b' } },
-        },
-        series: [
-            { name: '成交量', type: 'bar', data: kd.volumes.map((v, i) => ({ value: v, itemStyle: { color: colors[i] } })) },
-            { name: 'vol_MA5', type: 'line', data: kd.volMa5, lineStyle: { color: '#fb923c', width: 1.2 }, symbol: 'none' },
-        ],
-        tooltip: { show: false },
+    // ── 蜡烛图（红涨绿跌，A股配色）──────────────
+    const candleSeries = chart.addCandlestickSeries({
+        upColor: '#ef4444', downColor: '#22c55e',
+        borderUpColor: '#ef4444', borderDownColor: '#22c55e',
+        wickUpColor: '#ef4444', wickDownColor: '#22c55e',
     });
-}
+    const candleData = kd.dates.map((d, i) => ({
+        time: d.slice(0,4)+'-'+d.slice(4,6)+'-'+d.slice(6,8),
+        open: kd.klines[i][0], close: kd.klines[i][1],
+        low: kd.klines[i][2], high: kd.klines[i][3],
+    }));
+    candleSeries.setData(candleData);
 
-function renderRSChart(kd) {
-    const dom = document.getElementById('chartRS');
-    if (modalCharts.rs) modalCharts.rs.dispose();
-    const chart = echarts.init(dom);
-    modalCharts.rs = chart;
+    // ── 均线 MA5 / MA10 / MA20 ──────────────────
+    function addMA(values, color) {
+        const s = chart.addLineSeries({ color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+        s.setData(values.map((v, i) => v != null ? { time: kd.dates[i].slice(0,4)+'-'+kd.dates[i].slice(4,6)+'-'+kd.dates[i].slice(6,8), value: v } : null).filter(Boolean));
+        return s;
+    }
+    const ma5Series  = addMA(kd.ma5,  '#f59e0b');
+    const ma10Series = addMA(kd.ma10, '#a78bfa');
+    const ma20Series = addMA(kd.ma20, '#38bdf8');
 
-    const dates = kd.dates;
-    const last = dates.length - 1;
-
-    chart.setOption({
-        grid: { top: 8, right: 15, bottom: 20, left: 50 },
-        xAxis: {
-            type: 'category', data: dates,
-            axisLine: { lineStyle: { color: '#475569' } },
-            axisLabel: { color: '#94a3b8', fontSize: 9, rotate: 30, formatter: v => v.slice(5) },
-        },
-        yAxis: {
-            type: 'value',
-            axisLine: { lineStyle: { color: '#475569' } },
-            axisLabel: { color: '#94a3b8', fontSize: 9 },
-            splitLine: { lineStyle: { color: '#1e293b' } },
-        },
-        series: [
-            {
-                name: 'RS', type: 'line', data: kd.rsValues,
-                lineStyle: { color: '#f472b6', width: 1.5 },
-                areaStyle: { color: new echarts.graphic.LinearGradient(0,0,0,1,
-                    [{offset:0, color: '#f472b640'},{offset:1, color: '#f472b605'}]) },
-                symbol: 'none',
-                markPoint: {
-                    data: [{ name: '当日', coord: [last, kd.rsValues[last]], value: kd.rsValues[last],
-                        symbol: 'pin', symbolSize: 28,
-                        label: { color: '#fff', fontSize: 10 },
-                        itemStyle: { color: '#f472b6' } }],
-                },
-            },
-            { name: '零轴', type: 'line', markLine: { silent: true, symbol: 'none',
-                lineStyle: { color: '#475569', type: 'dashed' },
-                data: [{ yAxis: 0 }] },
-                data: [] },
-        ],
-        tooltip: { show: false },
+    // ── 成交量柱状图 ────────────────────────────
+    const volSeries = chart.addHistogramSeries({
+        priceFormat: { type: 'volume' },
+        priceScaleId: 'vol',
     });
+    chart.priceScale('vol').applyOptions({
+        scaleMargins: { top: 0.8, bottom: 0 },
+    });
+    volSeries.setData(kd.dates.map((d, i) => ({
+        time: d.slice(0,4)+'-'+d.slice(4,6)+'-'+d.slice(6,8),
+        value: kd.volumes[i],
+        color: kd.klines[i][1] >= kd.klines[i][0] ? '#ef444480' : '#22c55e80',
+    })));
+
+    // ── RS 相对强度（叠加在蜡烛图上方，半透明）────
+    const rsSeries = chart.addLineSeries({
+        color: '#f472b6', lineWidth: 2,
+        priceLineVisible: false, lastValueVisible: true,
+        priceScaleId: 'rs',
+        crosshairMarkerVisible: true,
+        crosshairMarkerRadius: 3,
+    });
+    chart.priceScale('rs').applyOptions({
+        scaleMargins: { top: 0.55, bottom: 0.2 },
+    });
+    rsSeries.setData(kd.dates.map((d, i) =>
+        kd.rsValues[i] != null
+            ? { time: d.slice(0,4)+'-'+d.slice(4,6)+'-'+d.slice(6,8), value: kd.rsValues[i] }
+            : null
+    ).filter(Boolean));
+
+    // ── 十字光标联动 Legend ────────────────────
+    const legendEl = document.getElementById('tvChartLegend');
+    chart.subscribeCrosshairMove(param => {
+        if (!param.time || !param.seriesData) { legendEl.textContent = ''; return; }
+        const c = param.seriesData.get(candleSeries);
+        const m5 = param.seriesData.get(ma5Series);
+        const m10 = param.seriesData.get(ma10Series);
+        const m20 = param.seriesData.get(ma20Series);
+        const rs = param.seriesData.get(rsSeries);
+        const vol = param.seriesData.get(volSeries);
+        const parts = [];
+        if (c) parts.push(`O:${c.open?.toFixed(2)} H:${c.high?.toFixed(2)} L:${c.low?.toFixed(2)} C:${c.close?.toFixed(2)}`);
+        if (m5?.value) parts.push(`MA5:${m5.value.toFixed(2)}`);
+        if (m10?.value) parts.push(`MA10:${m10.value.toFixed(2)}`);
+        if (m20?.value) parts.push(`MA20:${m20.value.toFixed(2)}`);
+        if (vol?.value) parts.push(`量:${(vol.value/10000).toFixed(1)}万`);
+        if (rs?.value != null) parts.push(`RS:${rs.value.toFixed(2)}`);
+        legendEl.textContent = parts.join('  ');
+    });
+
+    // ── 自适应 ──────────────────────────────────
+    chart.timeScale().fitContent();
 }
 
 function renderKlineAnnotations(kd) {
@@ -1553,7 +1541,11 @@ window.addEventListener('resize', () => {
     _resizeTimer = setTimeout(() => {
         if (chartCount250yInstance) chartCount250yInstance.resize();
         if (chartWidth50Instance) chartWidth50Instance.resize();
-        Object.values(modalCharts).forEach(c => { try { c.resize(); } catch(e) {} });
+        // TradingView Lightweight Charts resize
+        if (modalCharts.tvChart) {
+            const el = document.getElementById('tvStockChart');
+            if (el) modalCharts.tvChart.applyOptions({ width: el.offsetWidth, height: el.offsetHeight });
+        }
     }, 150);
 });
 </script>
