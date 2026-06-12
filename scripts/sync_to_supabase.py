@@ -104,6 +104,15 @@ def sync_table(client, table_name: str, df: pd.DataFrame) -> dict:
         if col in df.columns:
             df = df.drop(columns=[col])
 
+    # ── 修复 pandas 整数列被 None 提升为 float64 的问题 ──
+    # SQLite 中整数列含 None 时，pandas read_sql 会将其整体提升为 float64，
+    # 导致 1550 → 1550.0，发送到 Supabase INTEGER 列时报 22P02 错误。
+    # 解决方案：识别所有"全是整数或 None"的 float64 列，转为 pandas Int64 (nullable)。
+    for col in df.select_dtypes(include=["float64"]).columns:
+        non_null = df[col].dropna()
+        if len(non_null) > 0 and (non_null % 1 == 0).all():
+            df[col] = df[col].astype("Int64")
+
     # 转换 NaN 为 None（Supabase SDK 要求）
     # 先转 object dtype，防止 float 列中 None 被重新转为 NaN
     df = df.astype(object).where(pd.notna(df), None)
