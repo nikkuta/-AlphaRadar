@@ -13,7 +13,7 @@ AlphaRadar V1 — 大盘红绿灯模块 (盘后火控雷达)
   第二级: 剧本 (count_250y + width_50)
     绿灯-共振向上: count≥MA10 ∧ ≥昨日 ∧ ≥30 → 重拳出击(100%, width≥75%→高潮警报)
     绿灯-动量转移: count≥MA10 ∧ <昨日 → 防守主线(50%)
-    绿灯-核心破位: count<MA10 → 只持股不进攻(0%)
+    绿灯-核心破位: count<MA10 → 持股防守(0%)
     黄灯-局部抱团: count≥MA10 ∧ ≥20 → 控仓游击(50%, width≤30%→冰点试错1/3仓)
     黄灯-全面退潮: count<MA10 ∨ <20 → 全面防守(30%)
     红灯-绝对空头: 无视count, 直接关停交易(0%, width≤20%→纳入观察)
@@ -236,7 +236,7 @@ def compute_traffic_light(
     输出: {
         "climate": "green" | "yellow" | "red",
         "momentum": "共振向上" | "动量转移" | "核心破位" | "局部抱团" | "全面退潮" | "绝对空头",
-        "action": "重拳出击" | "防守主线" | "只持股不进攻" | "控仓游击" | "全面防守" | "关停交易",
+        "action": "重拳出击" | "防守主线" | "持股防守" | "控仓游击" | "冰点试错" | "全面防守" | "高潮警报" | "关停交易",
         "max_position": 100 | 50 | 33 | 30 | 0,
         "width_50_extreme": "高潮" | "冰点" | None,
     }
@@ -300,7 +300,7 @@ def compute_traffic_light(
                 return {
                     "climate": "green",
                     "momentum": "共振向上",
-                    "action": "高潮警报-禁止开新仓",
+                    "action": "高潮警报",
                     "max_position": 0,
                     "width_50_extreme": width_50_extreme,
                     "width_50_note": "全市场高潮,已有仓位追踪止盈",
@@ -327,7 +327,7 @@ def compute_traffic_light(
         return {
             "climate": "green",
             "momentum": "核心破位",
-            "action": "只持股不进攻",
+            "action": "持股防守",
             "max_position": 0,
             "width_50_extreme": width_50_extreme,
         }

@@ -95,13 +95,19 @@
         </div>
         <div class="flex items-center gap-2 sm:gap-3 text-xs sm:text-sm">
             <!-- 日期选择器 -->
-            <div class="flex items-center gap-1.5">
-                <label class="text-slate-400 hidden sm:inline">交易日</label>
-                <input type="date" id="datePicker"
-                    class="bg-slate-800 border border-slate-600 rounded px-2 py-1 text-slate-200 text-xs sm:text-sm
-                           focus:outline-none focus:border-sky-500 focus:ring-1 focus:ring-sky-500
-                           [color-scheme:dark]">
-            </div>
+            <!-- 日期胶囊按钮 -->
+            <button id="dateBtn"
+                class="flex items-center gap-1 bg-slate-800 border border-slate-600 rounded-full px-2.5 py-1
+                       text-slate-200 text-xs hover:border-sky-500/60 active:bg-slate-700 transition-colors"
+                onclick="openDatePicker()">
+                <svg class="w-3 h-3 text-slate-400 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect x="3" y="4" width="18" height="18" rx="2" ry="2"/>
+                    <line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/>
+                    <line x1="3" y1="10" x2="21" y2="10"/>
+                </svg>
+                <span id="dateLabel" class="font-mono">06/10</span>
+            </button>
+            <input type="date" id="datePicker" class="sr-only" aria-hidden="true">
             <!-- 管线运行时间 -->
             <span id="pipelineTime" class="text-slate-500 text-xs hidden sm:inline">管线: --</span>
             <!-- 数据状态标记 -->
@@ -120,48 +126,17 @@
 <!-- ═══════════════════════════════════════════════════════════ -->
 <section id="layer-cockpit" class="space-y-3 sm:space-y-4">
 
-    <!-- 1A. 大盘指数条 -->
-    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 sm:gap-3" id="indexBar">
-        <!-- JS 动态渲染 -->
-    </div>
-
-    <!-- 1B. 红绿灯状态 + 仓位 -->
-    <div class="glass-card rounded-xl p-3 sm:p-5" id="trafficLight">
-        <div class="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-6">
-            <!-- 灯色 + 剧本 + 操作 -->
-            <div class="flex items-center gap-3 flex-1">
-                <div id="trafficIcon" class="w-14 h-14 sm:w-16 sm:h-16 rounded-full flex items-center justify-center text-2xl sm:text-3xl shadow-lg">
-                    🟡
-                </div>
-                <div>
-                    <div class="flex items-center gap-2 flex-wrap">
-                        <span id="trafficClimate" class="text-base sm:text-lg font-bold">黄灯</span>
-                        <span class="text-slate-500">·</span>
-                        <span id="momentumState" class="text-slate-300 text-sm">全面退潮</span>
-                    </div>
-                    <div id="actionInstruction" class="text-slate-400 text-xs sm:text-sm mt-0.5">全面防守</div>
-                </div>
-            </div>
-            <!-- 仓位进度条 -->
-            <div class="sm:w-48 flex-shrink-0">
-                <div class="flex items-center justify-between text-xs text-slate-400 mb-1">
-                    <span>建议仓位</span>
-                    <span id="maxPositionPct" class="text-slate-200 font-mono font-bold">30%</span>
-                </div>
-                <div class="w-full bg-slate-700 rounded-full h-2.5 overflow-hidden">
-                    <div id="positionBar" class="h-full rounded-full transition-all duration-700 bg-yellow-500" style="width:30%"></div>
-                </div>
-            </div>
-            <!-- 中证全指 -->
-            <div class="text-right flex-shrink-0">
-                <div class="text-xs text-slate-500">中证全指</div>
-                <div class="text-lg sm:text-xl font-mono font-bold" id="indexClose">--</div>
-                <div id="indexPctChg" class="text-xs font-mono">--</div>
-            </div>
+    <!-- 1A. 驾驶舱：六大指数 + 大盘状态 + 风格 -->
+    <div class="glass-card rounded-xl p-3 sm:p-4" id="cockpitCard">
+        <!-- 上排：六大指数迷你卡 (3列手机 / 6列桌面) -->
+        <div class="grid grid-cols-3 sm:grid-cols-6 gap-1.5 sm:gap-2 mb-2 sm:mb-3" id="cockpitIndices">
+            <!-- JS 动态渲染 -->
+        </div>
+        <!-- 下排：状态栏 -->
+        <div class="flex items-center gap-2 sm:gap-3 text-[10px] sm:text-xs flex-wrap" id="cockpitStatus">
+            <!-- JS 动态渲染 -->
         </div>
     </div>
-
-    <!-- 1C. 核心指标趋势图 -->
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-3 sm:gap-4">
         <!-- count_250y 趋势 -->
         <div class="glass-card rounded-xl p-3 sm:p-4">
@@ -181,34 +156,7 @@
         </div>
     </div>
 
-    <!-- 1D. 风格偏好 -->
-    <div class="glass-card rounded-xl p-3 sm:p-4">
-        <h3 class="text-xs sm:text-sm font-semibold text-slate-300 mb-2 sm:mb-3">🎯 风格偏好</h3>
-        <div class="flex flex-col sm:flex-row items-start sm:items-center gap-3 sm:gap-6">
-            <div class="flex items-center gap-4 flex-1">
-                <!-- 科创创业50 -->
-                <div class="flex flex-col items-center">
-                    <span class="text-xs text-slate-500">科创创业50</span>
-                    <span id="cy50PctChg" class="text-sm font-mono font-bold">--</span>
-                </div>
-                <div class="flex flex-col items-center gap-1">
-                    <span class="text-xl font-bold" id="styleDelta">--</span>
-                    <span class="text-xs text-slate-500">Delta</span>
-                </div>
-                <!-- 国证2000 -->
-                <div class="flex flex-col items-center">
-                    <span class="text-xs text-slate-500">国证2000</span>
-                    <span id="csi2000PctChg" class="text-sm font-mono font-bold">--</span>
-                </div>
-            </div>
-            <div class="flex items-center gap-2">
-                <span id="styleDirection" class="px-3 py-1 rounded-full text-xs font-semibold bg-slate-700 text-slate-300">--</span>
-                <span id="styleStable" class="text-xs text-slate-500"></span>
-            </div>
-        </div>
-    </div>
-
-    <!-- 1E. AI 市场总结 -->
+    <!-- 1C. AI 市场总结 -->
     <div class="glass-card rounded-xl p-3 sm:p-4">
         <h3 class="text-xs sm:text-sm font-semibold text-slate-300 mb-2">🤖 AI 市场总结</h3>
         <p id="marketSummary" class="text-sm text-slate-400 leading-relaxed">加载中...</p>
@@ -640,12 +588,9 @@ async function fetchSupabaseData(date) {
 
     return {
         pipeline: { run_time: date + ' 18:30:00', status: 'ok' },
-        indices: [
-            indices.find(i => i.ts_code === '000001.SH') || { name: '上证指数', close: 0, pct_chg: 0 },
-            indices.find(i => i.ts_code === '399006.SZ') || { name: '创业板指', close: 0, pct_chg: 0 },
-            indices.find(i => i.ts_code === '399001.SZ') || { name: '深证成指', close: 0, pct_chg: 0 },
-            indices.find(i => i.ts_code === '000688.SH') || { name: '科创50', close: 0, pct_chg: 0 },
-        ].map(i => ({ ts_code: i.ts_code || '', name: i.name, close: i.close, pct_chg: i.pct_chg })),
+        indices: (indexRes.data || []).map(i => ({
+            ts_code: i.ts_code || '', name: i.name, close: i.close, pct_chg: i.pct_chg
+        })),
         traffic: {
             traffic_climate: macro?.traffic_climate || 'yellow',
             momentum_state: macro?.momentum_state || '—',
@@ -701,10 +646,8 @@ function parseThemeClusters(jsonText) {
 function renderAll(data) {
     allData = data;
     renderPipelineInfo(data);
-    renderIndexBar(data.indices);
-    renderTrafficLight(data.traffic);
+    renderCockpit(data.traffic, data.indices, data.style);
     renderBreadthCharts(data.breadth);
-    renderStylePreference(data.style);
     renderMarketSummary(data.market_summary);
     renderWarRoom(data.theme_clusters);
     renderSignalPool(data.signals);
@@ -729,50 +672,77 @@ function renderPipelineInfo(data) {
     }
 }
 
-// ── 1A. 大盘指数条 ──────────────────────────────────────
-function renderIndexBar(indices) {
-    const container = document.getElementById('indexBar');
-    const names = ['上证指数', '创业板指', '深证成指', '科创50'];
-
-    container.innerHTML = indices.map((idx, i) => {
-        const isUp = idx.pct_chg >= 0;
-        const colorClass = isUp ? 'text-up-DEFAULT' : 'text-down-DEFAULT';
-        const bgClass = isUp ? 'bg-red-500/10 border-red-500/20' : 'bg-green-500/10 border-green-500/20';
-        const sign = isUp ? '+' : '';
-        return `
-            <div class="glass-card rounded-lg p-2 sm:p-3 flex flex-col gap-0.5 ${bgClass} border">
-                <span class="text-[10px] sm:text-xs text-slate-500 truncate">${idx.name}</span>
-                <span class="text-sm sm:text-base font-mono font-bold">${idx.close.toFixed(2)}</span>
-                <span class="text-xs font-mono ${colorClass}">${sign}${idx.pct_chg.toFixed(2)}%</span>
-            </div>`;
-    }).join('');
-}
-
-// ── 1B. 红绿灯状态 ──────────────────────────────────────
-function renderTrafficLight(traffic) {
+// ── 1A. 驾驶舱：六大指数 + 大盘状态 + 风格 ──────────────
+function renderCockpit(traffic, indices, style) {
     const climate = traffic.traffic_climate?.toLowerCase() || 'yellow';
     const iconMap = { green: '🟢', yellow: '🟡', red: '🔴' };
     const labelMap = { green: '绿灯', yellow: '黄灯', red: '红灯' };
-    const barColorMap = { green: 'bg-emerald-500', yellow: 'bg-yellow-500', red: 'bg-red-500' };
 
-    document.getElementById('trafficIcon').textContent = iconMap[climate] || '🟡';
-    document.getElementById('trafficClimate').textContent = labelMap[climate] || '黄灯';
-    document.getElementById('momentumState').textContent = traffic.momentum_state || '—';
-    document.getElementById('actionInstruction').textContent = traffic.action_instruction || '—';
-    document.getElementById('maxPositionPct').textContent = (traffic.max_position_pct || 0) + '%';
+    // ── 上排：六大指数迷你卡 ──
+    const displayIndices = [
+        { ts_code: '__CSI__',     name: '中证全指' },
+        { ts_code: '000001.SH',  name: '上证' },
+        { ts_code: '399006.SZ',  name: '创业' },
+        { ts_code: '000688.SH',  name: '科创' },
+        { ts_code: '931643.CSI', name: '双创50' },
+        { ts_code: '399303.SZ',  name: '国证2000' },
+    ];
 
-    const bar = document.getElementById('positionBar');
-    bar.style.width = (traffic.max_position_pct || 0) + '%';
-    bar.className = 'h-full rounded-full transition-all duration-700 ' + (barColorMap[climate] || 'bg-yellow-500');
+    document.getElementById('cockpitIndices').innerHTML = displayIndices.map(d => {
+        let close, pct_chg = 0;
+        if (d.ts_code === '__CSI__') {
+            close = traffic.index_close || 0;
+            pct_chg = traffic.index_pct_chg || 0;
+        } else {
+            const idx = indices.find(i => i.ts_code === d.ts_code) || { close: 0, pct_chg: 0 };
+            close = idx.close;
+            pct_chg = idx.pct_chg;
+        }
+        const colorClass = pct_chg >= 0 ? 'text-red-400' : 'text-green-400';
+        const sign = pct_chg >= 0 ? '+' : '';
+        return `<div class="bg-slate-800/50 rounded-lg px-1.5 py-1 sm:px-2 sm:py-1.5 text-center border border-slate-700/50">
+            <div class="text-[9px] sm:text-[10px] text-slate-500 truncate">${d.name}</div>
+            <div class="text-[11px] sm:text-xs font-mono font-bold truncate">${close.toFixed(0)}</div>
+            <div class="text-[9px] sm:text-[10px] font-mono ${colorClass}">${sign}${pct_chg.toFixed(2)}%</div>
+        </div>`;
+    }).join('');
 
-    document.getElementById('indexClose').textContent = (traffic.index_close || 0).toFixed(2);
-    const pctEl = document.getElementById('indexPctChg');
-    const pct = traffic.index_pct_chg || 0;
-    pctEl.textContent = (pct >= 0 ? '+' : '') + pct.toFixed(2) + '%';
-    pctEl.className = 'text-xs font-mono ' + (pct >= 0 ? 'text-up-DEFAULT' : 'text-down-DEFAULT');
+    // ── 下排：状态栏（突出结论） ──
+    const dir = style.style_direction || '—';
+    const dirColors = {
+        '中大市值': 'bg-blue-500/20 text-blue-400',
+        '中小盘': 'bg-orange-500/20 text-orange-400',
+        '撕裂': 'bg-red-500/20 text-red-400',
+        '均衡': 'bg-slate-600 text-slate-300',
+    };
+    const dirColor = dirColors[dir] || 'bg-slate-600 text-slate-300';
+    const stableText = style.style_stable ? '稳定' : '⚡波动';
+    const position = traffic.max_position_pct || 0;
+
+    const climateColorMap = {
+        green: 'bg-green-500/20 text-green-400 border-green-500/30',
+        yellow: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
+        red: 'bg-red-500/20 text-red-400 border-red-500/30',
+    };
+    const climateBadge = climateColorMap[climate] || climateColorMap.yellow;
+
+    document.getElementById('cockpitStatus').innerHTML = `
+        <span class="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-bold border ${climateBadge}">
+            <span>${iconMap[climate] || '🟡'}</span>${labelMap[climate] || '黄灯'}
+        </span>
+        <span class="text-slate-600 text-xs">|</span>
+        <span class="text-slate-200 text-xs font-medium">${traffic.momentum_state || '—'}</span>
+        <span class="text-slate-600 text-xs">|</span>
+        <span class="text-slate-300 text-xs">${traffic.action_instruction || '—'}</span>
+        <span class="text-slate-600 text-xs">|</span>
+        <span class="text-slate-400 text-xs">仓位</span>
+        <span class="font-mono font-bold text-sm text-white">${position}%</span>
+        <span class="text-slate-600 text-xs">|</span>
+        <span class="px-2 py-0.5 rounded-full text-xs font-semibold ${dirColor}">${dir}</span>
+        <span class="text-slate-300 text-xs font-medium">${stableText}</span>`;
 }
 
-// ── 1C. 核心指标趋势图 ──────────────────────────────────
+// ── 1B. 核心指标趋势图 ──────────────────────────────────
 let chartCount250yInstance = null;
 let chartWidth50Instance = null;
 
@@ -875,36 +845,7 @@ function renderBreadthCharts(breadth) {
     chartWidth50Instance.setOption(chartOpts(width50, 'width_50', '#a78bfa', null, v => v.toFixed(1) + '%'));
 }
 
-// ── 1D. 风格偏好 ────────────────────────────────────────
-function renderStylePreference(style) {
-    const renderPct = (v) => {
-        const cls = v >= 0 ? 'text-up-DEFAULT' : 'text-down-DEFAULT';
-        const sign = v >= 0 ? '+' : '';
-        return `<span class="font-mono ${cls}">${sign}${v.toFixed(2)}%</span>`;
-    };
-
-    document.getElementById('cy50PctChg').innerHTML = renderPct(style.cy50_pct_chg || 0);
-    document.getElementById('csi2000PctChg').innerHTML = renderPct(style.csi2000_pct_chg || 0);
-    document.getElementById('styleDelta').textContent = (style.style_delta || 0).toFixed(2) + '%';
-
-    const dir = style.style_direction || '—';
-    const dirEl = document.getElementById('styleDirection');
-    dirEl.textContent = dir;
-
-    // Style direction colors
-    const dirColors = {
-        '中大市值': 'bg-blue-500/20 text-blue-400 border border-blue-500/30',
-        '中小盘': 'bg-orange-500/20 text-orange-400 border border-orange-500/30',
-        '撕裂': 'bg-red-500/20 text-red-400 border border-red-500/30',
-        '均衡': 'bg-slate-700 text-slate-300',
-    };
-    dirEl.className = 'px-3 py-1 rounded-full text-xs font-semibold ' + (dirColors[dir] || 'bg-slate-700 text-slate-300');
-
-    document.getElementById('styleStable').textContent =
-        style.style_stable ? '✓ 稳定' : '⚡ 不稳定';
-}
-
-// ── 1E. AI 市场总结 ─────────────────────────────────────
+// ── 1C. AI 市场总结 ─────────────────────────────────────
 function renderMarketSummary(text) {
     document.getElementById('marketSummary').textContent = text || 'AI 总结暂未生成';
 }
@@ -1555,10 +1496,31 @@ function showError(msg) {
     document.getElementById('statusDot').className = 'w-1.5 h-1.5 rounded-full bg-red-500';
 }
 
+// ── 日期选择器 ──────────────────────────────────────────
+function formatDateLabel(isoDate) {
+    // isoDate = "2026-06-10", 显示为 "06/10"
+    if (!isoDate) return '--/--';
+    const parts = isoDate.split('-');
+    return parts[1] + '/' + parts[2];
+}
+
+function openDatePicker() {
+    const picker = document.getElementById('datePicker');
+    // showPicker() 优先（Chrome/Edge 移动端原生日期滚轮）
+    if (picker.showPicker) {
+        picker.showPicker();
+    } else {
+        // 降级：focus + click 触发原生选择器
+        picker.focus();
+        picker.click();
+    }
+}
+
 // ── 日期选择器事件 ──────────────────────────────────────
 document.getElementById('datePicker').addEventListener('change', async function() {
     const date = this.value.replace(/-/g, '');
     currentDate = date;
+    document.getElementById('dateLabel').textContent = formatDateLabel(this.value);
     document.getElementById('statusText').textContent = '加载中...';
     document.getElementById('statusDot').className = 'w-1.5 h-1.5 rounded-full bg-slate-600 pulse-dot';
     const data = await loadData(date);
@@ -1574,10 +1536,10 @@ async function init() {
     const dates = getAvailableDates();
     const latest = dates[0];
     currentDate = latest;
-    const picker = document.getElementById('datePicker');
-    picker.value = latest.slice(0,4) + '-' + latest.slice(4,6) + '-' + latest.slice(6,8);
+    const isoDate = latest.slice(0,4) + '-' + latest.slice(4,6) + '-' + latest.slice(6,8);
+    document.getElementById('datePicker').value = isoDate;
+    document.getElementById('dateLabel').textContent = formatDateLabel(isoDate);
 
-    // 加载数据
     const data = await loadData(currentDate);
     if (data) renderAll(data);
 }
