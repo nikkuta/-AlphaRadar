@@ -376,6 +376,7 @@ def _batch_ai_concept_label(signals: List[Dict[str, Any]], date: str) -> Dict[st
         ],
         "temperature": 0.1,
         "max_tokens": 1500,
+        "thinking": {"type": "disabled"},
     }).encode("utf-8")
 
     try:

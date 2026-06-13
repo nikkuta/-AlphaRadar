@@ -89,6 +89,12 @@ def _update_signal_score(conn, date: str, ts_code: str, result: Dict[str, Any]):
     # private_sentiment: 存 Agent D 纯摘要（不含"近5日捕捉到..."前缀）
     private_sentiment = result.get("sentiment_summary", "")
 
+    # trade_plan: AI 生成的交易计划 JSON
+    trade_plan = json.dumps(result.get("trade_plan", {}), ensure_ascii=False)
+
+    # matched_essays: 关联的小作文原文 JSON
+    matched_essays = json.dumps(result.get("matched_essays", []), ensure_ascii=False)
+
     conn.execute(
         """UPDATE signals SET
            scoring_json = ?,
@@ -96,7 +102,9 @@ def _update_signal_score(conn, date: str, ts_code: str, result: Dict[str, Any]):
            confidence_score = ?,
            master_confidence = ?,
            ai_reason = ?,
-           private_sentiment = ?
+           private_sentiment = ?,
+           trade_plan = ?,
+           matched_essays = ?
            WHERE date = ? AND ts_code = ?""",
         (
             scoring_json,
@@ -105,6 +113,8 @@ def _update_signal_score(conn, date: str, ts_code: str, result: Dict[str, Any]):
             total_score,  # master_confidence = 综合总分
             ai_reason,
             private_sentiment,
+            trade_plan,
+            matched_essays,
             date,
             ts_code,
         ),
@@ -185,20 +195,21 @@ def score_single_stock(
     traffic = macro_result.get("traffic_light", {})
     style_match = macro_result.get("style_match", {})
     theme_match = macro_result.get("theme_match", {})
+    climate_label = {"green": "绿", "yellow": "黄", "red": "红"}.get(traffic.get("climate", ""), traffic.get("climate", "?"))
     macro_reason = (
-        f"大盘{traffic.get('climate','?')}灯({traffic.get('score',0)}分)。"
-        f"个股市值{style_match.get('cap_label','?')}匹配{style_match.get('style','?')}风格({style_match.get('score',0)}分)。"
-        f"业务与【{theme_match.get('matched_theme','无主线')}】相似度{theme_match.get('similarity',0):.2f}({theme_match.get('score',0)}分)。"
+        f"大盘{climate_label}灯({traffic.get('score',0)}分)。"
+        f"市值匹配今日{style_match.get('style','?')}风格({style_match.get('score',0)}分)。"
+        f"业务与主线【{theme_match.get('matched_theme','无主线')}】相似度{theme_match.get('similarity',0):.2f}({theme_match.get('score',0)}分)。"
     )
 
     # ── 结构化打分明细 ────────────────────────────────────
     macro_breakdown = [
-        {"reason": f"大盘{traffic.get('climate','?')}灯", "points": traffic.get("score", 0)},
-        {"reason": f"个股市值{style_match.get('cap_label','?')}匹配{style_match.get('style','?')}风格", "points": style_match.get("score", 0)},
+        {"reason": f"大盘{climate_label}灯", "points": traffic.get("score", 0)},
+        {"reason": f"市值匹配今日{style_match.get('style','?')}风格", "points": style_match.get("score", 0)},
     ]
     if theme_match.get("matched_theme") and theme_match["matched_theme"] != "无主线":
         macro_breakdown.append({
-            "reason": f"与【{theme_match['matched_theme']}】相似度{theme_match.get('similarity',0):.2f}",
+            "reason": f"与主线【{theme_match['matched_theme']}】相似度{theme_match.get('similarity',0):.2f}",
             "points": theme_match.get("score", 0),
         })
     else:
@@ -231,7 +242,9 @@ def score_single_stock(
         "stock_name": stock_name,
         "trade_date": date,
         "sentiment_summary": sentiment_summary,          # Agent D 纯摘要
+        "matched_essays": sent_result.get("matched_essays", []),  # 关联小作文原文
         "ai_evaluation": "",                             # LLM 总评（由 run_scoring_engine 回填）
+        "trade_plan": {},                                # AI 交易计划（由 run_scoring_engine 回填）
         "scoring_engine": {
             "version": "3.0_Final",
             "weights": {
@@ -273,21 +286,23 @@ def score_single_stock(
 def generate_ai_evaluation(
     signal_row: Dict[str, Any],
     result: Dict[str, Any],
-) -> str:
-    """调用 DeepSeek API，基于结构化打分结果生成自然语言 AI 总评。
+) -> Dict[str, Any]:
+    """调用 DeepSeek API，基于结构化打分结果生成 AI 总评 + 交易计划。
 
-    将技术/宏观/情绪的加减分逻辑、共振状态、策略/行业上下文，
-    浓缩为一段投研风格的自然语言评价（100-180 字）。
+    一次 API 调用同时产出：
+      - evaluation: 投研风格自然语言评价（100-180 字）
+      - trade_plan: 结构化交易计划 (entry_price/stop_loss/target_price/position_pct/risk_reward_ratio)
 
     Args:
-        signal_row: signals 表原始行（含 name, industry, strategy, is_limit_up 等）
+        signal_row: signals 表原始行（含 name, industry, strategy, VCP 字段等）
         result: score_single_stock() 的完整返回（含 scoring_engine 嵌套结构）
 
     Returns:
-        自然语言评价文本；API 失败/未配置 Key 时返回空字符串
+        {"evaluation": "...", "trade_plan": {...}}；API 失败时返回 {"evaluation": "", "trade_plan": {}}
     """
+    empty = {"evaluation": "", "trade_plan": {}}
     if not DEEPSEEK_API_KEY:
-        return ""
+        return empty
 
     import urllib.request
     import urllib.error
@@ -296,7 +311,6 @@ def generate_ai_evaluation(
     scores = engine.get("scores", {})
     reasons = engine.get("structural_reasons", {})
     states = engine.get("engine_states", {})
-    tech_breakdown = engine.get("tech_breakdown", {})
 
     name = signal_row.get("name", result.get("stock_name", ""))
     industry = signal_row.get("industry", "")
@@ -304,17 +318,33 @@ def generate_ai_evaluation(
     is_limit_up = signal_row.get("is_limit_up", 0)
     is_big_yang = signal_row.get("is_big_yang", 0)
 
-    # 构建技术面加减分明细（优先用分类 breakdown，降级用 bonus/penalty 列表）
+    close_price = signal_row.get("close", 0) or 0
+    pivot_low = signal_row.get("pivot_low", 0) or 0
+    base_high = signal_row.get("base_high_resistance", 0) or 0
+    atr20 = signal_row.get("atr_20", 0) or 0
+    base_depth = signal_row.get("base_max_depth_pct", 0) or 0
+    pct_chg = signal_row.get("pct_chg", 0) or 0
+    max_position = engine.get("macro_breakdown", [{}])[0].get("_max_position", 33) if engine.get("macro_breakdown") else 33
+
+    # ── VCP 突破状态判断 ──
+    breakout_above = close_price > base_high if base_high > 0 else False
+    measured_move = (2 * base_high - pivot_low) if (base_high > 0 and pivot_low > 0) else 0
+    breakout_status = ""
+    if breakout_above:
+        breakout_status = f"已突破基底上沿！上方量度升幅目标: {measured_move:.2f} (= base_high + (base_high - pivot_low))"
+    elif base_high > 0 and close_price <= base_high:
+        pct_to_base = (base_high - close_price) / close_price * 100
+        breakout_status = f"未突破，距基底上沿还有 {pct_to_base:.1f}% 空间"
+
+    # 构建技术面加减分明细
     tech_breakdown = engine.get("tech_breakdown", {})
     tech_lines = []
-    # 先尝试 A/B/C 分类格式
     for cat_key in ["A_筹码与结构", "B_爆发与表态", "C_风险与阻尼"]:
         items = tech_breakdown.get(cat_key, {})
         if isinstance(items, dict):
             for reason_text, score_val in items.items():
                 sign = "+" if score_val > 0 else ""
                 tech_lines.append(f"  {sign}{score_val}: {reason_text}")
-    # 降级：平铺 bonus/penalty 列表
     if not tech_lines:
         for item in tech_breakdown.get("_bonus_items", []):
             tech_lines.append(f"  +{item.get('points',0)}: {item.get('reason','')}")
@@ -322,12 +352,13 @@ def generate_ai_evaluation(
             tech_lines.append(f"  {item.get('points',0)}: {item.get('reason','')}")
     tech_detail = "\n".join(tech_lines) if tech_lines else reasons.get("tech_reason", "")
 
-    prompt = f"""你是 AlphaRadar V3.0 的 AI 投研助手。请基于以下量化打分结果，用专业但简洁的投研语言，生成一段 {signal_row.get('name','该股')} 的盘后评价。
+    prompt = f"""你是 AlphaRadar V3.0 的 AI 投研助手。请基于以下量化打分结果和技术面数据，生成盘后评价和交易计划。
 
 股票: {name}
 行业: {industry or '未知'}
 策略: {strategy or '未分类'}
 涨跌: {'涨停' if is_limit_up else '大阳线' if is_big_yang else '正常波动'}
+今日涨幅: {pct_chg:.2f}%
 
 得分:
   技术面: {scores.get('tech_score',0)}/100
@@ -342,11 +373,24 @@ def generate_ai_evaluation(
 宏观面: {reasons.get('macro_reason','')}
 情绪面: {reasons.get('sentiment_reason','')}
 
+VCP技术数据（用于推算交易计划）:
+  今日收盘: {close_price:.2f}
+  枢轴低点(pivot_low): {pivot_low:.2f}
+  基底上沿阻力(base_high): {base_high:.2f}
+  20日ATR: {atr20:.2f}
+  基底深度: {base_depth:.1f}%
+  宏观仓位建议: {max_position}%
+  突破状态: {breakout_status}
+
 要求:
-1. 100-180 字，精炼，不堆砌数字
-2. 提炼核心亮点和主要风险
-3. 如果有共振加成，点明其意义
-4. 直接返回评价文本，不要标题、前缀、引号"""
+1. evaluation: 100-180字投研评价，提炼核心亮点和主要风险，有共振加成点明其意义
+2. trade_plan: 基于VCP数据和突破状态推算交易计划：
+   - entry_price: 入场价（参考今日收盘，若涨停则标注需等开板回踩）
+   - stop_loss: 止损价（严格参考pivot_low，不得低于它；若pivot_low=0则用 close - 2*ATR）
+   - target_price: 目标价。若已突破基底上沿，则目标应为量度升幅目标（= 2*base_high - pivot_low）；若未突破，目标=base_high；若base_high=0则用 close * (1 + 基底深度/100) 保守估算
+   - position_pct: 仓位%（参考宏观建议，涨停/高分可上浮10%，低分/深度套牢盘减半）
+   - risk_reward_ratio: 风险收益比字符串，如"1:2.5"；盈亏比过低（<1:1）需在evaluation中提示风险
+3. 直接返回JSON对象，格式: {{"evaluation": "...", "trade_plan": {{"entry_price": 0, "stop_loss": 0, "target_price": 0, "position_pct": 0, "risk_reward_ratio": ""}}}}，不要markdown包裹"""
 
     url = f"{DEEPSEEK_BASE_URL}/v1/chat/completions"
     headers = {
@@ -356,25 +400,33 @@ def generate_ai_evaluation(
     payload = json.dumps({
         "model": DEEPSEEK_MODEL,
         "messages": [
-            {"role": "system", "content": "你是 AlphaRadar AI 投研助手，输出精炼专业的盘后评价。直接返回评价文本，不要任何前缀。"},
+            {"role": "system", "content": "你是 AlphaRadar AI 投研助手。只返回JSON，格式: {\"evaluation\": \"...\", \"trade_plan\": {...}}。不要任何解释。"},
             {"role": "user", "content": prompt},
         ],
         "temperature": 0.3,
-        "max_tokens": 300,
+        "max_tokens": 600,
+        "thinking": {"type": "disabled"},
     }).encode("utf-8")
 
     try:
         req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
-        with urllib.request.urlopen(req, timeout=25) as resp:
+        with urllib.request.urlopen(req, timeout=30) as resp:
             body = json.loads(resp.read().decode("utf-8"))
         content = body["choices"][0]["message"]["content"].strip()
-        # 清理可能的引号包裹
-        if len(content) > 2 and content[0] == '"' and content[-1] == '"':
-            content = content[1:-1]
-        return content
+        # 清理可能的 markdown 代码块包裹
+        if content.startswith("```"):
+            lines = content.split("\n")
+            content = "\n".join(lines[1:]) if len(lines) > 1 else content[3:]
+            if content.rstrip().endswith("```"):
+                content = content.rstrip()[:-3]
+        parsed = json.loads(content)
+        return {
+            "evaluation": parsed.get("evaluation", ""),
+            "trade_plan": parsed.get("trade_plan", {}),
+        }
     except Exception as e:
         print(f"    [AI_EVAL] DeepSeek 调用失败: {e}")
-        return ""
+        return empty
 
 
 def run_scoring_engine(date: str = None, dry_run: bool = False) -> List[Dict[str, Any]]:
@@ -449,11 +501,13 @@ def run_scoring_engine(date: str = None, dry_run: bool = False) -> List[Dict[str
                 )
                 scores = result["scoring_engine"]["scores"]
 
-                # ── AI 总评生成（仅非 dry_run + API 已配置时） ──
+                # ── AI 总评 + 交易计划生成（仅非 dry_run + API 已配置时） ──
                 if not dry_run and DEEPSEEK_API_KEY:
-                    ai_eval = generate_ai_evaluation(sig, result)
-                    if ai_eval:
-                        result["ai_evaluation"] = ai_eval
+                    ai_result = generate_ai_evaluation(sig, result)
+                    if ai_result.get("evaluation"):
+                        result["ai_evaluation"] = ai_result["evaluation"]
+                    if ai_result.get("trade_plan"):
+                        result["trade_plan"] = ai_result["trade_plan"]
 
                 if not dry_run:
                     _update_signal_score(conn, date, ts_code, result)

@@ -143,6 +143,7 @@ ALTER TABLE signals ADD COLUMN IF NOT EXISTS atr_60               REAL DEFAULT 0
 ALTER TABLE signals ADD COLUMN IF NOT EXISTS closing_range_pct    REAL DEFAULT 0;
 ALTER TABLE signals ADD COLUMN IF NOT EXISTS trade_plan           TEXT DEFAULT '{}';
 ALTER TABLE signals ADD COLUMN IF NOT EXISTS technical_commentary TEXT DEFAULT '';
+ALTER TABLE signals ADD COLUMN IF NOT EXISTS matched_essays      TEXT DEFAULT NULL;
 
 -- ── 迁移: 为已存在的 signals 表添加 V3.0 列 ───────
 ALTER TABLE signals ADD COLUMN IF NOT EXISTS scoring_json         TEXT DEFAULT '{}';

@@ -206,13 +206,53 @@ def _adapt_feishu_to_legacy(essays: list) -> list:
 #  缓存生命周期管理（30 天自动清理）
 # ═══════════════════════════════════════════════════════════════════════════════
 
+_DB_PATH = _PROJECT_ROOT / "cache" / "alpha_radar.db"
+
+
+def _get_protected_hashes() -> set:
+    """从 signals.matched_essays 中提取所有受保护的 content_hash。
+
+    matched_essays 字段存储 JSON 数组: [{"content_hash": "abc", ...}, ...]\n    提取所有 hash 值，清理时跳过这些条目。
+    """
+    if not _DB_PATH.exists():
+        return set()
+
+    import sqlite3
+    try:
+        conn = sqlite3.connect(str(_DB_PATH))
+        rows = conn.execute(
+            "SELECT matched_essays FROM signals WHERE matched_essays IS NOT NULL AND matched_essays != ''"
+        ).fetchall()
+        conn.close()
+    except sqlite3.OperationalError:
+        # matched_essays 列可能还不存在
+        return set()
+
+    protected = set()
+    for (essays_json,) in rows:
+        try:
+            essays = json.loads(essays_json)
+            for essay in essays:
+                h = essay.get("content_hash", "")
+                if h:
+                    protected.add(h)
+        except (json.JSONDecodeError, TypeError):
+            continue
+
+    return protected
+
+
 def _cleanup_old_cache() -> None:
     """清理超期缓存：
         1. 删除超过 CACHE_RETENTION_DAYS 的日缓存文件
         2. 裁剪全量库中超过 CACHE_RETENTION_DAYS 的历史条目
+        3. 已被 signals.matched_essays 引用的条目永久保留
     """
     today = datetime.now()
     cutoff = today - timedelta(days=CACHE_RETENTION_DAYS)
+
+    # ── 查询受保护 content_hash 清单 ──────────────────────────────────────────
+    protected_hashes = _get_protected_hashes()
 
     # ── 清理过期日缓存文件 ──────────────────────────────────────────────────────
     NEWS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -243,12 +283,17 @@ def _cleanup_old_cache() -> None:
     pruned = [
         d for d in all_essays
         if d.get("datetime", "9999")[:10] >= cutoff_str
+        or d.get("content_hash", "") in protected_hashes
     ]
     removed_count = original_count - len(pruned)
+    protected_count = sum(1 for d in pruned if d.get("content_hash", "") in protected_hashes)
 
     if removed_count > 0:
         _save_all_essays(pruned)
-        print(f"  [FEISHU-CACHE] ✔ 全量库裁剪 {removed_count} 条（>{CACHE_RETENTION_DAYS}天），剩余 {len(pruned)} 条")
+        msg = f"  [FEISHU-CACHE] ✔ 全量库裁剪 {removed_count} 条（>{CACHE_RETENTION_DAYS}天），剩余 {len(pruned)} 条"
+        if protected_count > 0:
+            msg += f"（含 {protected_count} 条受保护）"
+        print(msg)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════

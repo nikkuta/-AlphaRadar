@@ -16,6 +16,7 @@ import os
 import re
 import json
 import requests
+import time
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
@@ -73,7 +74,9 @@ FEISHU_API_URL = "https://open.feishu.cn/open-apis/im/v1/messages"
 FEISHU_APP_TOKEN_URL = "https://open.feishu.cn/open-apis/auth/v3/app_access_token/internal"
 FEISHU_REFRESH_URL = "https://open.feishu.cn/open-apis/authen/v1/refresh_access_token"
 TOKEN_EXPIRED_CODE = 99914014
-REQUEST_TIMEOUT = 15
+PAGE_SIZE = 50                 # 飞书 API 单页上限（硬限制）
+MAX_PAGES = 10                # 分页安全阀（50×10=500 条，覆盖一天消息量）
+PAGE_DELAY = 0.3              # 翻页间隔（秒），避免触发频率风控
 
 _BJT = timezone(timedelta(hours=8))
 
@@ -288,6 +291,7 @@ def fetch_latest_essays() -> list[dict]:
     """
     以杨总个人身份，拉取飞书小作文群聊中的最新文本消息。
     支持 text 和 post（富文本）两种消息类型。
+    自动翻页：通过 has_more + page_token 逐页读取，上限 {MAX_PAGES} 页。
 
     Returns:
         list[dict]：每个元素形如 {"time": "YYYY-MM-DD HH:mm:ss", "content": "纯文本"}
@@ -306,115 +310,154 @@ def fetch_latest_essays() -> list[dict]:
         "Authorization": f"Bearer {access_token}",
         "Content-Type": "application/json; charset=utf-8",
     }
-    params = {
-        "container_id_type": "chat",
-        "container_id": TARGET_CHAT_ID,
-        "page_size": 50,
-        "sort_type": "ByCreateTimeDesc",
-    }
 
-    # 发起请求
-    try:
-        resp = requests.get(
-            FEISHU_API_URL,
-            headers=headers,
-            params=params,
-            timeout=REQUEST_TIMEOUT,
-        )
-    except requests.exceptions.Timeout:
-        print(f"[飞书服务] ❌ 请求超时（>{REQUEST_TIMEOUT}s）")
-        return []
-    except requests.exceptions.ConnectionError as e:
-        print(f"[飞书服务] ❌ 网络连接失败：{e}")
-        return []
-    except requests.exceptions.RequestException as e:
-        print(f"[飞书服务] ❌ 请求异常：{e}")
-        return []
+    # ── 内部函数：请求单页（含 Token 过期自动刷新） ──────────────────────
+    def _request_page(page_token=None):
+        nonlocal access_token, headers
 
-    # 解析响应
-    try:
-        data = resp.json()
-    except (json.JSONDecodeError, ValueError):
-        print(f"[飞书服务] ❌ HTTP {resp.status_code}，响应非 JSON：{resp.text[:300]}")
-        return []
+        _params = {
+            "container_id_type": "chat",
+            "container_id": TARGET_CHAT_ID,
+            "page_size": PAGE_SIZE,
+            "sort_type": "ByCreateTimeDesc",
+        }
+        if page_token:
+            _params["page_token"] = page_token
 
-    # Token 过期时自动刷新重试一次
-    err_code = data.get("code", -1)
-    if err_code == TOKEN_EXPIRED_CODE or resp.status_code == 401:
-        print("[飞书服务] ℹ️  Token 已过期，尝试刷新...")
-        new_token = _refresh_user_token()
-        if new_token:
-            headers["Authorization"] = f"Bearer {new_token}"
-            try:
-                resp = requests.get(FEISHU_API_URL, headers=headers, params=params, timeout=REQUEST_TIMEOUT)
-                data = resp.json()
-            except Exception as e:
-                print(f"[飞书服务] ❌ 重试失败：{e}")
-                return []
-        else:
-            _print_token_expired_warning()
-            return []
+        resp = None
+        data = None
 
-    # HTTP 非 200
-    if resp.status_code != 200:
+        # ── HTTP 请求（含网络异常处理） ──
+        try:
+            resp = requests.get(
+                FEISHU_API_URL,
+                headers=headers,
+                params=_params,
+                timeout=REQUEST_TIMEOUT,
+            )
+        except requests.exceptions.Timeout:
+            print(f"[飞书服务] ❌ 请求超时（>{REQUEST_TIMEOUT}s）")
+            return None
+        except requests.exceptions.ConnectionError as e:
+            print(f"[飞书服务] ❌ 网络连接失败：{e}")
+            return None
+        except requests.exceptions.RequestException as e:
+            print(f"[飞书服务] ❌ 请求异常：{e}")
+            return None
+
+        # ── JSON 解析 ──
+        try:
+            data = resp.json()
+        except (json.JSONDecodeError, ValueError):
+            print(f"[飞书服务] ❌ HTTP {resp.status_code}，响应非 JSON：{resp.text[:300]}")
+            return None
+
+        # ── Token 过期自动刷新重试一次 ──
         err_code = data.get("code", -1)
-        if err_code == TOKEN_EXPIRED_CODE:
-            _print_token_expired_warning()
-        else:
-            print(f"[飞书服务] ❌ HTTP {resp.status_code} · code={err_code}, msg={data.get('msg', '未知错误')}")
-        return []
+        if err_code == TOKEN_EXPIRED_CODE or resp.status_code == 401:
+            print("[飞书服务] ℹ️  Token 已过期，尝试刷新...")
+            new_token = _refresh_user_token()
+            if new_token:
+                access_token = new_token
+                headers["Authorization"] = f"Bearer {new_token}"
+                try:
+                    resp = requests.get(
+                        FEISHU_API_URL, headers=headers, params=_params, timeout=REQUEST_TIMEOUT
+                    )
+                    data = resp.json()
+                except Exception as e:
+                    print(f"[飞书服务] ❌ 重试失败：{e}")
+                    return None
+            else:
+                _print_token_expired_warning()
+                return None
 
-    # 业务错误码
-    code = data.get("code", -1)
-    if code != 0:
-        if code == TOKEN_EXPIRED_CODE:
-            _print_token_expired_warning()
-        else:
-            print(f"[飞书服务] ❌ API 业务错误：code={code}, msg={data.get('msg', '未知错误')}")
-        return []
+        # ── HTTP 状态码检查 ──
+        if resp.status_code != 200:
+            err_code = data.get("code", -1)
+            if err_code == TOKEN_EXPIRED_CODE:
+                _print_token_expired_warning()
+            else:
+                print(f"[飞书服务] ❌ HTTP {resp.status_code} · code={err_code}, msg={data.get('msg', '未知错误')}")
+            return None
 
-    # 解析消息列表
-    items = data.get("data", {}).get("items", [])
-    if not items:
-        print("[飞书服务] ℹ️  群聊暂无消息记录。")
-        return []
+        # ── 业务错误码检查 ──
+        code = data.get("code", -1)
+        if code != 0:
+            if code == TOKEN_EXPIRED_CODE:
+                _print_token_expired_warning()
+            else:
+                print(f"[飞书服务] ❌ API 业务错误：code={code}, msg={data.get('msg', '未知错误')}")
+            return None
 
+        return data
+    # ── end _request_page ────────────────────────────────────────────────
+
+    # ── 分页循环 ────────────────────────────────────────────────────────────
     essays: list[dict] = []
+    page_token = None
+    page_count = 0
 
-    for item in items:
-        msg_type = item.get("msg_type", "")
+    while page_count < MAX_PAGES:
+        page_count += 1
 
-        # 只处理 text 和 post（富文本）类型
-        if msg_type not in ("text", "post"):
-            continue
+        data = _request_page(page_token)
+        if data is None:
+            break
 
-        # 提取消息内容（小作文群消息来自第三方机器人，不过滤 sender_type）
-        sender = item.get("sender", {})
+        items = data.get("data", {}).get("items", [])
+        if not items:
+            if page_count == 1:
+                print("[飞书服务] ℹ️  群聊暂无消息记录。")
+            break
 
-        raw_content = item.get("content", "")
-        # 飞书 post 消息的实际内容可能在 body.content 中
-        if not raw_content:
-            body = item.get("body", {})
-            if isinstance(body, dict):
-                body_content = body.get("content", "")
-                if body_content:
-                    raw_content = json.dumps(body_content) if isinstance(body_content, dict) else str(body_content)
+        for item in items:
+            msg_type = item.get("msg_type", "")
 
-        if msg_type == "text":
-            text = _parse_feishu_text(raw_content)
-        else:
-            text = _parse_feishu_post(raw_content)
+            # 只处理 text 和 post（富文本）类型
+            if msg_type not in ("text", "post"):
+                continue
 
-        text = _strip_control_chars(text)
+            # 提取消息内容（小作文群消息来自第三方机器人，不过滤 sender_type）
+            sender = item.get("sender", {})
 
-        if not text:
-            continue
+            raw_content = item.get("content", "")
+            # 飞书 post 消息的实际内容可能在 body.content 中
+            if not raw_content:
+                body = item.get("body", {})
+                if isinstance(body, dict):
+                    body_content = body.get("content", "")
+                    if body_content:
+                        raw_content = json.dumps(body_content) if isinstance(body_content, dict) else str(body_content)
 
-        formatted_time = _format_timestamp(item.get("create_time"))
-        essays.append({
-            "time": formatted_time,
-            "content": text,
-        })
+            if msg_type == "text":
+                text = _parse_feishu_text(raw_content)
+            else:
+                text = _parse_feishu_post(raw_content)
+
+            text = _strip_control_chars(text)
+
+            if not text:
+                continue
+
+            formatted_time = _format_timestamp(item.get("create_time"))
+            essays.append({
+                "time": formatted_time,
+                "content": text,
+            })
+
+        # ── 翻页检查 ──
+        has_more = data.get("data", {}).get("has_more", False)
+        page_token = data.get("data", {}).get("page_token", "")
+
+        if not has_more or not page_token:
+            break
+
+        if page_count < MAX_PAGES:
+            time.sleep(PAGE_DELAY)
+
+    if page_count > 1:
+        print(f"[飞书服务] ✔ 分页完成，共 {page_count} 页、{len(essays)} 条消息")
 
     return essays
 
