@@ -191,6 +191,40 @@ def score_single_stock(
         f"业务与【{theme_match.get('matched_theme','无主线')}】相似度{theme_match.get('similarity',0):.2f}({theme_match.get('score',0)}分)。"
     )
 
+    # ── 结构化打分明细 ────────────────────────────────────
+    macro_breakdown = [
+        {"reason": f"大盘{traffic.get('climate','?')}灯", "points": traffic.get("score", 0)},
+        {"reason": f"个股市值{style_match.get('cap_label','?')}匹配{style_match.get('style','?')}风格", "points": style_match.get("score", 0)},
+    ]
+    if theme_match.get("matched_theme") and theme_match["matched_theme"] != "无主线":
+        macro_breakdown.append({
+            "reason": f"与【{theme_match['matched_theme']}】相似度{theme_match.get('similarity',0):.2f}",
+            "points": theme_match.get("score", 0),
+        })
+    else:
+        macro_breakdown.append({
+            "reason": "未匹配任何主线主题",
+            "points": 0,
+        })
+
+    sentiment_breakdown = []
+    N = sent_result.get("mention_count", 0)
+    if N > 0:
+        sentiment_breakdown.append({
+            "reason": f"近5日捕捉到{N}篇独立私域提及",
+            "points": s_sent,
+        })
+        if sentiment_summary:
+            sentiment_breakdown.append({
+                "reason": f"{sentiment_summary}",
+                "points": None,  # 纯信息项，不加分
+            })
+    else:
+        sentiment_breakdown.append({
+            "reason": "近5日无私域提及",
+            "points": 0,
+        })
+
     # ── 构建最终 JSON ───────────────────────────────────────
     result = {
         "ts_code": ts_code,
@@ -215,6 +249,7 @@ def score_single_stock(
                 "is_resonance_active": is_resonance,
                 "resonance_multiplier": phi,
             },
+            "theme_concept": theme_match.get("ai_concept", ""),
             "structural_reasons": {
                 "tech_reason": tech_result["reason"],
                 "macro_reason": macro_reason,
@@ -227,6 +262,8 @@ def score_single_stock(
                 "_bonus_items": tech_result.get("bonus_items", []),
                 "_penalty_items": tech_result.get("penalty_items", []),
             },
+            "macro_breakdown": macro_breakdown,        # 宏观结构化打分项
+            "sentiment_breakdown": sentiment_breakdown, # 情绪结构化打分项
         },
     }
 

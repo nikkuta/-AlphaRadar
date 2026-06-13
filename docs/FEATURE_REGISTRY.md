@@ -1,7 +1,7 @@
 # AlphaRadar V3.0 — 功能清单与模块地图
 
 > **用途**：AI 修改代码前必须先查阅此文档，确认功能已存在及对应文件位置，避免重复开发或误改。
-> **版本**: V3.1 | **更新**: 2026-06-11 — Mock 数据已移除，前端全链路走 Supabase
+> **版本**: V3.2 | **更新**: 2026-06-13 — 打分明细结构化，K线弹窗升级全屏三Tab页
 
 ---
 
@@ -146,9 +146,11 @@ V3.0 中 Agent D **被降维为纯粹的信息降噪器**，不再参与打分�
 4. 调用 `generate_ai_evaluation()` 生成 LLM 投研评价（DeepSeek API，100-180 字）
 5. 写入 `signals.scoring_json`（V3.0 定型 JSON）+ `ai_reason` + `private_sentiment` 兼容字段
 
-**AI 总评函数**: `generate_ai_evaluation(signal_row, result)` — 基于结构化打分结果（三维分数/共振状态/A-B-C 加减分明细）调用 DeepSeek 生成投研风格评价，temperature=0.3。API 失败降级为公式化摘要。评价存入 `signals.ai_reason`，前端作为"AI 总评"展示。
+**AI 总评函数**: `generate_ai_evaluation(signal_row, result)` — 基于结构化打分结果（三维分数/共振状态/A-B-C 加减分明细）调用 DeepSeek 生成投研风格评价，temperature=0.3。API 失败降级为公式化摘要。评价存入 `signals.ai_reason`，前端在 K 线详情页「AI 分析」Tab 中展示。
 
-**V3.0 定型 JSON 结构**:
+**V3.2 新增结构化字段**: `theme_concept`（AI 概念标注结果）、`macro_breakdown[]`（宏观打分明细，每个元素 `{reason, points}`）、`sentiment_breakdown[]`（情绪打分明细，格式同上）。前端三维打分明细统一为左项右分的排版格式。
+
+**V3.2 定型 JSON 结构**（新增 macro_breakdown、sentiment_breakdown、theme_concept）:
 ```json
 {
   "ts_code": "000823.SZ",
@@ -157,18 +159,28 @@ V3.0 中 Agent D **被降维为纯粹的信息降噪器**，不再参与打分�
   "sentiment_summary": "PCB需求上修，谷歌/AWS供方",
   "ai_evaluation": "超声电子今日涨停封板，筹码结构极度干净(+15)...",
   "scoring_engine": {
-    "version": "3.0_Final",
+    "version": "3.2",
     "weights": {"w_tech": 0.5, "w_macro": 0.3, "w_sent": 0.2},
     "scores": {"total_score": 78, "tech_score": 82, "macro_score": 65, "sentiment_score": 50},
     "engine_states": {"is_resonance_active": false, "resonance_multiplier": 1.0},
     "structural_reasons": {"tech_reason": "...", "macro_reason": "...", "sentiment_reason": "..."},
+    "theme_concept": "半导体材料与设备",
     "tech_breakdown": {
       "A_筹码与结构": {},
       "B_爆发与表态": {},
       "C_风险与阻尼": {},
-      "_bonus_items": [{"reason": "筹码极度干净(波动收敛比0.45<0.6,缩量4天)", "points": 15}, {"reason": "机构吸筹(威科夫资金比1.50>1.2)", "points": 10}],
+      "_bonus_items": [{"reason": "筹码极度干净(波动收敛比0.45<0.6,缩量4天)", "points": 15}],
       "_penalty_items": [{"reason": "动力学超买(Z_ext_20=4.4>4.0,短期赶顶风险)", "points": -20}]
-    }
+    },
+    "macro_breakdown": [
+      {"reason": "大盘yellow灯", "points": 20},
+      {"reason": "个股市值大盘股匹配均衡风格", "points": 15},
+      {"reason": "与【半导体材料与设备】相似度0.50", "points": 30}
+    ],
+    "sentiment_breakdown": [
+      {"reason": "近5日捕捉到1篇独立私域提及", "points": 50},
+      {"reason": "光刻胶国产替代，日系供应链脆弱性凸显...", "points": 0}
+    ]
   }
 }
 ```

@@ -62,9 +62,15 @@
         /* Modal */
         .modal-overlay { position: fixed; inset: 0; z-index: 100; background: rgba(0,0,0,0.75); backdrop-filter: blur(4px);
             display: flex; align-items: center; justify-content: center; padding: 0.5rem; }
+        @media (min-width: 768px) {
+            .modal-overlay { padding: 0; }
+        }
         .modal-overlay.hidden { display: none; }
-        .modal-panel { background: #0f172a; border: 1px solid #334155; border-radius: 1rem; width: 100%; max-width: 1000px;
+        .modal-panel { background: #0f172a; border: 1px solid #334155; border-radius: 1rem; width: 100%; max-width: 100vw;
             max-height: 90vh; overflow-y: auto; box-shadow: 0 25px 60px rgba(0,0,0,0.6); }
+        @media (min-width: 768px) {
+            .modal-panel { border: none; border-radius: 0; height: 100vh; max-height: 100vh; box-shadow: none; }
+        }
         .modal-panel::-webkit-scrollbar { width: 6px; }
         .modal-panel::-webkit-scrollbar-thumb { background: #475569; border-radius: 3px; }
         .chart-container { width: 100%; }
@@ -72,12 +78,22 @@
         @media (max-width: 640px) {
             .modal-panel { border-radius: 0.75rem; max-height: 95vh; }
             .cockpit-chart { height: 160px; }
-            #tvStockChart { height: 420px; }
+            #tvStockChart { height: 320px; }
         }
-        @media (min-width: 641px) {
+        @media (min-width: 641px) and (max-width: 1023px) {
             .cockpit-chart { height: 200px; }
-            #tvStockChart { height: 520px; }
+            #tvStockChart { height: 460px; }
         }
+        @media (min-width: 1024px) {
+            .cockpit-chart { height: 200px; }
+            #tvStockChart { height: 540px; }
+        }
+        /* Tabs */
+        .tab-btn { flex:1; text-align:center; padding: 0.35rem 0.5rem; border-radius: 0.5rem; font-size: 0.78rem; color: #94a3b8;
+            background: rgba(30,41,59,0.6); border: 1px solid rgba(148,163,184,0.1); transition: all 0.15s; cursor: pointer; }
+        .tab-btn:hover { color: #e2e8f0; border-color: rgba(148,163,184,0.25); }
+        .tab-btn.active { color: #38bdf8; border-color: rgba(56,189,248,0.35); background: rgba(56,189,248,0.08); }
+        .tab-content.hidden { display: none; }
     </style>
 </head>
 <body class="bg-[#0b1120] text-slate-200 min-h-screen">
@@ -170,16 +186,10 @@
 <section id="layer-warroom" class="space-y-3 sm:space-y-4">
     <div class="flex items-center justify-between">
         <h2 class="text-sm sm:text-base font-bold text-slate-200">📡 主线雷达 · 战情室</h2>
-        <span id="clusterSummary" class="text-xs text-slate-500"></span>
     </div>
     <!-- 卡片流容器 -->
     <div id="clusterCards" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
         <!-- JS 动态渲染 -->
-    </div>
-    <!-- 边缘场景: 无主线 -->
-    <div id="clusterEmpty" class="hidden glass-card rounded-xl p-6 text-center border border-amber-500/30">
-        <p class="text-amber-400 text-sm font-semibold">⚠️ 今日无明确主线</p>
-        <p class="text-slate-500 text-xs mt-1">市场散乱，资金无共识方向，建议观望</p>
     </div>
     <!-- 边缘场景: AI 未生成 -->
     <div id="clusterAiFail" class="hidden glass-card rounded-xl p-6 text-center border border-red-500/30">
@@ -197,9 +207,6 @@
     </div>
     <!-- 筛选器 -->
     <div class="glass-card rounded-xl p-2 sm:p-3 flex flex-wrap items-center gap-2 sm:gap-3">
-        <select id="filterStrategy" class="bg-slate-800 border border-slate-600 rounded px-2 py-1 text-xs text-slate-300 focus:outline-none focus:border-sky-500">
-            <option value="">全部策略</option>
-        </select>
         <div class="flex items-center gap-1.5 text-xs text-slate-400">
             <span>总分 ≥</span>
             <input type="range" id="filterScore" min="0" max="100" value="0" class="w-16 sm:w-24 accent-sky-500">
@@ -221,7 +228,6 @@
                         <th class="text-center px-1 py-2 font-medium text-[10px] sm:text-xs">技术</th>
                         <th class="text-center px-1 py-2 font-medium text-[10px] sm:text-xs">宏观</th>
                         <th class="text-center px-1 py-2 font-medium text-[10px] sm:text-xs">情绪</th>
-                        <th class="text-left px-2 sm:px-3 py-2 font-medium hidden sm:table-cell">策略</th>
                     </tr>
                 </thead>
                 <tbody id="signalTableBody">
@@ -238,23 +244,24 @@
 </main>
 
 <!-- ═══════════════════════════════════════════════════════════ -->
-<!-- K 线弹窗 Modal                                              -->
+<!-- K 线详情页（全屏）                                         -->
 <!-- ═══════════════════════════════════════════════════════════ -->
-<div id="klineModal" class="modal-overlay hidden" onclick="if(event.target===this)closeKlineModal()">
+<div id="klineModal" class="modal-overlay hidden">
     <div class="modal-panel">
-        <!-- Modal Header -->
+        <!-- Header -->
         <div class="sticky top-0 z-10 bg-[#0f172a] border-b border-slate-700/50 px-4 sm:px-6 py-3 flex items-center justify-between">
-            <div class="flex items-center gap-3">
+            <div class="flex items-center gap-2">
+                <button onclick="closeKlineModal()" class="text-slate-400 hover:text-white transition text-sm mr-1">← 返回</button>
+                <span class="text-slate-600">|</span>
                 <h2 id="modalStockName" class="text-base sm:text-lg font-bold text-white">—</h2>
                 <span id="modalStockCode" class="text-xs text-slate-500 font-mono">—</span>
                 <span id="modalStockPrice" class="text-lg font-bold text-white font-mono"></span>
                 <span id="modalStockChange" class="text-sm font-mono"></span>
             </div>
-            <button onclick="closeKlineModal()" class="text-slate-400 hover:text-white transition text-xl leading-none">&times;</button>
         </div>
 
         <!-- Modal Body -->
-        <div class="p-3 sm:p-5 space-y-4">
+        <div class="p-3 sm:p-4 lg:px-8 space-y-3 lg:space-y-4">
             <!-- K 线图（全宽） -->
             <div class="glass-card rounded-lg p-2 sm:p-3">
                 <div class="flex items-center justify-between mb-1">
@@ -267,34 +274,43 @@
                 <div id="tvStockChart"></div>
             </div>
 
-            <!-- 三维打分明细 + 交易计划 + AI 总评 + Agent D -->
-            <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                <!-- 打分明细 -->
+            <!-- 分析 Tab 切换 -->
+            <div class="flex gap-1 mb-3">
+                <button id="tabBtnAi" class="tab-btn active" onclick="switchTab('ai')">🧠 AI分析</button>
+                <button id="tabBtnEssay" class="tab-btn" onclick="switchTab('essay')">📝 小作文</button>
+                <button id="tabBtnPlan" class="tab-btn" onclick="switchTab('plan')">📊 交易计划</button>
+            </div>
+
+            <!-- Tab: AI分析 -->
+            <div id="tab-ai" class="tab-content space-y-3">
+                <div class="glass-card rounded-lg p-3">
+                    <h3 class="text-xs text-sky-400 font-semibold mb-1.5 uppercase tracking-wider">AI 核心驱动逻辑</h3>
+                    <p id="modalAiEval" class="text-xs text-slate-300 leading-relaxed">—</p>
+                </div>
                 <div class="glass-card rounded-lg p-3">
                     <h3 class="text-xs text-sky-400 font-semibold mb-2 uppercase tracking-wider">三维打分明细</h3>
-                    <div id="modalScoringBreakdown" class="space-y-2 text-xs">
+                    <div id="modalScoringBreakdown" class="text-xs">
                         <!-- JS 动态渲染 -->
                     </div>
                 </div>
-                <!-- 交易计划 -->
+            </div>
+
+            <!-- Tab: 小作文 -->
+            <div id="tab-essay" class="tab-content hidden">
+                <div id="modalAgentD" class="glass-card rounded-lg p-3">
+                    <h3 class="text-xs text-violet-400 font-semibold mb-1.5 uppercase tracking-wider">Agent D · 私域摘要</h3>
+                    <p id="modalAgentDText" class="text-sm text-slate-400 leading-relaxed">暂无小作文</p>
+                </div>
+            </div>
+
+            <!-- Tab: 交易计划 -->
+            <div id="tab-plan" class="tab-content hidden">
                 <div class="glass-card rounded-lg p-3">
                     <h3 class="text-xs text-amber-400 font-semibold mb-2 uppercase tracking-wider">交易计划</h3>
                     <div id="modalTradePlan" class="space-y-1.5 text-xs">
                         <!-- JS 动态渲染 -->
                     </div>
                 </div>
-            </div>
-
-            <!-- AI 核心驱动逻辑 -->
-            <div class="glass-card rounded-lg p-3">
-                <h3 class="text-xs text-sky-400 font-semibold mb-1.5 uppercase tracking-wider">AI 核心驱动逻辑</h3>
-                <p id="modalAiEval" class="text-sm text-slate-300 leading-relaxed">—</p>
-            </div>
-
-            <!-- Agent D 摘要（条件） -->
-            <div id="modalAgentD" class="glass-card rounded-lg p-3 hidden">
-                <h3 class="text-xs text-violet-400 font-semibold mb-1.5 uppercase tracking-wider">Agent D · 私域摘要</h3>
-                <p id="modalAgentDText" class="text-sm text-slate-400 leading-relaxed">—</p>
             </div>
         </div>
     </div>
@@ -334,7 +350,7 @@ function initSupabase() {
 
 // ── 可用日期（从 Supabase signals 表获取完整管线日期）────────
 // 只有 >= ANCHOR_DATE 的日期才有完整 6 步管线数据（signals + scoring + radar + theme）
-const PIPELINE_ANCHOR = '20260610';
+const PIPELINE_ANCHOR = '20260611';
 let availableDates = [];
 let availableDatesLoaded = false;
 
@@ -464,7 +480,19 @@ async function fetchSupabaseData(date) {
         signals: signalsRows.map(s => ({
             ts_code: s.ts_code,
             name: s.name,
-            industry: s.industry,
+            industry: (() => {
+                if (s.scoring_json) {
+                    try {
+                        const sj = typeof s.scoring_json === 'string' ? JSON.parse(s.scoring_json) : s.scoring_json;
+                        const concept = sj?.scoring_engine?.theme_concept;
+                        if (concept) return concept;
+                        const mr = sj?.scoring_engine?.structural_reasons?.macro_reason || '';
+                        const m = mr.match(/业务与【(.+?)】相似度/);
+                        if (m && m[1] !== 'None' && m[1] !== '无主线') return m[1];
+                    } catch(e) {}
+                }
+                return s.industry || '—';
+            })(),
             close: s.close,
             pct_chg: s.pct_chg,
             strategy: s.strategy,
@@ -781,46 +809,19 @@ function renderMarketSummary(text) {
 // ── 2. 中腰部战情室：主线雷达卡片流 ───────────────────
 function renderWarRoom(clusters) {
     const cardsContainer = document.getElementById('clusterCards');
-    const emptyDiv = document.getElementById('clusterEmpty');
     const aiFailDiv = document.getElementById('clusterAiFail');
-    const summaryEl = document.getElementById('clusterSummary');
 
     cardsContainer.innerHTML = '';
-    emptyDiv.classList.add('hidden');
     aiFailDiv.classList.add('hidden');
-    summaryEl.textContent = '';
 
     // Normalize: 兼容 plain array 和 {clusters: [...]} 两种格式
     if (Array.isArray(clusters)) clusters = { clusters };
-    if (!clusters || !clusters.clusters) {
+    if (!clusters || !clusters.clusters || clusters.clusters.length === 0) {
         aiFailDiv.classList.remove('hidden');
         return;
     }
 
-    const clusterList = clusters.clusters;
-    if (clusterList.length === 0) {
-        aiFailDiv.classList.remove('hidden');
-        return;
-    }
-
-    const meaningful = clusterList.filter(c => c.cluster_type !== '轮动/诱多噪音');
-    const mainCount = clusterList.filter(c => c.cluster_type === '今日绝对主线').length;
-    const emergingCount = clusterList.filter(c => c.cluster_type === '新主线发车').length;
-
-    if (meaningful.length === 0) {
-        emptyDiv.classList.remove('hidden');
-        summaryEl.textContent = clusterList.length + ' 个噪音集群';
-        renderClusterCards(clusterList, cardsContainer);
-        return;
-    }
-
-    const parts = [];
-    if (mainCount > 0) parts.push(mainCount + ' 条主线');
-    if (emergingCount > 0) parts.push(emergingCount + ' 条新发');
-    if (parts.length === 0) parts.push(clusterList.length + ' 个集群');
-    summaryEl.textContent = parts.join(' · ');
-
-    renderClusterCards(clusterList, cardsContainer);
+    renderClusterCards(clusters.clusters, cardsContainer);
 }
 
 function renderClusterCards(clusters, container) {
@@ -886,13 +887,12 @@ function renderClusterCards(clusters, container) {
 }
 
 // ── 3. 底部信号池：筛选 + 表格 + 展开（AI总评+Agent D）──
-let signalFilterState = { strategy: '', minScore: 0 };
+let signalFilterState = { minScore: 0 };
 
 function renderSignalPool(signals) {
     const tbody = document.getElementById('signalTableBody');
     const emptyDiv = document.getElementById('signalEmpty');
     const countEl = document.getElementById('signalCount');
-    const filterStrategy = document.getElementById('filterStrategy');
 
     if (!signals || signals.length === 0) {
         tbody.innerHTML = '';
@@ -902,29 +902,21 @@ function renderSignalPool(signals) {
     }
     emptyDiv.classList.add('hidden');
 
-    const strategies = [...new Set(signals.map(s => s.strategy).filter(Boolean))];
-
-    filterStrategy.innerHTML = '<option value="">全部策略</option>' +
-        strategies.map(s => `<option value="${s}">${s}</option>`).join('');
-
-    filterStrategy.value = signalFilterState.strategy;
-
     applySignalFilter(signals);
 }
 
 function applySignalFilter(signals) {
     const tbody = document.getElementById('signalTableBody');
     const countEl = document.getElementById('signalCount');
-    const { strategy, minScore } = signalFilterState;
+    const { minScore } = signalFilterState;
 
     let filtered = signals;
-    if (strategy) filtered = filtered.filter(s => s.strategy === strategy);
     if (minScore > 0) filtered = filtered.filter(s => (s.total_score || 0) >= minScore);
 
     countEl.textContent = `(${filtered.length} 条)`;
 
     if (filtered.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="9" class="text-center text-slate-500 py-8 text-xs">无匹配信号</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="8" class="text-center text-slate-500 py-8 text-xs">无匹配信号</td></tr>';
         return;
     }
 
@@ -969,15 +961,10 @@ function applySignalFilter(signals) {
                 <td class="px-1 py-2 text-center font-mono text-[10px] sm:text-xs text-slate-400">${tech}</td>
                 <td class="px-1 py-2 text-center font-mono text-[10px] sm:text-xs text-slate-400">${macro}</td>
                 <td class="px-1 py-2 text-center font-mono text-[10px] sm:text-xs text-slate-400">${sent}</td>
-                <td class="px-2 sm:px-3 py-2 text-slate-500 hidden sm:table-cell">${s.strategy || '—'}</td>
             </tr>
             <tr id="${detailId}" class="expand-detail">
-                <td colspan="9" class="px-3 sm:px-4 py-0">
+                <td colspan="8" class="px-3 sm:px-4 py-0">
                     <div class="py-2 sm:py-3 space-y-2 border-t border-slate-700/20">
-                        <div>
-                            <span class="text-[10px] text-sky-400 font-semibold uppercase tracking-wider">AI 核心驱动逻辑</span>
-                            <p class="text-xs text-slate-300 mt-0.5 leading-relaxed">${s.ai_evaluation || '（AI 评估暂未生成）'}</p>
-                        </div>
                         ${s.private_sentiment ? `
                         <div class="bg-violet-500/5 border border-violet-500/15 rounded p-2">
                             <span class="text-[10px] text-violet-400 font-semibold uppercase tracking-wider">Agent D · 私域摘要</span>
@@ -1105,19 +1092,16 @@ async function openKlineModal(tsCode) {
         });
     }
 
-    // Scoring breakdown + trade plan
+    // AI evaluation + Scoring breakdown + Trade plan
+    document.getElementById('modalAiEval').textContent = signal.ai_evaluation || '（AI 评估暂未生成）';
     renderModalScoring(signal);
     renderModalTradePlan(signal);
 
-    // AI evaluation + Agent D
-    document.getElementById('modalAiEval').textContent = signal.ai_evaluation || '（AI 评估暂未生成）';
-    const agentDDiv = document.getElementById('modalAgentD');
-    if (signal.private_sentiment) {
-        agentDDiv.classList.remove('hidden');
-        document.getElementById('modalAgentDText').textContent = signal.private_sentiment;
-    } else {
-        agentDDiv.classList.add('hidden');
-    }
+    // Agent D
+    document.getElementById('modalAgentDText').textContent = signal.private_sentiment || '暂无小作文';
+
+    // Reset to AI tab
+    switchTab('ai');
 }
 
 function closeKlineModal() {
@@ -1125,6 +1109,13 @@ function closeKlineModal() {
     document.body.style.overflow = '';
     if (modalCharts.tvChart) { try { modalCharts.tvChart.remove(); } catch(e) {} }
     modalCharts = {};
+}
+
+function switchTab(name) {
+    ['ai','essay','plan'].forEach(t => {
+        document.getElementById('tab-'+t).classList.toggle('hidden', t !== name);
+        document.getElementById('tabBtn'+t.charAt(0).toUpperCase()+t.slice(1)).classList.toggle('active', t === name);
+    });
 }
 
 // ESC 关闭
@@ -1139,7 +1130,7 @@ function renderStockChart(kd) {
         layout: {
             background: { type: 'solid', color: '#0f172a' },
             textColor: '#94a3b8',
-            fontSize: 11,
+            fontSize: 10,
         },
         grid: {
             vertLines: { color: '#1e293b' },
@@ -1154,16 +1145,23 @@ function renderStockChart(kd) {
             borderColor: '#334155',
             timeVisible: false,
             rightOffset: 5,
-            barSpacing: 8,
-            minBarSpacing: 4,
+            barSpacing: 10,
+            minBarSpacing: 5,
         },
         rightPriceScale: {
             borderColor: '#334155',
             scaleMargins: { top: 0.05, bottom: 0.48 },
+            minimumWidth: 48,
         },
         handleScroll: { vertTouchDrag: false },
     });
     modalCharts.tvChart = chart;
+
+    // 主价格刻度紧凑：叠加在K线区域、缩宽度
+    chart.priceScale('right').applyOptions({
+        entireTextOnly: true,
+        minimumWidth: 44,
+    });
 
     // ── 蜡烛图（红涨绿跌，A股配色）──────────────
     const candleSeries = chart.addCandlestickSeries({
@@ -1172,6 +1170,7 @@ function renderStockChart(kd) {
         wickUpColor: '#ef4444', wickDownColor: '#22c55e',
         lastValueVisible: false,
         priceLineVisible: false,
+        priceFormat: { type: 'price', precision: 1, minMove: 0.1 },
     });
     const candleData = kd.dates.map((d, i) => ({
         time: d.slice(0,4)+'-'+d.slice(4,6)+'-'+d.slice(6,8),
@@ -1199,6 +1198,7 @@ function renderStockChart(kd) {
     });
     chart.priceScale('vol').applyOptions({
         scaleMargins: { top: 0.57, bottom: 0.25 },
+        visible: false,
     });
     volSeries.setData(kd.dates.map((d, i) => ({
         time: d.slice(0,4)+'-'+d.slice(4,6)+'-'+d.slice(6,8),
@@ -1216,6 +1216,7 @@ function renderStockChart(kd) {
     });
     chart.priceScale('rs').applyOptions({
         scaleMargins: { top: 0.82, bottom: 0 },
+        visible: false,
     });
     rsSeries.setData(kd.dates.map((d, i) =>
         kd.rsValues[i] != null
@@ -1291,43 +1292,88 @@ function renderStockChart(kd) {
 // ── Modal 打分明细 ──────────────────────────────────────
 function renderModalScoring(signal) {
     let scoring = null;
-    try { scoring = JSON.parse(signal.scoring_json || '{}').scoring_engine; } catch(e) {}
+    let scoringRaw = {};
+    try { scoringRaw = JSON.parse(signal.scoring_json || '{}'); scoring = scoringRaw.scoring_engine; } catch(e) {}
     const breakdown = scoring?.tech_breakdown || {};
+    const reasons = scoring?.structural_reasons || {};
 
-    const sections = [
-        { key: 'A_筹码与结构', title: 'A. 筹码与结构', color: 'text-emerald-400' },
-        { key: 'B_爆发与表态', title: 'B. 爆发与表态', color: 'text-red-400' },
-        { key: 'C_风险与阻尼', title: 'C. 风险与阻尼', color: 'text-amber-400' },
+    const bonus = breakdown._bonus_items || [];
+    const penalty = breakdown._penalty_items || [];
+    const allItems = [
+        ...bonus.map(b => ({ ...b, kind: 'bonus' })),
+        ...penalty.map(p => ({ ...p, kind: 'penalty' })),
     ];
 
-    let html = '';
-    if (!breakdown || Object.keys(breakdown).length === 0) {
-        html = '<p class="text-slate-500">暂无打分明细数据</p>';
-    } else {
-        sections.forEach(sec => {
-            const items = breakdown[sec.key];
-            if (!items || Object.keys(items).length === 0) return;
-            html += `<div class="mb-2"><span class="${sec.color} font-semibold">${sec.title}</span>`;
-            Object.entries(items).forEach(([reason, score]) => {
-                const cls = score > 0 ? 'text-emerald-400' : 'text-red-400';
-                const sign = score > 0 ? '+' : '';
-                html += `<div class="flex justify-between ml-2 mt-0.5">
-                    <span class="text-slate-400">${reason}</span>
-                    <span class="font-mono ${cls}">${sign}${score}</span>
-                </div>`;
-            });
-            html += `</div>`;
-        });
-    }
-
-    // Score summary
+    // Score row (always first)
     const scores = scoring?.scores || {};
-    html += `<div class="border-t border-slate-700/40 pt-2 mt-1 flex justify-between">
-        <span class="text-slate-500">总分</span>
-        <span class="font-mono font-bold text-sky-400">${scores.total_score ?? '—'}</span>
+    const tech = scores.tech_score ?? '-';
+    const macro = scores.macro_score ?? '-';
+    const sent = scores.sentiment_score ?? '-';
+    let html = `<div class="flex items-center gap-2.5 text-[11px] mb-2 pb-2 border-b border-slate-700/40">
+        <span class="text-slate-400">技<span class="font-mono text-white ml-0.5">${tech}</span></span>
+        <span class="text-slate-400">宏<span class="font-mono text-white ml-0.5">${macro}</span></span>
+        <span class="text-slate-400">情<span class="font-mono text-white ml-0.5">${sent}</span></span>
+        <span class="ml-auto font-semibold text-slate-300">总分 <span class="font-mono font-bold text-sky-400 text-sm">${scores.total_score ?? '—'}</span></span>
     </div>`;
 
-    document.getElementById('modalScoringBreakdown').innerHTML = html;
+    // 技术加减分项
+    if (allItems.length > 0) {
+        html += '<div class="mb-2"><span class="text-[10px] text-slate-500 uppercase tracking-wider">技术打分明细</span>';
+        allItems.forEach(item => {
+            const cls = item.kind === 'bonus' ? 'text-emerald-400' : 'text-red-400';
+            const sign = item.kind === 'bonus' ? '+' : '';
+            html += `<div class="flex justify-between text-[11px] mt-0.5">
+                <span class="text-slate-400 truncate mr-2">${item.reason}</span>
+                <span class="font-mono ${cls} shrink-0">${sign}${item.points}</span>
+            </div>`;
+        });
+        html += '</div>';
+    }
+
+    // 宏观打分明细
+    const macroItems = scoring?.macro_breakdown || [];
+    if (macroItems.length > 0) {
+        html += '<div class="mb-2 border-t border-slate-700/30 pt-1.5"><span class="text-[10px] text-slate-500 uppercase tracking-wider">宏观打分明细</span>';
+        macroItems.forEach(item => {
+            const pts = item.points != null ? item.points : 0;
+            const cls = pts > 0 ? 'text-emerald-400' : (pts < 0 ? 'text-red-400' : 'text-slate-500');
+            const sign = pts > 0 ? '+' : '';
+            html += `<div class="flex justify-between text-[11px] mt-0.5">
+                <span class="text-slate-400 truncate mr-2">${item.reason}</span>
+                <span class="font-mono ${cls} shrink-0">${sign}${pts}</span>
+            </div>`;
+        });
+        html += '</div>';
+    } else if (reasons.macro_reason) {
+        html += `<div class="mb-2 border-t border-slate-700/30 pt-1.5"><span class="text-[10px] text-slate-500 uppercase tracking-wider">宏观打分明细</span>
+            <p class="text-[11px] text-slate-400 mt-0.5 leading-relaxed">${reasons.macro_reason}</p></div>`;
+    }
+
+    // 情绪打分明细
+    const sentItems = scoring?.sentiment_breakdown || [];
+    if (sentItems.length > 0) {
+        html += '<div class="border-t border-slate-700/30 pt-1.5"><span class="text-[10px] text-slate-500 uppercase tracking-wider">情绪打分明细</span>';
+        sentItems.forEach(item => {
+            if (item.points == null) {
+                // 纯信息项（如摘要原文），不加分数
+                html += `<p class="text-[11px] text-slate-500 mt-0.5 leading-relaxed">${item.reason}</p>`;
+            } else {
+                const pts = item.points;
+                const cls = pts > 0 ? 'text-emerald-400' : (pts < 0 ? 'text-red-400' : 'text-slate-500');
+                const sign = pts > 0 ? '+' : '';
+                html += `<div class="flex justify-between text-[11px] mt-0.5">
+                    <span class="text-slate-400 truncate mr-2">${item.reason}</span>
+                    <span class="font-mono ${cls} shrink-0">${sign}${pts}</span>
+                </div>`;
+            }
+        });
+        html += '</div>';
+    } else if (reasons.sentiment_reason) {
+        html += `<div class="border-t border-slate-700/30 pt-1.5"><span class="text-[10px] text-slate-500 uppercase tracking-wider">情绪打分明细</span>
+            <p class="text-[11px] text-slate-400 mt-0.5 leading-relaxed">${reasons.sentiment_reason}</p></div>`;
+    }
+
+    document.getElementById('modalScoringBreakdown').innerHTML = html || '<p class="text-slate-500 text-[11px]">暂无打分明细</p>';
 }
 
 // ── Modal 交易计划 ──────────────────────────────────────
@@ -1355,28 +1401,24 @@ function renderModalTradePlan(signal) {
 
 // ── 筛选器事件绑定 ────────────────────────────────────
 function setupFilterEvents() {
-    const filterStrategy = document.getElementById('filterStrategy');
     const filterScore = document.getElementById('filterScore');
     const filterScoreLabel = document.getElementById('filterScoreLabel');
     const filterReset = document.getElementById('filterReset');
 
     function onFilterChange() {
-        signalFilterState.strategy = filterStrategy.value;
         signalFilterState.minScore = parseInt(filterScore.value) || 0;
         filterScoreLabel.textContent = signalFilterState.minScore;
         if (allData?.signals) applySignalFilter(allData.signals);
     }
 
-    filterStrategy.addEventListener('change', onFilterChange);
     filterScore.addEventListener('input', () => {
         filterScoreLabel.textContent = filterScore.value;
     });
     filterScore.addEventListener('change', onFilterChange);
     filterReset.addEventListener('click', () => {
-        filterStrategy.value = '';
         filterScore.value = 0;
         filterScoreLabel.textContent = '0';
-        signalFilterState = { strategy: '', minScore: 0 };
+        signalFilterState = { minScore: 0 };
         if (allData?.signals) applySignalFilter(allData.signals);
     });
 }
@@ -1460,6 +1502,7 @@ async function init() {
     const picker = document.getElementById('datePicker');
     picker.value = isoDate;
     picker.max = new Date().toISOString().split('T')[0];  // 阻断未来日期
+    picker.min = PIPELINE_ANCHOR.slice(0,4) + '-' + PIPELINE_ANCHOR.slice(4,6) + '-' + PIPELINE_ANCHOR.slice(6,8);
     document.getElementById('dateLabel').textContent = formatDateLabel(isoDate);
 
     const data = await loadData(currentDate);
