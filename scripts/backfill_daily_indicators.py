@@ -17,7 +17,7 @@ import pandas as pd
 from core.db import get_connection
 
 DAILY_DIR = _PROJECT_ROOT / "cache" / "daily"
-KEEP_DAYS = 120  # 保留最近 120 个交易日
+KEEP_DAYS = 250  # 保留最近 250 个交易日（约 1 年）
 
 BATCH_SIZE = 5000  # 每批写入行数
 

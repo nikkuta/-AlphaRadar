@@ -49,7 +49,7 @@ BATCH_SIZE = 500  # 每攒 500 行提交一次 SQLite（过大易锁冲突）
 RS_MIN_DAYS = 21   # RS 计算最少需要 21 天数据
 
 # 默认回填最近 100 个交易日
-_DEFAULT_LOOKBACK = 100
+_DEFAULT_LOOKBACK = 250  # 最近 250 个交易日（约 1 年）
 
 
 def main():

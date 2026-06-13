@@ -59,24 +59,17 @@
         .score-heat-2 { background: linear-gradient(90deg, #dc2626, #f59e0b, #22c55e); }
         .score-heat-3 { background: linear-gradient(90deg, #dc2626, #22c55e, #15803d); }
         .resonance-glow { box-shadow: 0 0 12px rgba(245,158,11,0.5); }
-        /* Modal */
-        .modal-overlay { position: fixed; inset: 0; z-index: 100; background: rgba(0,0,0,0.75); backdrop-filter: blur(4px);
-            display: flex; align-items: center; justify-content: center; padding: 0.5rem; }
-        @media (min-width: 768px) {
-            .modal-overlay { padding: 0; }
-        }
+        /* K-line fullscreen page (replaces modal overlay) */
+        .modal-overlay { position: fixed; inset: 0; z-index: 100; background: #0f172a;
+            overflow-y: auto; }
         .modal-overlay.hidden { display: none; }
-        .modal-panel { background: #0f172a; border: 1px solid #334155; border-radius: 1rem; width: 100%; max-width: 100vw;
-            max-height: 90vh; overflow-y: auto; box-shadow: 0 25px 60px rgba(0,0,0,0.6); }
-        @media (min-width: 768px) {
-            .modal-panel { border: none; border-radius: 0; height: 100vh; max-height: 100vh; box-shadow: none; }
-        }
+        body.kline-open main { display: none; }
+        .modal-panel { width: 100%; min-height: 100vh; }
         .modal-panel::-webkit-scrollbar { width: 6px; }
         .modal-panel::-webkit-scrollbar-thumb { background: #475569; border-radius: 3px; }
         .chart-container { width: 100%; }
-        #tvStockChart { width: 100%; border-radius: 8px; overflow: hidden; }
+        #tvStockChart { width: 100%; overflow: hidden; }
         @media (max-width: 640px) {
-            .modal-panel { border-radius: 0.75rem; max-height: 95vh; }
             .cockpit-chart { height: 160px; }
             #tvStockChart { height: 320px; }
         }
@@ -250,13 +243,16 @@
     <div class="modal-panel">
         <!-- Header -->
         <div class="sticky top-0 z-10 bg-[#0f172a] border-b border-slate-700/50 px-4 sm:px-6 py-3 flex items-center justify-between">
-            <div class="flex items-center gap-2">
+            <div class="flex items-center gap-2 flex-wrap">
                 <button onclick="closeKlineModal()" class="text-slate-400 hover:text-white transition text-sm mr-1">← 返回</button>
                 <span class="text-slate-600">|</span>
                 <h2 id="modalStockName" class="text-base sm:text-lg font-bold text-white">—</h2>
                 <span id="modalStockCode" class="text-xs text-slate-500 font-mono">—</span>
-                <span id="modalStockPrice" class="text-lg font-bold text-white font-mono"></span>
-                <span id="modalStockChange" class="text-sm font-mono"></span>
+                <span id="modalSignalDate" class="text-[11px] text-amber-400 font-mono bg-amber-400/10 px-1.5 py-0.5 rounded hidden"></span>
+                <div class="flex items-center gap-2 w-full sm:w-auto">
+                    <span id="modalStockPrice" class="text-lg font-bold text-white font-mono"></span>
+                    <span id="modalStockChange" class="text-sm font-mono"></span>
+                </div>
             </div>
         </div>
 
@@ -265,7 +261,7 @@
             <!-- K 线图（全宽） -->
             <div class="glass-card rounded-lg p-2 sm:p-3">
                 <div class="flex items-center justify-between mb-1">
-                    <h3 class="text-xs text-slate-500">📈 K线 · 均线 · 量 · RS（近100日）</h3>
+                    <h3 class="text-xs text-slate-500">📈 K线 · 均线 · 量 · RS（近1年）</h3>
                 </div>
                 <div id="tvChartLegend" class="text-[11px] text-slate-300 font-mono mb-1 px-1 py-0.5 bg-slate-800/50 rounded">
                     <div id="tvLegendRow1"></div>
@@ -301,6 +297,7 @@
                     <h3 class="text-xs text-violet-400 font-semibold mb-1.5 uppercase tracking-wider">Agent D · 私域摘要</h3>
                     <p id="modalAgentDText" class="text-sm text-slate-400 leading-relaxed">暂无小作文</p>
                 </div>
+                <div id="modalEssaysList" class="mt-2 space-y-2"></div>
             </div>
 
             <!-- Tab: 交易计划 -->
@@ -487,7 +484,7 @@ async function fetchSupabaseData(date) {
                         const concept = sj?.scoring_engine?.theme_concept;
                         if (concept) return concept;
                         const mr = sj?.scoring_engine?.structural_reasons?.macro_reason || '';
-                        const m = mr.match(/业务与【(.+?)】相似度/);
+                        const m = mr.match(/与主线【(.+?)】相似度/);
                         if (m && m[1] !== 'None' && m[1] !== '无主线') return m[1];
                     } catch(e) {}
                 }
@@ -503,6 +500,7 @@ async function fetchSupabaseData(date) {
             is_limit_up: s.is_limit_up === 1,
             is_big_yang: s.is_big_yang === 1,
             trade_plan: s.trade_plan,
+            matched_essays: s.matched_essays,
         })),
     };
 }
@@ -1000,7 +998,7 @@ async function fetchKlineFromSupabase(tsCode) {
     try {
         indRes = await sbClient.from('daily_indicators')
             .select('*').eq('ts_code', tsCode)
-            .order('date', { ascending: true }).limit(120);
+            .order('date', { ascending: true }).limit(250);
     } catch (e) {
         console.warn('[AlphaRadar] daily_indicators 查询失败:', e.message);
         return null;
@@ -1017,7 +1015,7 @@ async function fetchKlineFromSupabase(tsCode) {
     try {
         const rsRes = await sbClient.from('rs_daily')
             .select('*').eq('ts_code', tsCode)
-            .order('date', { ascending: true }).limit(120);
+            .order('date', { ascending: true }).limit(250);
         rsRows = rsRes.data || [];
     } catch (e) {
         console.warn('[AlphaRadar] rs_daily 查询失败（K线仍可用）:', e.message);
@@ -1045,11 +1043,15 @@ let modalCharts = {};
 async function openKlineModal(tsCode) {
     const signal = (allData?.signals || []).find(s => s.ts_code === tsCode);
     if (!signal) return;
+    const signalDate = document.getElementById('datePicker').value;  // 信号触发日
 
+    // ── 静态内容立即填充（数据已在内存） ──
     document.getElementById('modalStockName').textContent = signal.name;
     document.getElementById('modalStockCode').textContent = tsCode;
+    const sdEl = document.getElementById('modalSignalDate');
+    sdEl.textContent = '⚡信号日 ' + signalDate.slice(5);
+    sdEl.classList.remove('hidden');
 
-    // 标题行：股价 + 涨跌额 + 涨跌幅
     const priceEl = document.getElementById('modalStockPrice');
     const chgEl = document.getElementById('modalStockChange');
     if (signal.close != null) {
@@ -1069,44 +1071,49 @@ async function openKlineModal(tsCode) {
         chgEl.textContent = '';
     }
 
-    // K-line: 仅从 Supabase 获取，无数据则显示提示
+    // AI evaluation + Scoring breakdown + Trade plan + 小作文（内存数据，同步渲染）
+    document.getElementById('modalAiEval').textContent = signal.ai_evaluation || '（AI 评估暂未生成）';
+    renderModalScoring(signal);
+    renderModalTradePlan(signal);
+    renderModalEssays(signal);
+    switchTab('ai');
+
+    // ── 隐藏仪表盘 + 全屏显示 + 更新 URL hash ──
+    document.querySelector('main').style.display = 'none';
+    document.body.classList.add('kline-open');
+    window.location.hash = '#kline=' + tsCode;
+    document.getElementById('klineModal').classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
+    const container = document.getElementById('tvStockChart');
+    container.innerHTML = '<div class="flex items-center justify-center h-64"><div class="animate-pulse text-slate-500 text-sm">K线加载中...</div></div>';
+    document.getElementById('tvLegendRow1').textContent = '';
+    document.getElementById('tvLegendRow2').textContent = '';
+
+    // ── 异步加载 K 线数据 ──
     let kd = await fetchKlineFromSupabase(tsCode);
     if (kd && kd.dates && kd.dates.length < 20) {
         console.warn('[AlphaRadar] Supabase K线仅 ' + kd.dates.length + ' 天，数据不足');
         kd = null;
     }
 
-    document.getElementById('klineModal').classList.remove('hidden');
-    document.body.style.overflow = 'hidden';
-
     if (!kd) {
-        requestAnimationFrame(() => {
-            const container = document.getElementById('tvStockChart');
-            container.innerHTML = '<div class="flex items-center justify-center h-64 text-slate-500 text-sm">K线数据不可用<br>请确认 daily_indicators 表已同步</div>';
-            document.getElementById('tvLegendRow1').textContent = '无数据';
-            document.getElementById('tvLegendRow2').textContent = '';
-        });
+        container.innerHTML = '<div class="flex items-center justify-center h-64 text-slate-500 text-sm">K线数据不可用<br>请确认 daily_indicators 表已同步</div>';
+        document.getElementById('tvLegendRow1').textContent = '无数据';
+        document.getElementById('tvLegendRow2').textContent = '';
     } else {
         requestAnimationFrame(() => {
-            renderStockChart(kd);
+            renderStockChart(kd, signalDate);
         });
     }
-
-    // AI evaluation + Scoring breakdown + Trade plan
-    document.getElementById('modalAiEval').textContent = signal.ai_evaluation || '（AI 评估暂未生成）';
-    renderModalScoring(signal);
-    renderModalTradePlan(signal);
-
-    // Agent D
-    document.getElementById('modalAgentDText').textContent = signal.private_sentiment || '暂无小作文';
-
-    // Reset to AI tab
-    switchTab('ai');
 }
 
 function closeKlineModal() {
     document.getElementById('klineModal').classList.add('hidden');
     document.body.style.overflow = '';
+    document.body.classList.remove('kline-open');
+    document.querySelector('main').style.display = '';
+    // 清除 hash（不触发 hashchange 的重复关闭）
+    history.replaceState(null, '', window.location.pathname + window.location.search);
     if (modalCharts.tvChart) { try { modalCharts.tvChart.remove(); } catch(e) {} }
     modalCharts = {};
 }
@@ -1122,8 +1129,9 @@ function switchTab(name) {
 window.addEventListener('keydown', e => { if (e.key === 'Escape') closeKlineModal(); });
 
 // ── 统一 K 线图渲染（TradingView Lightweight Charts）──────────
-function renderStockChart(kd) {
+function renderStockChart(kd, signalDate) {
     const container = document.getElementById('tvStockChart');
+    container.innerHTML = '';  // 清除"K线加载中..."占位
     if (modalCharts.tvChart) { try { modalCharts.tvChart.remove(); } catch(e) {} }
 
     const chart = LightweightCharts.createChart(container, {
@@ -1149,18 +1157,18 @@ function renderStockChart(kd) {
             minBarSpacing: 5,
         },
         rightPriceScale: {
-            borderColor: '#334155',
+            borderVisible: false,
             scaleMargins: { top: 0.05, bottom: 0.48 },
-            minimumWidth: 48,
+            minimumWidth: 0,
         },
         handleScroll: { vertTouchDrag: false },
     });
     modalCharts.tvChart = chart;
 
-    // 主价格刻度紧凑：叠加在K线区域、缩宽度
+    // 主价格刻度：文字浮动叠加在K线区域，零占用横向空间
     chart.priceScale('right').applyOptions({
         entireTextOnly: true,
-        minimumWidth: 44,
+        minimumWidth: 0,
     });
 
     // ── 蜡烛图（红涨绿跌，A股配色）──────────────
@@ -1309,16 +1317,17 @@ function renderModalScoring(signal) {
     const tech = scores.tech_score ?? '-';
     const macro = scores.macro_score ?? '-';
     const sent = scores.sentiment_score ?? '-';
+    const weights = scoring?.weights || {};
+    const wTech = weights.w_tech != null ? Math.round(weights.w_tech * 100) : 50;
+    const wMacro = weights.w_macro != null ? Math.round(weights.w_macro * 100) : 30;
+    const wSent = weights.w_sent != null ? Math.round(weights.w_sent * 100) : 20;
     let html = `<div class="flex items-center gap-2.5 text-[11px] mb-2 pb-2 border-b border-slate-700/40">
-        <span class="text-slate-400">技<span class="font-mono text-white ml-0.5">${tech}</span></span>
-        <span class="text-slate-400">宏<span class="font-mono text-white ml-0.5">${macro}</span></span>
-        <span class="text-slate-400">情<span class="font-mono text-white ml-0.5">${sent}</span></span>
-        <span class="ml-auto font-semibold text-slate-300">总分 <span class="font-mono font-bold text-sky-400 text-sm">${scores.total_score ?? '—'}</span></span>
+        <span class="font-semibold text-slate-300">总分 <span class="font-mono font-bold text-sky-400 text-sm">${scores.total_score ?? '—'}</span></span>
     </div>`;
 
     // 技术加减分项
     if (allItems.length > 0) {
-        html += '<div class="mb-2"><span class="text-[10px] text-slate-500 uppercase tracking-wider">技术打分明细</span>';
+        html += `<div class="mb-2"><span class="text-[10px] text-slate-500 uppercase tracking-wider">技术打分明细 · ${tech}分 · 权重${wTech}%</span>`;
         allItems.forEach(item => {
             const cls = item.kind === 'bonus' ? 'text-emerald-400' : 'text-red-400';
             const sign = item.kind === 'bonus' ? '+' : '';
@@ -1333,13 +1342,21 @@ function renderModalScoring(signal) {
     // 宏观打分明细
     const macroItems = scoring?.macro_breakdown || [];
     if (macroItems.length > 0) {
-        html += '<div class="mb-2 border-t border-slate-700/30 pt-1.5"><span class="text-[10px] text-slate-500 uppercase tracking-wider">宏观打分明细</span>';
+        html += `<div class="mb-2 border-t border-slate-700/30 pt-1.5"><span class="text-[10px] text-slate-500 uppercase tracking-wider">宏观打分明细 · ${macro}分 · 权重${wMacro}%</span>`;
         macroItems.forEach(item => {
             const pts = item.points != null ? item.points : 0;
+            let reasonText = item.reason || '';
+            // 得0分时消除文案歧义
+            if (pts === 0) {
+                reasonText = reasonText.replace(/^市值匹配今日(.+?)风格$/, '市值不匹配今日$1风格');
+                if (/^与主线【.+?】相似度/.test(reasonText)) {
+                    reasonText = reasonText + '，未达阈值';
+                }
+            }
             const cls = pts > 0 ? 'text-emerald-400' : (pts < 0 ? 'text-red-400' : 'text-slate-500');
             const sign = pts > 0 ? '+' : '';
             html += `<div class="flex justify-between text-[11px] mt-0.5">
-                <span class="text-slate-400 truncate mr-2">${item.reason}</span>
+                <span class="text-slate-400 truncate mr-2">${reasonText}</span>
                 <span class="font-mono ${cls} shrink-0">${sign}${pts}</span>
             </div>`;
         });
@@ -1352,7 +1369,7 @@ function renderModalScoring(signal) {
     // 情绪打分明细
     const sentItems = scoring?.sentiment_breakdown || [];
     if (sentItems.length > 0) {
-        html += '<div class="border-t border-slate-700/30 pt-1.5"><span class="text-[10px] text-slate-500 uppercase tracking-wider">情绪打分明细</span>';
+        html += `<div class="border-t border-slate-700/30 pt-1.5"><span class="text-[10px] text-slate-500 uppercase tracking-wider">情绪打分明细 · ${sent}分 · 权重${wSent}%</span>`;
         sentItems.forEach(item => {
             if (item.points == null) {
                 // 纯信息项（如摘要原文），不加分数
@@ -1397,6 +1414,34 @@ function renderModalTradePlan(signal) {
             <span class="font-mono font-bold ${i.color}">${i.value ?? '—'}${i.unit ? ' ' + i.unit : ''}</span>
         </div>`).join('')
         : '<p class="text-slate-500">交易计划待生成（需运行 scoring_engine）</p>';
+}
+
+// ── 小作文渲染：AI 摘要 + 原文列表 ─────────────────────
+function renderModalEssays(signal) {
+    // 摘要
+    document.getElementById('modalAgentDText').textContent = signal.private_sentiment || '暂无小作文';
+
+    // 原文列表
+    const listEl = document.getElementById('modalEssaysList');
+    let essays = [];
+    if (signal.matched_essays) {
+        try { essays = typeof signal.matched_essays === 'string' ? JSON.parse(signal.matched_essays) : signal.matched_essays; } catch(e) {}
+    }
+
+    if (!essays || essays.length === 0) {
+        listEl.innerHTML = '';
+        return;
+    }
+
+    listEl.innerHTML = `
+        <h3 class="text-xs text-slate-500 font-semibold mb-2 uppercase tracking-wider">📄 原文 (${essays.length} 篇)</h3>
+        ${essays.map((e, i) => `
+            <div class="glass-card rounded-lg p-3">
+                <div class="text-[10px] text-slate-600 mb-1">${e.datetime || ''}</div>
+                <p class="text-sm text-slate-300 leading-relaxed whitespace-pre-wrap">${(e.content || '').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>
+            </div>
+        `).join('')}
+    `;
 }
 
 // ── 筛选器事件绑定 ────────────────────────────────────
@@ -1506,10 +1551,33 @@ async function init() {
     document.getElementById('dateLabel').textContent = formatDateLabel(isoDate);
 
     const data = await loadData(currentDate);
-    if (data) renderAll(data);
+    if (data) {
+        renderAll(data);
+        // 页面加载时检查 hash：支持直接访问 #kline=XXXXXX
+        const hashMatch = window.location.hash.match(/^#kline=(.+)$/);
+        if (hashMatch) {
+            setTimeout(() => openKlineModal(hashMatch[1]), 200);
+        }
+    }
 }
 
 init();
+
+// ── 浏览器前进/后退 → K线开/关 ──────────────────────────
+window.addEventListener('hashchange', () => {
+    const hashMatch = window.location.hash.match(/^#kline=(.+)$/);
+    if (hashMatch) {
+        // 从仪表盘进入 K 线（例如点前进按钮回到之前的 K 线页）
+        if (document.getElementById('klineModal').classList.contains('hidden')) {
+            openKlineModal(hashMatch[1]);
+        }
+    } else {
+        // hash 被清空 → 关闭 K 线，回到仪表盘
+        if (!document.getElementById('klineModal').classList.contains('hidden')) {
+            closeKlineModal();
+        }
+    }
+});
 
 // ── 窗口 resize → 图表自适应 ────────────────────────────
 let _resizeTimer = null;

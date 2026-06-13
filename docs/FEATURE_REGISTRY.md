@@ -1,7 +1,7 @@
 # AlphaRadar V3.0 — 功能清单与模块地图
 
 > **用途**：AI 修改代码前必须先查阅此文档，确认功能已存在及对应文件位置，避免重复开发或误改。
-> **版本**: V3.2 | **更新**: 2026-06-13 — 打分明细结构化，K线弹窗升级全屏三Tab页
+> **版本**: V3.3 | **更新**: 2026-06-13 — K线时间范围扩展至 250 天（约 1 年），打分明细结构化，K线弹窗升级全屏三Tab页
 
 ---
 
@@ -434,7 +434,7 @@ python scripts/sync_to_supabase.py --check      # 检查差异
 > - **日期选择**：前端 `loadAvailableDates()` 从 Supabase `signals` 表查询所有管线运行过的日期，构建日期下拉列表
 > - **空窗日处理**：选中无数据日期时，`getNearestDate()` 自动 fallback 到最近一个有数据的交易日，页面顶部标注"数据来源: YYYYMMDD"
 > - **无数据提示**：管线从未运行过 → 直接提示"管线未运行 — 该日期无分析数据"，**不再编造 Mock 假数据**
-> - **K 线图**：`fetchKlineFromSupabase()` 从 `daily_indicators` 表拉取最新 120 天 OHLCV + MA，`rs_daily` 查询可选（查询失败不影响 K 线展示）
+> **K 线图**：`fetchKlineFromSupabase()` 从 `daily_indicators` 表拉取最新 250 天（约 1 年）OHLCV + MA，`rs_daily` 查询可选（查询失败不影响 K 线展示）
 >
 > > ⚠️ **重要**：scan 每次只写**当天**一行/股到 `daily_indicators` / `rs_daily`。新环境首次 scan 后这两个表只有 1 天数据，需执行回填脚本补充历史。
 >
@@ -472,18 +472,18 @@ python scripts/pipeline.py 20260610 --scan-limit 100           # 调试: 只扫�
 
 **用途**: 从本地 CSV 缓存反算 `daily_indicators` 和 `rs_daily` 的历史数据。零 API 调用，纯本地 CSV → SQLite。
 
-**为什么需要**: scan_market.py 每次只写当天数据，新环境首次 scan 后 daily_indicators/rs_daily 只有 1 天数据，前端 100 天 K 线图和 RS 趋势线无法渲染。
+**为什么需要**: scan_market.py 每次只写当天数据，新环境首次 scan 后 daily_indicators/rs_daily 只有 1 天数据，前端 250 天（约 1 年）K线图和 RS 趋势线无法渲染。
 
 **前置条件**: 需已有 `cache/daily/*.csv`（5296 个）和 `cache/index_daily/000001.SH.csv`（即先跑完 scan_market.py）。
 
 **用法**:
 ```bash
-python scripts/backfill_historical_indicators.py        # 默认最近 100 天
+python scripts/backfill_historical_indicators.py        # 默认最近 250 天（约 1 年）
 python scripts/backfill_historical_indicators.py 200    # 最近 200 天
 python scripts/backfill_historical_indicators.py 0      # 全部历史（~1072 天）
 ```
 
-**性能**: 100 天 ≈ 10 分钟 | 1072 天全量 ≈ 60 分钟（纯本地 IO，无需联网）
+**性能**: 250 天 ≈ 5.5 分钟 | 1072 天全量 ≈ 60 分钟（纯本地 IO，无需联网）
 
 ---
 
@@ -543,7 +543,7 @@ INDEX_LIST = {
 - **`.env` 用 `service_role` key**（后端写入），**前端 `index.html` 用 `anon public` key**（前端只读），混用会导致 401 或权限不足
 - **Supabase CDN SDK 自带全局 `supabase` 变量**，前端代码中避免声明同名变量（应命名为 `sbClient` 等）
 - `ModuleNotFoundError: No module named 'config'` → 检查 sys.path 是否包含项目根目录
-- **新环境首次 setup**：跑完 `scan_market.py` 后需执行 `scripts/backfill_historical_indicators.py` 回填历史 K 线/RS 数据，否则前端无法展示 100 天趋势图；回填后执行 `sync_to_supabase.py` 同步至云端
+- **新环境首次 setup**：跑完 `scan_market.py` 后需执行 `scripts/backfill_historical_indicators.py` 回填历史 K 线/RS 数据，否则前端无法展示 250 天（约 1 年）趋势图；回填后执行 `sync_signal_klines.py` 同步信号股 K 线至云端
 
 ---
 

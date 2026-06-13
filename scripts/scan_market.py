@@ -163,7 +163,7 @@ def main():
                 rs_result = calculate_original_rs(df, sh_index_df)
                 if not rs_result.empty:
                     # 保留最近 120 个交易日，与 daily_indicators 回填策略对齐
-                    for _, row in rs_result.tail(120).iterrows():
+                    for _, row in rs_result.tail(250).iterrows():
                         if pd.notna(row["rs"]):
                             rs_rows.append({
                                 "date": row["date"],
