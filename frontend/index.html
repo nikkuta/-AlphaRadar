@@ -68,11 +68,9 @@
         .modal-panel::-webkit-scrollbar { width: 6px; }
         .modal-panel::-webkit-scrollbar-thumb { background: #475569; border-radius: 3px; }
         .chart-container { width: 100%; }
-        .kline-annotation { font-family: 'Courier New', monospace; font-size: 11px; }
         #tvStockChart { width: 100%; border-radius: 8px; overflow: hidden; }
         @media (max-width: 640px) {
             .modal-panel { border-radius: 0.75rem; max-height: 95vh; }
-            .kline-annotation { font-size: 10px; }
             .cockpit-chart { height: 160px; }
             #tvStockChart { height: 420px; }
         }
@@ -202,9 +200,6 @@
         <select id="filterStrategy" class="bg-slate-800 border border-slate-600 rounded px-2 py-1 text-xs text-slate-300 focus:outline-none focus:border-sky-500">
             <option value="">全部策略</option>
         </select>
-        <select id="filterIndustry" class="bg-slate-800 border border-slate-600 rounded px-2 py-1 text-xs text-slate-300 focus:outline-none focus:border-sky-500">
-            <option value="">全部行业</option>
-        </select>
         <div class="flex items-center gap-1.5 text-xs text-slate-400">
             <span>总分 ≥</span>
             <input type="range" id="filterScore" min="0" max="100" value="0" class="w-16 sm:w-24 accent-sky-500">
@@ -223,10 +218,9 @@
                         <th class="text-left px-2 sm:px-3 py-2 font-medium hidden sm:table-cell">行业</th>
                         <th class="text-right px-2 sm:px-3 py-2 font-medium">涨幅</th>
                         <th class="text-center px-2 sm:px-3 py-2 font-medium">总分</th>
-                        <th class="text-center px-1 py-2 font-medium text-[10px] hidden sm:table-cell">S_t</th>
-                        <th class="text-center px-1 py-2 font-medium text-[10px] hidden sm:table-cell">S_m</th>
-                        <th class="text-center px-1 py-2 font-medium text-[10px] hidden sm:table-cell">S_s</th>
-                        <th class="text-center px-2 sm:px-3 py-2 font-medium w-8">Φ</th>
+                        <th class="text-center px-1 py-2 font-medium text-[10px] sm:text-xs">技术</th>
+                        <th class="text-center px-1 py-2 font-medium text-[10px] sm:text-xs">宏观</th>
+                        <th class="text-center px-1 py-2 font-medium text-[10px] sm:text-xs">情绪</th>
                         <th class="text-left px-2 sm:px-3 py-2 font-medium hidden sm:table-cell">策略</th>
                     </tr>
                 </thead>
@@ -253,29 +247,24 @@
             <div class="flex items-center gap-3">
                 <h2 id="modalStockName" class="text-base sm:text-lg font-bold text-white">—</h2>
                 <span id="modalStockCode" class="text-xs text-slate-500 font-mono">—</span>
+                <span id="modalStockPrice" class="text-lg font-bold text-white font-mono"></span>
+                <span id="modalStockChange" class="text-sm font-mono"></span>
             </div>
             <button onclick="closeKlineModal()" class="text-slate-400 hover:text-white transition text-xl leading-none">&times;</button>
         </div>
 
         <!-- Modal Body -->
         <div class="p-3 sm:p-5 space-y-4">
-            <!-- 三栏图表 -->
-            <div class="grid grid-cols-1 lg:grid-cols-4 gap-3">
-                <!-- 统一 K 线图（蜡烛 + 均线 + 成交量 + RS） -->
-                <div class="lg:col-span-3">
-                    <div class="glass-card rounded-lg p-2 sm:p-3">
-                        <div class="flex items-center justify-between mb-1">
-                            <h3 class="text-xs text-slate-500">📈 K线 · 均线 · 量 · RS（近100日）</h3>
-                            <div id="tvChartLegend" class="text-[10px] text-slate-500 font-mono"></div>
-                        </div>
-                        <div id="tvStockChart"></div>
-                    </div>
+            <!-- K 线图（全宽） -->
+            <div class="glass-card rounded-lg p-2 sm:p-3">
+                <div class="flex items-center justify-between mb-1">
+                    <h3 class="text-xs text-slate-500">📈 K线 · 均线 · 量 · RS（近100日）</h3>
                 </div>
-                <!-- 右侧数值标注 -->
-                <div class="glass-card rounded-lg p-3 space-y-2 kline-annotation" id="klineAnnotations">
-                    <h3 class="text-xs text-slate-500 mb-2">📌 当日数值</h3>
-                    <!-- JS 动态渲染 -->
+                <div id="tvChartLegend" class="text-[11px] text-slate-300 font-mono mb-1 px-1 py-0.5 bg-slate-800/50 rounded">
+                    <div id="tvLegendRow1"></div>
+                    <div id="tvLegendRow2"></div>
                 </div>
+                <div id="tvStockChart"></div>
             </div>
 
             <!-- 三维打分明细 + 交易计划 + AI 总评 + Agent D -->
@@ -343,7 +332,9 @@ function initSupabase() {
 
 // ── 所有数据从 Supabase 实时获取，无本地 Mock ────────────
 
-// ── 可用日期（从 Supabase signals 表获取真实管线日期）────────
+// ── 可用日期（从 Supabase signals 表获取完整管线日期）────────
+// 只有 >= ANCHOR_DATE 的日期才有完整 6 步管线数据（signals + scoring + radar + theme）
+const PIPELINE_ANCHOR = '20260610';
 let availableDates = [];
 let availableDatesLoaded = false;
 
@@ -359,9 +350,10 @@ async function loadAvailableDates() {
         availableDates = [];
         (data || []).forEach(r => {
             const d = r.date.replace(/-/g, '');
-            if (!seen.has(d)) { seen.add(d); availableDates.push(d); }
+            // 只保留锚点之后的完整管线日期，排除历史残缺数据
+            if (!seen.has(d) && d >= PIPELINE_ANCHOR) { seen.add(d); availableDates.push(d); }
         });
-        console.log('[AlphaRadar] 可用管线日期: ' + availableDates.length + ' 天');
+        console.log('[AlphaRadar] 可用完整管线日期: ' + availableDates.length + ' 天');
     } catch (e) {
         console.warn('[AlphaRadar] 获取可用日期失败:', e.message);
     }
@@ -389,7 +381,8 @@ async function loadData(date) {
 
     try {
         const data = await fetchSupabaseData(date);
-        if (data && (data.signals?.length > 0 || data.traffic?.traffic_climate)) {
+        // 用 _hasMacro / _hasSignals 判断该日期是否有真实管线数据（而非默认值兜底）
+        if (data && (data._hasSignals || data._hasMacro)) {
             data._nearestDate = date;
             data._isExact = true;
             return data;
@@ -402,7 +395,7 @@ async function loadData(date) {
     if (nearestDate && nearestDate !== date) {
         try {
             const data = await fetchSupabaseData(nearestDate);
-            if (data && (data.signals?.length > 0 || data.traffic?.traffic_climate)) {
+            if (data && (data._hasSignals || data._hasMacro)) {
                 data._nearestDate = nearestDate;
                 data._isExact = false;
                 return data;
@@ -427,10 +420,12 @@ async function fetchSupabaseData(date) {
     ]);
 
     const macro = macroRes.data;
+    const hasMacro = macro != null;  // 区分“无数据”与“有默认值”
     const indices = indexRes.data || [];
     const breadthRows = breadthRes.data || [];
     const aiData = aiRes.data;
     const signalsRows = signalsRes.data || [];
+    const hasSignals = signalsRows.length > 0;
 
     // 找风格相关指数 & 中证全指
     const cy50 = indices.find(i => i.ts_code === '931643.CSI');
@@ -438,6 +433,8 @@ async function fetchSupabaseData(date) {
     const csiAll = indices.find(i => i.ts_code === '000985.CSI');
 
     return {
+        _hasMacro: hasMacro,
+        _hasSignals: hasSignals,
         pipeline: { run_time: date + ' 18:30:00', status: 'ok' },
         indices: (indexRes.data || []).map(i => ({
             ts_code: i.ts_code || '', name: i.name, close: i.close, pct_chg: i.pct_chg
@@ -468,6 +465,7 @@ async function fetchSupabaseData(date) {
             ts_code: s.ts_code,
             name: s.name,
             industry: s.industry,
+            close: s.close,
             pct_chg: s.pct_chg,
             strategy: s.strategy,
             total_score: s.total_score,
@@ -498,7 +496,7 @@ function renderAll(data) {
     allData = data;
     renderPipelineInfo(data);
     renderCockpit(data.traffic, data.indices, data.style);
-    renderBreadthCharts(data.breadth);
+    renderBreadthCharts(data.breadth, currentDate);
     renderMarketSummary(data.market_summary);
     renderWarRoom(data.theme_clusters);
     renderSignalPool(data.signals);
@@ -514,7 +512,15 @@ function renderPipelineInfo(data) {
 
     if (!data._isExact) {
         statusDot.className = 'w-1.5 h-1.5 rounded-full bg-amber-500 pulse-dot';
-        statusText.textContent = '最近: ' + data._nearestDate;
+        // 判断选中日期是否为周末
+        const selY = currentDate.slice(0,4), selM = currentDate.slice(4,6), selD = currentDate.slice(6,8);
+        const selDate = new Date(selY, selM - 1, selD);
+        const isWeekend = selDate.getDay() === 0 || selDate.getDay() === 6;
+        const selLabel = selM + '/' + selD;
+        const nearLabel = data._nearestDate.slice(4,6) + '/' + data._nearestDate.slice(6,8);
+        statusText.textContent = isWeekend
+            ? selLabel + ' 周末无数据 · 显示最近交易日 ' + nearLabel
+            : selLabel + ' 无数据 · 显示最近交易日 ' + nearLabel;
         statusText.className = 'text-amber-400 text-xs';
     } else {
         statusDot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-500';
@@ -597,7 +603,7 @@ function renderCockpit(traffic, indices, style) {
 let chartCount250yInstance = null;
 let chartWidth50Instance = null;
 
-function renderBreadthCharts(breadth) {
+function renderBreadthCharts(breadth, selectedDate) {
     if (!breadth || breadth.length < 2) {
         document.getElementById('chartCount250y').innerHTML =
             '<div class="flex items-center justify-center h-full text-slate-600 text-xs">历史数据不足，趋势图将在数据积累后显示</div>';
@@ -610,19 +616,30 @@ function renderBreadthCharts(breadth) {
     const count250y = breadth.map(d => d.count_250y);
     const width50 = breadth.map(d => d.width_50);
 
-    // 计算 MA10 for count_250y
-    const ma10 = [];
-    for (let i = 0; i < count250y.length; i++) {
-        if (i < 9) { ma10.push(null); continue; }
-        let sum = 0;
-        for (let j = i - 9; j <= i; j++) sum += count250y[j];
-        ma10.push(+(sum / 10).toFixed(1));
-    }
+    // 计算 MA10
+    const calcMA10 = (arr) => {
+        const result = [];
+        for (let i = 0; i < arr.length; i++) {
+            if (i < 9) { result.push(null); continue; }
+            let sum = 0;
+            for (let j = i - 9; j <= i; j++) sum += arr[j];
+            result.push(+(sum / 10).toFixed(1));
+        }
+        return result;
+    };
+    const ma10 = calcMA10(count250y);
+    const widthMa10 = calcMA10(width50);
 
-    const todayCount = count250y[count250y.length - 1];
-    const todayWidth = width50[width50.length - 1];
-    document.getElementById('count250yToday').textContent = '今日: ' + todayCount + ' 家';
-    document.getElementById('width50Today').textContent = '今日: ' + todayWidth.toFixed(1) + '%';
+    // 找到选中日期在 breadth 数组中的位置
+    const selIdx = dates.indexOf(selectedDate);
+    const dispIdx = selIdx >= 0 ? selIdx : dates.length - 1;
+    const todayCount = count250y[dispIdx];
+    const todayWidth = width50[dispIdx];
+    const dispMA10 = ma10[dispIdx];
+    const dispWidthMA10 = widthMa10[dispIdx];
+    const dateLabel = selectedDate ? (selectedDate.slice(4,6) + '/' + selectedDate.slice(6,8)) : '今日';
+    document.getElementById('count250yToday').textContent = dateLabel + ': ' + todayCount + ' 家' + (dispMA10 != null ? '  MA10: ' + dispMA10 : '');
+    document.getElementById('width50Today').textContent = dateLabel + ': ' + todayWidth.toFixed(1) + '%' + (dispWidthMA10 != null ? '  MA10: ' + dispWidthMA10.toFixed(1) + '%' : '');
 
     // Chart option factory
     const chartOpts = (values, name, color, markLineVal, yFormatter) => ({
@@ -657,12 +674,44 @@ function renderBreadthCharts(breadth) {
         tooltip: { show: false },
     });
 
+    // 十字光标 tooltip 公共配置
+    const crosshairTooltip = {
+        trigger: 'axis',
+        axisPointer: {
+            type: 'cross',
+            crossStyle: { color: '#475569' },
+            lineStyle: { color: '#475569', type: 'dashed' },
+            label: { backgroundColor: '#334155', color: '#e2e8f0', fontSize: 10 },
+        },
+        backgroundColor: 'rgba(15,23,42,0.92)',
+        borderColor: '#334155',
+        borderWidth: 1,
+        textStyle: { color: '#e2e8f0', fontSize: 11 },
+        padding: [6, 10],
+    };
+
     // count_250y chart
     const countDom = document.getElementById('chartCount250y');
     if (chartCount250yInstance) chartCount250yInstance.dispose();
     chartCount250yInstance = echarts.init(countDom);
     chartCount250yInstance.setOption({
         ...chartOpts(count250y, 'count_250y', '#38bdf8', null, v => v),
+        tooltip: {
+            ...crosshairTooltip,
+            formatter: function(params) {
+                const date = params[0]?.axisValue || '';
+                let html = '<div style="font-size:10px;color:#94a3b8;margin-bottom:4px">' + date + '</div>';
+                params.forEach(p => {
+                    if (p.value != null) {
+                        const dot = '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' + p.color + ';margin-right:4px"></span>';
+                        html += '<div style="display:flex;justify-content:space-between;gap:12px">' +
+                            '<span>' + dot + p.seriesName + '</span>' +
+                            '<span style="font-weight:bold;font-family:monospace">' + p.value + ' 家</span></div>';
+                    }
+                });
+                return html;
+            },
+        },
         series: [
             {
                 name: 'count_250y', type: 'line', data: count250y,
@@ -671,13 +720,6 @@ function renderBreadthCharts(breadth) {
                 symbol: 'none',
                 areaStyle: { color: new echarts.graphic.LinearGradient(0,0,0,1,
                     [{offset:0, color: '#38bdf840'},{offset:1, color: '#38bdf805'}]) },
-                markPoint: {
-                    data: [{ name: '当日', coord: [dates.length-1, count250y[count250y.length-1]],
-                        value: count250y[count250y.length-1],
-                        symbol: 'pin', symbolSize: 32,
-                        label: { color: '#fff', fontSize: 10, fontWeight: 'bold' },
-                        itemStyle: { color: '#38bdf8' } }],
-                },
             },
             {
                 name: 'MA10', type: 'line', data: ma10,
@@ -693,7 +735,42 @@ function renderBreadthCharts(breadth) {
     const widthDom = document.getElementById('chartWidth50');
     if (chartWidth50Instance) chartWidth50Instance.dispose();
     chartWidth50Instance = echarts.init(widthDom);
-    chartWidth50Instance.setOption(chartOpts(width50, 'width_50', '#a78bfa', null, v => v.toFixed(1) + '%'));
+    chartWidth50Instance.setOption({
+        ...chartOpts(width50, 'width_50', '#a78bfa', null, v => v.toFixed(1) + '%'),
+        tooltip: {
+            ...crosshairTooltip,
+            formatter: function(params) {
+                const date = params[0]?.axisValue || '';
+                let html = '<div style="font-size:10px;color:#94a3b8;margin-bottom:4px">' + date + '</div>';
+                params.forEach(p => {
+                    if (p.value != null) {
+                        const dot = '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' + p.color + ';margin-right:4px"></span>';
+                        html += '<div style="display:flex;justify-content:space-between;gap:12px">' +
+                            '<span>' + dot + p.seriesName + '</span>' +
+                            '<span style="font-weight:bold;font-family:monospace">' + p.value.toFixed(1) + '%</span></div>';
+                    }
+                });
+                return html;
+            },
+        },
+        series: [
+            {
+                name: 'width_50', type: 'line', data: width50,
+                lineStyle: { color: '#a78bfa', width: 2 },
+                itemStyle: { color: '#a78bfa' },
+                symbol: 'none',
+                areaStyle: { color: new echarts.graphic.LinearGradient(0,0,0,1,
+                    [{offset:0, color: '#a78bfa40'},{offset:1, color: '#a78bfa05'}]) },
+            },
+            {
+                name: 'MA10', type: 'line', data: widthMa10,
+                lineStyle: { color: '#f59e0b', width: 1.5, type: 'dashed' },
+                itemStyle: { color: '#f59e0b' },
+                symbol: 'none',
+                markPoint: { data: [] },
+            },
+        ],
+    });
 }
 
 // ── 1C. AI 市场总结 ─────────────────────────────────────
@@ -776,8 +853,23 @@ function renderClusterCards(clusters, container) {
             const tagsHtml = (s.tags || []).map(t =>
                 `<span class="${tagLabelMap[t] || 'bg-slate-700 text-slate-400 text-[10px] px-1.5 py-0.5 rounded'}">${t}</span>`
             ).join(' ');
+            // 优先用集群自带 pct_chg/close，没有则从信号池匹配
+            let pct = s.pct_chg, cls = s.close;
+            if (pct == null || cls == null) {
+                const sig = (allData?.signals || []).find(x => x.ts_code === s.code || x.ts_code?.replace(/\..*/, '') === s.code);
+                if (sig) { pct = sig.pct_chg; cls = sig.close; }
+            }
+            let chgHtml = '';
+            if (pct != null && cls != null) {
+                const prev = cls / (1 + pct / 100);
+                const amt = cls - prev;
+                const clr = pct >= 0 ? 'text-up' : 'text-down';
+                const sgn = pct >= 0 ? '+' : '';
+                chgHtml = `<span class="font-mono text-[11px] ${clr}">${sgn}${amt.toFixed(2)} (${sgn}${pct.toFixed(1)}%)</span>`;
+            }
             return `<div class="flex items-center justify-between text-xs">
-                <span class="text-slate-300">${s.name}<span class="text-slate-600 ml-1">${s.code}</span></span>
+                <span class="text-slate-300">${s.name}</span>
+                ${chgHtml}
                 <span class="flex gap-1">${tagsHtml}</span>
             </div>`;
         }).join('');
@@ -794,14 +886,13 @@ function renderClusterCards(clusters, container) {
 }
 
 // ── 3. 底部信号池：筛选 + 表格 + 展开（AI总评+Agent D）──
-let signalFilterState = { strategy: '', industry: '', minScore: 0 };
+let signalFilterState = { strategy: '', minScore: 0 };
 
 function renderSignalPool(signals) {
     const tbody = document.getElementById('signalTableBody');
     const emptyDiv = document.getElementById('signalEmpty');
     const countEl = document.getElementById('signalCount');
     const filterStrategy = document.getElementById('filterStrategy');
-    const filterIndustry = document.getElementById('filterIndustry');
 
     if (!signals || signals.length === 0) {
         tbody.innerHTML = '';
@@ -812,15 +903,11 @@ function renderSignalPool(signals) {
     emptyDiv.classList.add('hidden');
 
     const strategies = [...new Set(signals.map(s => s.strategy).filter(Boolean))];
-    const industries = [...new Set(signals.map(s => s.industry).filter(Boolean))];
 
     filterStrategy.innerHTML = '<option value="">全部策略</option>' +
         strategies.map(s => `<option value="${s}">${s}</option>`).join('');
-    filterIndustry.innerHTML = '<option value="">全部行业</option>' +
-        industries.map(s => `<option value="${s}">${s}</option>`).join('');
 
     filterStrategy.value = signalFilterState.strategy;
-    filterIndustry.value = signalFilterState.industry;
 
     applySignalFilter(signals);
 }
@@ -828,22 +915,21 @@ function renderSignalPool(signals) {
 function applySignalFilter(signals) {
     const tbody = document.getElementById('signalTableBody');
     const countEl = document.getElementById('signalCount');
-    const { strategy, industry, minScore } = signalFilterState;
+    const { strategy, minScore } = signalFilterState;
 
     let filtered = signals;
     if (strategy) filtered = filtered.filter(s => s.strategy === strategy);
-    if (industry) filtered = filtered.filter(s => s.industry === industry);
     if (minScore > 0) filtered = filtered.filter(s => (s.total_score || 0) >= minScore);
 
     countEl.textContent = `(${filtered.length} 条)`;
 
     if (filtered.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="10" class="text-center text-slate-500 py-8 text-xs">无匹配信号</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="9" class="text-center text-slate-500 py-8 text-xs">无匹配信号</td></tr>';
         return;
     }
 
     tbody.innerHTML = filtered.map((s, i) => {
-        const pctCls = s.pct_chg >= 0 ? 'text-up-DEFAULT' : 'text-down-DEFAULT';
+        const pctCls = s.pct_chg >= 0 ? 'text-up' : 'text-down';
         const pctSign = s.pct_chg >= 0 ? '+' : '';
 
         let scoring = null;
@@ -880,14 +966,13 @@ function applySignalFilter(signals) {
                     </div>
                     <div class="w-full h-1 mt-0.5 rounded-full ${heatClass}"></div>
                 </td>
-                <td class="px-1 py-2 text-center font-mono text-[10px] text-slate-400 hidden sm:table-cell">${tech}</td>
-                <td class="px-1 py-2 text-center font-mono text-[10px] text-slate-400 hidden sm:table-cell">${macro}</td>
-                <td class="px-1 py-2 text-center font-mono text-[10px] text-slate-400 hidden sm:table-cell">${sent}</td>
-                <td class="px-2 sm:px-3 py-2 text-center">${isResonance ? '<span class="text-amber-400">✦</span>' : '<span class="text-slate-700">—</span>'}</td>
+                <td class="px-1 py-2 text-center font-mono text-[10px] sm:text-xs text-slate-400">${tech}</td>
+                <td class="px-1 py-2 text-center font-mono text-[10px] sm:text-xs text-slate-400">${macro}</td>
+                <td class="px-1 py-2 text-center font-mono text-[10px] sm:text-xs text-slate-400">${sent}</td>
                 <td class="px-2 sm:px-3 py-2 text-slate-500 hidden sm:table-cell">${s.strategy || '—'}</td>
             </tr>
             <tr id="${detailId}" class="expand-detail">
-                <td colspan="10" class="px-3 sm:px-4 py-0">
+                <td colspan="9" class="px-3 sm:px-4 py-0">
                     <div class="py-2 sm:py-3 space-y-2 border-t border-slate-700/20">
                         <div>
                             <span class="text-[10px] text-sky-400 font-semibold uppercase tracking-wider">AI 核心驱动逻辑</span>
@@ -977,6 +1062,26 @@ async function openKlineModal(tsCode) {
     document.getElementById('modalStockName').textContent = signal.name;
     document.getElementById('modalStockCode').textContent = tsCode;
 
+    // 标题行：股价 + 涨跌额 + 涨跌幅
+    const priceEl = document.getElementById('modalStockPrice');
+    const chgEl = document.getElementById('modalStockChange');
+    if (signal.close != null) {
+        priceEl.textContent = signal.close.toFixed(2);
+        const pct = signal.pct_chg;
+        if (pct != null) {
+            const prevClose = signal.close / (1 + pct / 100);
+            const chgAmt = signal.close - prevClose;
+            const sign = pct >= 0 ? '+' : '';
+            chgEl.textContent = `${sign}${chgAmt.toFixed(2)} (${sign}${pct.toFixed(2)}%)`;
+            chgEl.className = 'text-sm font-mono ' + (pct >= 0 ? 'text-up' : 'text-down');
+        } else {
+            chgEl.textContent = '';
+        }
+    } else {
+        priceEl.textContent = '';
+        chgEl.textContent = '';
+    }
+
     // K-line: 仅从 Supabase 获取，无数据则显示提示
     let kd = await fetchKlineFromSupabase(tsCode);
     if (kd && kd.dates && kd.dates.length < 20) {
@@ -991,13 +1096,12 @@ async function openKlineModal(tsCode) {
         requestAnimationFrame(() => {
             const container = document.getElementById('tvStockChart');
             container.innerHTML = '<div class="flex items-center justify-center h-64 text-slate-500 text-sm">K线数据不可用<br>请确认 daily_indicators 表已同步</div>';
-            document.getElementById('tvChartLegend').textContent = '无数据';
-            document.getElementById('klineAnnotations').innerHTML = '<h3 class="text-xs text-slate-500 mb-2">📌 当日数值</h3><p class="text-xs text-slate-600">无可用数据</p>';
+            document.getElementById('tvLegendRow1').textContent = '无数据';
+            document.getElementById('tvLegendRow2').textContent = '';
         });
     } else {
         requestAnimationFrame(() => {
             renderStockChart(kd);
-            renderKlineAnnotations(kd);
         });
     }
 
@@ -1043,8 +1147,8 @@ function renderStockChart(kd) {
         },
         crosshair: {
             mode: LightweightCharts.CrosshairMode.Normal,
-            vertLine: { color: '#475569', width: 1, style: LightweightCharts.LineStyle.Dashed, labelBackgroundColor: '#334155' },
-            horzLine: { color: '#475569', width: 1, style: LightweightCharts.LineStyle.Dashed, labelBackgroundColor: '#334155' },
+            vertLine: { color: '#475569', width: 1, style: LightweightCharts.LineStyle.Dashed, labelVisible: false },
+            horzLine: { color: '#475569', width: 1, style: LightweightCharts.LineStyle.Dashed, labelVisible: false },
         },
         timeScale: {
             borderColor: '#334155',
@@ -1055,7 +1159,7 @@ function renderStockChart(kd) {
         },
         rightPriceScale: {
             borderColor: '#334155',
-            scaleMargins: { top: 0.05, bottom: 0.25 },
+            scaleMargins: { top: 0.05, bottom: 0.48 },
         },
         handleScroll: { vertTouchDrag: false },
     });
@@ -1066,6 +1170,8 @@ function renderStockChart(kd) {
         upColor: '#ef4444', downColor: '#22c55e',
         borderUpColor: '#ef4444', borderDownColor: '#22c55e',
         wickUpColor: '#ef4444', wickDownColor: '#22c55e',
+        lastValueVisible: false,
+        priceLineVisible: false,
     });
     const candleData = kd.dates.map((d, i) => ({
         time: d.slice(0,4)+'-'+d.slice(4,6)+'-'+d.slice(6,8),
@@ -1088,9 +1194,11 @@ function renderStockChart(kd) {
     const volSeries = chart.addHistogramSeries({
         priceFormat: { type: 'volume' },
         priceScaleId: 'vol',
+        lastValueVisible: false,
+        priceLineVisible: false,
     });
     chart.priceScale('vol').applyOptions({
-        scaleMargins: { top: 0.8, bottom: 0 },
+        scaleMargins: { top: 0.57, bottom: 0.25 },
     });
     volSeries.setData(kd.dates.map((d, i) => ({
         time: d.slice(0,4)+'-'+d.slice(4,6)+'-'+d.slice(6,8),
@@ -1098,16 +1206,16 @@ function renderStockChart(kd) {
         color: kd.klines[i][1] >= kd.klines[i][0] ? '#ef444480' : '#22c55e80',
     })));
 
-    // ── RS 相对强度（叠加在蜡烛图上方，半透明）────
+    // ── RS 相对强度（底部独立窗格）────────────
     const rsSeries = chart.addLineSeries({
         color: '#f472b6', lineWidth: 2,
-        priceLineVisible: false, lastValueVisible: true,
+        priceLineVisible: false, lastValueVisible: false,
         priceScaleId: 'rs',
         crosshairMarkerVisible: true,
         crosshairMarkerRadius: 3,
     });
     chart.priceScale('rs').applyOptions({
-        scaleMargins: { top: 0.55, bottom: 0.2 },
+        scaleMargins: { top: 0.82, bottom: 0 },
     });
     rsSeries.setData(kd.dates.map((d, i) =>
         kd.rsValues[i] != null
@@ -1115,51 +1223,69 @@ function renderStockChart(kd) {
             : null
     ).filter(Boolean));
 
-    // ── 十字光标联动 Legend ────────────────────
-    const legendEl = document.getElementById('tvChartLegend');
+    // ── RS 零轴（虚线）────────────────────────
+    const rsZeroLine = chart.addLineSeries({
+        color: '#64748b', lineWidth: 1,
+        lineStyle: LightweightCharts.LineStyle.Dashed,
+        priceLineVisible: false, lastValueVisible: false,
+        priceScaleId: 'rs',
+        crosshairMarkerVisible: false,
+    });
+    const rsDates = kd.dates.filter((d, i) => kd.rsValues[i] != null);
+    rsZeroLine.setData([
+        { time: rsDates[0]?.slice(0,4)+'-'+rsDates[0]?.slice(4,6)+'-'+rsDates[0]?.slice(6,8), value: 0 },
+        { time: rsDates[rsDates.length-1]?.slice(0,4)+'-'+rsDates[rsDates.length-1]?.slice(4,6)+'-'+rsDates[rsDates.length-1]?.slice(6,8), value: 0 },
+    ]);
+
+    // ── Legend：默认显示最新日，十字光标跟随更新 ──
+    const legendEl1 = document.getElementById('tvLegendRow1');
+    const legendEl2 = document.getElementById('tvLegendRow2');
+    const lastIdx = kd.dates.length - 1;
+
+    function fmtLegend(idx) {
+        const c = kd.klines[idx];
+        const d = kd.dates[idx];
+        const dateStr = `${d.slice(0,4)}-${d.slice(4,6)}-${d.slice(6,8)}`;
+        const prevClose = idx > 0 ? kd.klines[idx-1][1] : c[0];
+        const pct = prevClose ? ((c[1] - prevClose) / prevClose * 100) : 0;
+        const pctStr = (pct >= 0 ? '+' : '') + pct.toFixed(2) + '%';
+        const pctCls = pct >= 0 ? 'text-up' : 'text-down';
+        const closeCls = c[1] >= c[0] ? 'text-up' : 'text-down';
+        const chgAmt = c[1] - prevClose;
+        const amtStr = (chgAmt >= 0 ? '+' : '') + chgAmt.toFixed(2);
+        // 行1：日期 + 开高低收 + 涨跌额(涨跌幅)
+        let row1 = `<span class="text-slate-500">${dateStr}</span>  `;
+        row1 += `开 <span class="text-white">${c[0].toFixed(2)}</span>  `;
+        row1 += `高 <span class="text-up">${c[3].toFixed(2)}</span>  `;
+        row1 += `低 <span class="text-down">${c[2].toFixed(2)}</span>  `;
+        row1 += `收 <span class="${closeCls}">${c[1].toFixed(2)}</span>`;
+        row1 += ` <span class="${pctCls}">${amtStr} (${pctStr})</span>`;
+        // 行2：均线 + 成交量 + RS
+        let row2 = '';
+        if (kd.ma5[idx] != null) row2 += `MA5 <span class="text-amber-400">${kd.ma5[idx].toFixed(2)}</span>  `;
+        if (kd.ma10[idx] != null) row2 += `MA10 <span class="text-violet-400">${kd.ma10[idx].toFixed(2)}</span>  `;
+        if (kd.ma20[idx] != null) row2 += `MA20 <span class="text-sky-400">${kd.ma20[idx].toFixed(2)}</span>`;
+        if (kd.volumes[idx] != null) row2 += `  量 <span class="text-slate-400">${(kd.volumes[idx]/10000).toFixed(1)}万</span>`;
+        if (kd.rsValues[idx] != null) row2 += `  RS <span class="text-pink-400">${kd.rsValues[idx].toFixed(2)}</span>`;
+        return { row1, row2 };
+    }
+
+    function setLegend(idx) {
+        const { row1, row2 } = fmtLegend(idx);
+        legendEl1.innerHTML = row1;
+        legendEl2.innerHTML = row2;
+    }
+
+    setLegend(lastIdx);
+
     chart.subscribeCrosshairMove(param => {
-        if (!param.time || !param.seriesData) { legendEl.textContent = ''; return; }
-        const c = param.seriesData.get(candleSeries);
-        const m5 = param.seriesData.get(ma5Series);
-        const m10 = param.seriesData.get(ma10Series);
-        const m20 = param.seriesData.get(ma20Series);
-        const rs = param.seriesData.get(rsSeries);
-        const vol = param.seriesData.get(volSeries);
-        const parts = [];
-        if (c) parts.push(`O:${c.open?.toFixed(2)} H:${c.high?.toFixed(2)} L:${c.low?.toFixed(2)} C:${c.close?.toFixed(2)}`);
-        if (m5?.value) parts.push(`MA5:${m5.value.toFixed(2)}`);
-        if (m10?.value) parts.push(`MA10:${m10.value.toFixed(2)}`);
-        if (m20?.value) parts.push(`MA20:${m20.value.toFixed(2)}`);
-        if (vol?.value) parts.push(`量:${(vol.value/10000).toFixed(1)}万`);
-        if (rs?.value != null) parts.push(`RS:${rs.value.toFixed(2)}`);
-        legendEl.textContent = parts.join('  ');
+        if (!param.time || !param.seriesData) { setLegend(lastIdx); return; }
+        const idx = kd.dates.findIndex(d => d.slice(0,4)+'-'+d.slice(4,6)+'-'+d.slice(6,8) === param.time);
+        if (idx >= 0) setLegend(idx); else setLegend(lastIdx);
     });
 
     // ── 自适应 ──────────────────────────────────
     chart.timeScale().fitContent();
-}
-
-function renderKlineAnnotations(kd) {
-    const last = kd.dates.length - 1;
-    const items = [
-        { label: '收盘', value: kd.klines[last][1].toFixed(2) },
-        { label: '开盘', value: kd.klines[last][0].toFixed(2) },
-        { label: '最高', value: kd.klines[last][3].toFixed(2) },
-        { label: '最低', value: kd.klines[last][2].toFixed(2) },
-        { label: 'MA5', value: kd.ma5[last]?.toFixed(2) || '—' },
-        { label: 'MA10', value: kd.ma10[last]?.toFixed(2) || '—' },
-        { label: 'MA20', value: kd.ma20[last]?.toFixed(2) || '—' },
-        { label: '成交量', value: (kd.volumes[last]/10000).toFixed(1)+'万手' },
-        { label: 'vol_MA5', value: kd.volMa5[last] ? (kd.volMa5[last]/10000).toFixed(1)+'万手' : '—' },
-        { label: 'RS', value: kd.rsValues[last] },
-    ];
-
-    document.getElementById('klineAnnotations').innerHTML =
-        '<h3 class="text-xs text-slate-500 mb-2">📌 当日数值</h3>' +
-        items.map(i => `<div class="flex justify-between">
-            <span class="text-slate-500">${i.label}</span>
-            <span class="text-slate-200 font-mono">${i.value}</span>
-        </div>`).join('');
 }
 
 // ── Modal 打分明细 ──────────────────────────────────────
@@ -1230,31 +1356,27 @@ function renderModalTradePlan(signal) {
 // ── 筛选器事件绑定 ────────────────────────────────────
 function setupFilterEvents() {
     const filterStrategy = document.getElementById('filterStrategy');
-    const filterIndustry = document.getElementById('filterIndustry');
     const filterScore = document.getElementById('filterScore');
     const filterScoreLabel = document.getElementById('filterScoreLabel');
     const filterReset = document.getElementById('filterReset');
 
     function onFilterChange() {
         signalFilterState.strategy = filterStrategy.value;
-        signalFilterState.industry = filterIndustry.value;
         signalFilterState.minScore = parseInt(filterScore.value) || 0;
         filterScoreLabel.textContent = signalFilterState.minScore;
         if (allData?.signals) applySignalFilter(allData.signals);
     }
 
     filterStrategy.addEventListener('change', onFilterChange);
-    filterIndustry.addEventListener('change', onFilterChange);
     filterScore.addEventListener('input', () => {
         filterScoreLabel.textContent = filterScore.value;
     });
     filterScore.addEventListener('change', onFilterChange);
     filterReset.addEventListener('click', () => {
         filterStrategy.value = '';
-        filterIndustry.value = '';
         filterScore.value = 0;
         filterScoreLabel.textContent = '0';
-        signalFilterState = { strategy: '', industry: '', minScore: 0 };
+        signalFilterState = { strategy: '', minScore: 0 };
         if (allData?.signals) applySignalFilter(allData.signals);
     });
 }
@@ -1289,6 +1411,14 @@ function openDatePicker() {
 // ── 日期选择器事件 ──────────────────────────────────────
 document.getElementById('datePicker').addEventListener('change', async function() {
     const date = this.value.replace(/-/g, '');
+    // 未来日期二次拦截（兜底：max 属性已阻止原生选择器，但防直接输入/脚本绕过）
+    const today = new Date().toISOString().split('T')[0].replace(/-/g, '');
+    if (date > today) {
+        document.getElementById('statusText').textContent = '不可选择未来日期';
+        document.getElementById('statusText').className = 'text-red-400 text-xs';
+        document.getElementById('statusDot').className = 'w-1.5 h-1.5 rounded-full bg-red-500';
+        return;
+    }
     currentDate = date;
     document.getElementById('dateLabel').textContent = formatDateLabel(this.value);
     document.getElementById('statusText').textContent = '加载中...';
@@ -1315,7 +1445,8 @@ async function init() {
             console.warn('[AlphaRadar] 获取 Supabase 最新日期失败:', e.message);
         }
     }
-    if (!latest) {
+    // 兜底：若 signals 表最新日期在锚点之前（残缺数据），从完整管线日期列表取值
+    if (!latest || latest < PIPELINE_ANCHOR) {
         const dates = await loadAvailableDates();
         latest = dates[0] || null;
     }
@@ -1326,7 +1457,9 @@ async function init() {
 
     currentDate = latest;
     const isoDate = latest.slice(0,4) + '-' + latest.slice(4,6) + '-' + latest.slice(6,8);
-    document.getElementById('datePicker').value = isoDate;
+    const picker = document.getElementById('datePicker');
+    picker.value = isoDate;
+    picker.max = new Date().toISOString().split('T')[0];  // 阻断未来日期
     document.getElementById('dateLabel').textContent = formatDateLabel(isoDate);
 
     const data = await loadData(currentDate);

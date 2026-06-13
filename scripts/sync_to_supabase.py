@@ -33,9 +33,12 @@ from core.db import get_connection, DB_PATH
 from config.settings import SUPABASE_URL, SUPABASE_KEY
 
 # ── 可同步的表 ─────────────────────────────────────────────────────────────────
-TABLES = ["signals", "market_breadth", "index_summary",
-          "market_macro_daily", "top_100_history", "ai_radar_reports",
-          "daily_indicators", "rs_daily"]
+# 覆盖式（先删后插）：业务核心表，确保 SQLite ↔ Supabase 精确一致
+OVERWRITE_TABLES = ["signals", "market_breadth", "index_summary",
+                    "market_macro_daily", "top_100_history", "ai_radar_reports"]
+# Upsert 式（保留原行为）：大表（65万+行），删后重插太慢，会导致查询窗口期数据缺失
+UPSERT_TABLES = ["daily_indicators", "rs_daily"]
+TABLES = OVERWRITE_TABLES + UPSERT_TABLES
 
 # 批量写入大小（Supabase 单次请求上限约 1000 行）
 BATCH_SIZE = 500
@@ -88,10 +91,22 @@ def read_table(table_name: str, date: str = None) -> pd.DataFrame:
     return df
 
 
-def sync_table(client, table_name: str, df: pd.DataFrame) -> dict:
-    """将 DataFrame 批量 upsert 到 Supabase 指定表。
+def delete_by_dates(client, table_name: str, dates: set):
+    """先删除 Supabase 中指定日期的所有行，为全量覆盖做准备。"""
+    if not dates:
+        return
+    for d in sorted(dates):
+        try:
+            client.table(table_name).delete().eq("date", d).execute()
+        except Exception as e:
+            print(f"  [WARN] 清理 {table_name} date={d} 失败: {e}")
 
-    返回: {"success": int, "failed": int}
+
+def sync_table(client, table_name: str, df: pd.DataFrame, mode: str = "upsert") -> dict:
+    """同步一张表到 Supabase。
+
+    mode: "overwrite" — 先删后插（用于核心业务表，确保镜像一致）
+          "upsert"    — 基于主键 upsert（用于大表，避免查询窗口期数据缺失）
     """
     if df.empty:
         return {"success": 0, "failed": 0}
@@ -128,8 +143,15 @@ def sync_table(client, table_name: str, df: pd.DataFrame) -> dict:
 
     records = df.to_dict(orient="records")
     total = len(records)
+
+    # ── Overwrite 模式：先清理对应日期旧数据 ──
+    if mode == "overwrite" and "date" in df.columns:
+        target_dates = set(df["date"].dropna().unique())
+        delete_by_dates(client, table_name, target_dates)
+
     success = 0
     failed = 0
+    use_upsert = (mode == "upsert")
 
     # 分批写入
     for i in range(0, total, BATCH_SIZE):
@@ -138,8 +160,10 @@ def sync_table(client, table_name: str, df: pd.DataFrame) -> dict:
         total_batches = (total + BATCH_SIZE - 1) // BATCH_SIZE
 
         try:
-            # Supabase upsert: 基于主键冲突时更新
-            client.table(table_name).upsert(batch, on_conflict=None).execute()
+            if use_upsert:
+                client.table(table_name).upsert(batch, on_conflict=None).execute()
+            else:
+                client.table(table_name).insert(batch).execute()
             success += len(batch)
             print(f"  [{batch_num}/{total_batches}] {len(batch)} 行 OK")
         except Exception as e:
@@ -149,7 +173,10 @@ def sync_table(client, table_name: str, df: pd.DataFrame) -> dict:
             if len(batch) > 1:
                 for j, row in enumerate(batch):
                     try:
-                        client.table(table_name).upsert(row).execute()
+                        if use_upsert:
+                            client.table(table_name).upsert(row).execute()
+                        else:
+                            client.table(table_name).insert(row).execute()
                         success += 1
                         failed -= 1
                     except Exception as row_e:
@@ -209,7 +236,9 @@ def sync_all(date: str = None, table_filter: str = None):
             continue
 
         print(f"  读取 {len(df)} 行")
-        result = sync_table(client, table_name, df)
+        mode = "overwrite" if table_name in OVERWRITE_TABLES else "upsert"
+        print(f"  模式: {mode}")
+        result = sync_table(client, table_name, df, mode=mode)
         total_success += result["success"]
         total_failed += result["failed"]
         print(f"  完成: 成功 {result['success']} | 失败 {result['failed']}\n")

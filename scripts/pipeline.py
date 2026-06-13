@@ -37,6 +37,71 @@ if _CONFIG_DIR not in sys.path:
 
 from settings import TUSHARE_TOKEN  # noqa: E402
 
+# ── 缺口回填起点 ─────────────────────────────────────────────────────────────
+ANCHOR_DATE = "20260610"  # 数据完整性锚点：只补 0610 之后的数据
+
+
+def _get_trading_days_from_cache(end_date: str) -> list:
+    """从样本股票 CSV 中提取 [ANCHOR_DATE, end_date] 范围内的交易日列表。"""
+    sample_csv = PROJECT_ROOT / "cache" / "daily" / "000001.SZ.csv"
+    if not sample_csv.exists():
+        return []
+    import pandas as pd
+    df = pd.read_csv(sample_csv, dtype={"trade_date": str})
+    dates = sorted(set(df["trade_date"].tolist()))
+    return [d for d in dates if ANCHOR_DATE <= d <= end_date]
+
+
+def _fill_pipeline_gaps(target_date: str, **skip_flags):
+    """检测 0610 以来 signals 表的交易日缺口，自动补跑完整管线。
+
+    只补 target_date 之前缺失的日期，target_date 本身由主流程处理。
+    历史日期自动跳过飞书拉取（无法回溯拉取历史消息）。
+    """
+    trading_days = _get_trading_days_from_cache(target_date)
+    if not trading_days:
+        print("[GAP-FILL] 无样本 CSV 缓存，跳过缺口检测")
+        return
+
+    # 去掉 target_date 本身
+    past_days = [d for d in trading_days if d < target_date]
+    if not past_days:
+        print(f"[GAP-FILL] {target_date} 是 0610 后首个交易日，无历史缺口")
+        return
+
+    from core.db import get_connection
+    conn = get_connection()
+    cursor = conn.execute(
+        "SELECT DISTINCT date FROM signals WHERE date >= ? AND date < ? ORDER BY date",
+        (ANCHOR_DATE, target_date),
+    )
+    existing = set(row[0] for row in cursor.fetchall())
+    conn.close()
+
+    missing = [d for d in past_days if d not in existing]
+
+    if not missing:
+        print(f"[GAP-FILL] 0610 以来 {len(past_days)} 个历史交易日数据完整，无缺口")
+        return
+
+    print(f"\n[GAP-FILL] ========================================")
+    print(f"[GAP-FILL] 检测到 {len(missing)} 个缺失交易日需要补跑:")
+    print(f"[GAP-FILL] {missing[0]} ~ {missing[-1]}")
+    print(f"[GAP-FILL] (0610 以来共 {len(past_days)} 个历史交易日，已覆盖 {len(existing)} 个)")
+    print(f"[GAP-FILL] ========================================")
+
+    for i, gap_date in enumerate(missing, 1):
+        print(f"\n[GAP-FILL] ======== 补跑 {gap_date} ({i}/{len(missing)}) ========")
+        run_pipeline(
+            date=gap_date,
+            skip_feishu=True,  # 历史日期无法拉取飞书消息
+            skip_radar=skip_flags.get("skip_radar", False),
+            skip_theme=skip_flags.get("skip_theme", False),
+            skip_scoring=skip_flags.get("skip_scoring", False),
+            skip_sync=skip_flags.get("skip_sync", False),
+            _is_gap_fill=True,
+        )
+
 
 # ═══════════════════════════════════════════════════════════════════════════════
 #  Tushare 数据就绪检查（盘后 17:00-17:30 窗口）
@@ -150,14 +215,27 @@ def run_pipeline(
     skip_sync: bool = False,
     scan_limit: int = 0,
     since_hours: int = None,
+    _is_gap_fill: bool = False,  # 内部标记：缺口补跑时不递归检测缺口
 ):
-    """执行完整的盘后全自动管线: scan → feishu → radar → theme → scoring → sync。"""
+    """执行完整的盘后全自动管线: gap-fill → scan → feishu → radar → theme → scoring → sync。"""
     if date is None:
         date = datetime.now().strftime("%Y%m%d")
 
+    # ── 缺口检测与自动回填（仅主流程触发，缺口补跑时跳过以免递归）──
+    if not _is_gap_fill:
+        _fill_pipeline_gaps(
+            date,
+            skip_radar=skip_radar,
+            skip_theme=skip_theme,
+            skip_scoring=skip_scoring,
+            skip_sync=skip_sync,
+        )
+
     # 无显式日期且未指定 since_hours → 默认 24h 时间窗
-    if since_hours is None:
+    if since_hours is None and not _is_gap_fill:
         since_hours = 24
+    elif _is_gap_fill:
+        since_hours = 0  # 缺口补跑不等待 Tushare 数据就绪
 
     total_start = time.time()
     results = {}

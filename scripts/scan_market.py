@@ -158,17 +158,18 @@ def main():
                 "ma20": round(float(ma20_v), 2) if pd.notna(ma20_v) else None,
             })
 
-            # RS 计算（需 20 天数据）
+            # RS 计算（需 20 天数据）— 写入完整历史序列，前端 K 线需要完整 RS 曲线
             if not sh_index_df.empty and len(df) >= 21:
                 rs_result = calculate_original_rs(df, sh_index_df)
                 if not rs_result.empty:
-                    last_rs = rs_result["rs"].iloc[-1]
-                    if pd.notna(last_rs):
-                        rs_rows.append({
-                            "date": END_DATE,
-                            "ts_code": ts_code,
-                            "rs": round(float(last_rs), 2),
-                        })
+                    # 保留最近 120 个交易日，与 daily_indicators 回填策略对齐
+                    for _, row in rs_result.tail(120).iterrows():
+                        if pd.notna(row["rs"]):
+                            rs_rows.append({
+                                "date": row["date"],
+                                "ts_code": ts_code,
+                                "rs": round(float(row["rs"]), 2),
+                            })
 
         # 喂入策略引擎
         result = MomentumCoarseFilter.scan(df)

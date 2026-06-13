@@ -473,6 +473,17 @@ def run_theme_radar(trade_date: str = None, dry_run: bool = False):
             cluster_list = clusters.get("clusters", [])
             summary = clusters.get("market_summary", "")
 
+            # ── 用 labeled 数据补全每只股票的 pct_chg / close ──
+            price_map = {s["ts_code"]: {"pct_chg": s["pct_chg"], "close": s["close"]} for s in labeled}
+            for c in cluster_list:
+                for s in (c.get("stocks") or []):
+                    code = s.get("code", "")
+                    # AI 可能返回带/不带后缀的 code，做兼容匹配
+                    pm = price_map.get(code) or price_map.get(code + ".SZ") or price_map.get(code + ".SH")
+                    if pm:
+                        s["pct_chg"] = pm["pct_chg"]
+                        s["close"] = pm["close"]
+
             # 按 cluster_type 分类展示
             mains = [c for c in cluster_list if c.get("cluster_type") == "今日绝对主线"]
             emerging = [c for c in cluster_list if c.get("cluster_type") == "新主线发车"]
