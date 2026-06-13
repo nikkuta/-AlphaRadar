@@ -109,9 +109,11 @@ V3.1 引入 Z_ext_20 = (Close - MA20) / max(ATR20, 0.01) 动力学偏离度算�
 |--------|------|----------|------|
 | 大盘红绿灯 | 40 | `market_macro_daily` 表 | GREEN→40, YELLOW→20, RED→0, 无数据兜底10 |
 | 风格匹配 | 30 | Tushare daily_basic 市值数据 | 市值百分位 × 当前风格方向，完美匹配→30，错配→0，均衡→15 |
-| 主线匹配 | 30 | `ai_radar_reports` 表 + DeepSeek Embedding | Embedding余弦相似度≥0.75→30分，API不可用→关键词降级 |
+| 主线匹配 | 30 | `ai_radar_reports` 表 + DeepSeek Chat + Embedding | 批量AI概念标注(替代Tushare静态行业)后做Embedding余弦相似度≥0.75→30分，API不可用→关键词降级 |
 
-**Emebdding 降级链**: DeepSeek Embedding API → 关键词子串匹配 (Jaccard) → 兜底0分
+**主线匹配输入改进 (V3.1+)**: 旧版用 Tushare 静态行业（如"通信设备"）与 AI 聚类主题（如"北美 AI 光模块"）做 Embedding 匹配，两套词汇体系不兼容，匹配率极低。新版在评分前先对全部信号股做一次批量 AI 概念标注（`_batch_ai_concept_label`），将"中际旭创 通信设备"转为"中际旭创 光模块/CPO"，与聚类主题使用同一套市场炒作用语，大幅提升语义匹配精度。
+
+**Embedding 降级链**: AI 概念标注 → DeepSeek Embedding API (≥0.75→30分) → 关键词 Jaccard 匹配 (≥0.5→30分) → Tushare 行业兜底 → 0分
 
 ### 2.4 飞书情绪匹配打分 (`S_sent`, 权重 20%)
 **文件**: `src/engine/sentiment_scorer.py` → `compute_sentiment_score()`

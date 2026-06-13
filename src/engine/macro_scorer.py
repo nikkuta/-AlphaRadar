@@ -266,8 +266,11 @@ def _get_theme_clusters(date: str) -> List[Dict[str, Any]]:
 
     try:
         clusters = json.loads(row[0])
+        # 兼容两种存储格式：纯 list 或 {"clusters": [...], "market_summary": "..."}
         if isinstance(clusters, list):
             return clusters
+        if isinstance(clusters, dict):
+            return clusters.get("clusters", [])
     except json.JSONDecodeError:
         pass
     return []
@@ -312,12 +315,100 @@ def _cosine_similarity(a: List[float], b: List[float]) -> float:
     return dot / (norm_a * norm_b)
 
 
+def _batch_ai_concept_label(signals: List[Dict[str, Any]], date: str) -> Dict[str, str]:
+    """批量调用 DeepSeek 为信号股生成 AI 概念标签。
+
+    用市场炒作用语替代 Tushare 静态行业分类，
+    使主线匹配两端（股票概念 & 聚类主题）使用同一语义空间。
+
+    Args:
+        signals: 信号股列表，每项含 ts_code/name/industry
+        date: 目标日期，用于读取当日聚类名称作参考上下文
+
+    Returns:
+        {ts_code: "光模块/CPO", ...} —— 失败时返回空 dict
+    """
+    if not DEEPSEEK_API_KEY or not signals:
+        return {}
+
+    import urllib.request
+    import urllib.error
+
+    # 构建股票列表
+    stock_lines = []
+    for sig in signals:
+        code = sig.get("ts_code", "")
+        name = sig.get("name", "")
+        ind = sig.get("industry", "")
+        stock_lines.append(f"- {code} {name}（行业：{ind}）")
+
+    # 读取当日主线聚类名称（作为参考上下文，非强制）
+    clusters = _get_theme_clusters(date)
+    cluster_context = ""
+    if clusters:
+        cluster_names = [c.get("cluster_name", "") for c in clusters[:5] if c.get("cluster_name")]
+        if cluster_names:
+            cluster_context = f"\n今日市场热点方向（仅供参考，非强制约束）：{', '.join(cluster_names)}\n"
+
+    prompt = f"""你是A股概念分析师。请为以下股票标注1-2个当前市场核心炒作概念。
+
+规则：
+1. 用市场炒作用语（非行业分类），如"光模块/CPO"、"低空经济"、"液冷"、"AI算力"、"华为链"、"固态电池"
+2. 严禁使用行业分类词如"通信设备"、"电子元件"、"汽车零部件"
+3. 每只股票1-2个标签，用"/"分隔
+4. 返回纯JSON对象，key为股票代码（含后缀），value为概念标签字符串
+{cluster_context}
+股票列表（共{len(signals)}只）：
+{chr(10).join(stock_lines)}
+
+请直接返回JSON，不需要markdown代码块包裹："""
+
+    url = f"{DEEPSEEK_BASE_URL}/v1/chat/completions"
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
+    }
+    payload = json.dumps({
+        "model": DEEPSEEK_MODEL,
+        "messages": [
+            {"role": "system", "content": "你是AlphaRadar概念标注引擎。只返回JSON，不要任何解释。"},
+            {"role": "user", "content": prompt},
+        ],
+        "temperature": 0.1,
+        "max_tokens": 1500,
+    }).encode("utf-8")
+
+    try:
+        req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=45) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+        content = body["choices"][0]["message"]["content"].strip()
+        # 清理可能的 markdown 代码块包裹
+        if content.startswith("```"):
+            lines = content.split("\n")
+            content = "\n".join(lines[1:]) if len(lines) > 1 else content[3:]
+            if content.rstrip().endswith("```"):
+                content = content.rstrip()[:-3]
+        concepts = json.loads(content)
+        if isinstance(concepts, dict):
+            return concepts
+    except Exception as e:
+        print(f"  [MACRO] ⚠ AI 概念标注失败: {e}")
+
+    return {}
+
+
 def _keyword_match_stock_to_theme(
     stock_name: str,
     industry: str,
     clusters: List[Dict[str, Any]],
+    ai_concept: str = "",
 ) -> Dict[str, Any]:
-    """关键词降级匹配：用股票名+行业在主线聚类中做子串匹配。"""
+    """关键词降级匹配：用股票名+概念标签在主线聚类中做子串匹配。
+
+    Args:
+        ai_concept: AI 概念标签（优先级高于 industry）
+    """
     if not clusters:
         return {
             "score": 0,
@@ -330,7 +421,10 @@ def _keyword_match_stock_to_theme(
     stock_keywords = set()
     if stock_name:
         stock_keywords.update(stock_name)
-    if industry:
+    # 优先用 AI 概念标签做关键词匹配
+    if ai_concept:
+        stock_keywords.update(ai_concept)
+    elif industry:
         stock_keywords.update(industry)
 
     best_similarity = 0.0
@@ -373,11 +467,12 @@ def _compute_theme_match_score(
     stock_name: str,
     industry: str,
     date: str,
+    ai_concept: str = "",
 ) -> Dict[str, Any]:
-    """计算主线匹配分：优先 Embedding，降级关键词。
+    """计算主线匹配分：优先 AI 概念标签 Embedding，降级 Tushare 行业 Embedding，再降级关键词。
 
     Embedding 输入:
-      - 股票描述: f"{stock_name} {industry}"
+      - 股票描述: f"{stock_name} {ai_concept}" (优先) 或 f"{stock_name} {industry}" (降级)
       - 主线描述: 聚类 name + core_logic 拼接
     """
     clusters = _get_theme_clusters(date)
@@ -387,11 +482,13 @@ def _compute_theme_match_score(
             "similarity": 0,
             "matched_theme": None,
             "method": "none",
+            "ai_concept": ai_concept or None,
             "reason": "无主线聚类数据（请先运行 theme_radar.py）",
         }
 
-    # 尝试 Embedding
-    stock_desc = f"{stock_name} {industry}".strip()
+    # 构建股票描述：优先 AI 概念标签，降级 Tushare 行业
+    concept = ai_concept.strip() if ai_concept else industry
+    stock_desc = f"{stock_name} {concept}".strip()
     if not stock_desc:
         stock_desc = stock_name or "未知"
 
@@ -412,6 +509,7 @@ def _compute_theme_match_score(
             "similarity": 0,
             "matched_theme": None,
             "method": "none",
+            "ai_concept": ai_concept or None,
             "reason": "当日无有效主线（仅防守阵地/噪音），得0分",
         }
 
@@ -435,6 +533,7 @@ def _compute_theme_match_score(
                 "similarity": round(best_sim, 2),
                 "matched_theme": best_theme,
                 "method": "embedding",
+                "ai_concept": ai_concept or None,
                 "reason": f"Embedding匹配主线'{best_theme}'(相似度={best_sim:.2f}≥0.75)，得30分",
             }
         else:
@@ -443,11 +542,12 @@ def _compute_theme_match_score(
                 "similarity": round(best_sim, 2),
                 "matched_theme": best_theme,
                 "method": "embedding",
+                "ai_concept": ai_concept or None,
                 "reason": f"Embedding相似度{best_sim:.2f}<0.75，未达主线匹配阈值，得0分",
             }
 
     # Embedding 不可用 → 关键词降级
-    return _keyword_match_stock_to_theme(stock_name, industry, clusters)
+    return _keyword_match_stock_to_theme(stock_name, industry, clusters, ai_concept)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -460,15 +560,17 @@ def compute_macro_score(
     industry: str,
     date: str,
     market_cap_df: pd.DataFrame = None,
+    ai_concept: str = "",
 ) -> Dict[str, Any]:
     """计算单只股票的宏观三维得分。
 
     Args:
         ts_code: 股票代码
         stock_name: 股票名称
-        industry: 行业
+        industry: Tushare 行业（仅作兜底）
         date: 目标日期 "YYYYMMDD"
         market_cap_df: 预加载的市值 DataFrame（批量模式下复用）
+        ai_concept: AI 概念标签（优先级高于 industry，用于主线匹配）
 
     Returns:
         {
@@ -488,7 +590,7 @@ def compute_macro_score(
     style = _compute_style_match_score(ts_code, date, market_cap_df)
 
     # 4c: 主线匹配
-    theme = _compute_theme_match_score(stock_name, industry, date)
+    theme = _compute_theme_match_score(stock_name, industry, date, ai_concept)
 
     total = traffic["score"] + style["score"] + theme["score"]
 
@@ -522,14 +624,23 @@ def batch_compute_macro(
     else:
         print("  [MACRO] ⚠ 市值数据获取失败，风格匹配将降级")
 
+    # AI 概念标注（批量一次调用，替代 Tushare 静态行业）
+    print("  [MACRO] AI 概念标注...")
+    concept_map = _batch_ai_concept_label(signals, date)
+    if concept_map:
+        print(f"  [MACRO] AI 概念标注完成: {len(concept_map)}/{len(signals)} 只")
+    else:
+        print("  [MACRO] ⚠ AI 概念标注失败，降级使用 Tushare 行业")
+
     results = {}
     for sig in signals:
         code = sig.get("ts_code", "")
         name = sig.get("name", "")
         industry = sig.get("industry", "")
+        ai_concept = concept_map.get(code, "")
         if not code:
             continue
-        results[code] = compute_macro_score(code, name, industry, date, market_cap_df)
+        results[code] = compute_macro_score(code, name, industry, date, market_cap_df, ai_concept)
 
     return results
 
