@@ -372,6 +372,11 @@ def generate_ai_evaluation(
         atr_pct_aggressive = (close_price - atr_stop_aggressive) / close_price * 100
         atr_hint = f"2.5×ATR止损={atr_stop_conservative:.2f}(-{atr_pct_conservative:.1f}%) | 1.5×ATR止损={atr_stop_aggressive:.2f}(-{atr_pct_aggressive:.1f}%)"
 
+    # ── 20cm 股票反幻觉提示（涨幅5%~18%但非涨停，AI容易误判） ──
+    limit_warning = ""
+    if is_20cm and not is_limit_up and pct_chg >= 5:
+        limit_warning = f"\n⚠️ 重要：该股为{limit_pct}%涨跌幅限制，今日涨幅{pct_chg:.1f}%仅为大阳线，绝非涨停板。禁止使用\"涨停\"\"封板\"\"打板\"等词汇。\n"
+
     # ── 预计算：追高风险评级 ──
     chase_risk = ""
     if is_limit_up:
@@ -554,7 +559,7 @@ def generate_ai_evaluation(
 股票: {name}
 行业: {industry or '未知'} | 策略: {strategy or '未分类'}
 今日: {'涨停' if is_limit_up else '大阳线' if is_big_yang else '正常波动'}，涨幅 {pct_chg:.2f}%，收盘 {close_price:.2f}  (注: 该股为{limit_pct}%涨跌幅限制)
-
+{limit_warning}
 ═ 均线位置 ═
 {ma_info}
 → 盘面语言: {ma_narrative}
