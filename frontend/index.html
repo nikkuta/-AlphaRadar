@@ -1381,10 +1381,46 @@ function renderModalTradePlan(signal) {
         { label: '盈亏比', value: plan?.risk_reward_ratio, unit: '', color: 'text-violet-400' },
     ];
 
-    let html = items.map(i => `<div class="flex justify-between py-0.5">
+    let html = items.map(i => {
+        const v = i.value;
+        let displayVal;
+        if (v === undefined || v === null || v === '') {
+            displayVal = '—';
+        } else if (i.label === '入场价' && (v === 0 || v === '0')) {
+            displayVal = '涨停封板，等次日';
+        } else {
+            displayVal = v + (i.unit ? ' ' + i.unit : '');
+        }
+        return `<div class="flex justify-between py-0.5">
         <span class="text-slate-500">${i.label}</span>
-        <span class="font-mono font-bold ${i.color}">${i.value !== undefined && i.value !== null && i.value !== '' ? i.value : '—'}${i.unit ? ' ' + i.unit : ''}</span>
-    </div>`).join('');
+        <span class="font-mono font-bold ${i.color}">${displayVal}</span>
+    </div>`;
+    }).join('');
+
+    // 共振标识 + 大盘仓位
+    let scoring = null;
+    try { const raw = JSON.parse(signal.scoring_json || '{}'); scoring = raw.scoring_engine; } catch(e) {}
+    const resonance = scoring?.engine_states;
+    if (resonance) {
+        const strengthCls = resonance.resonance_strength === 'strong' ? 'text-amber-400' :
+                           (resonance.resonance_strength === 'weak' ? 'text-slate-400' : 'text-slate-600');
+        const strengthLabel = resonance.resonance_strength === 'strong' ? '强共振 Φ=1.15' :
+                             (resonance.resonance_strength === 'weak' ? '弱共振 Φ=1.08' : '');
+        // 从 scoring_json 读取 market_context 仓位
+        let mctx = null;
+        try { mctx = JSON.parse(signal.scoring_json || '{}').market_context; } catch(e) {}
+        const posPct = mctx?.position_limit || 33;
+        html = `<div class="flex justify-between text-[10px] mb-2">
+            <span class="text-slate-500">大盘仓位上限</span>
+            <span class="font-mono text-sky-400">${posPct}%</span>
+        </div>
+        ${strengthLabel ? `<div class="flex justify-between text-[10px] mb-2">
+            <span class="text-slate-500">共振状态</span>
+            <span class="font-mono ${strengthCls}">${strengthLabel}</span>
+        </div>` : ''}
+        <div class="border-t border-slate-700/30 pt-2 mb-2"></div>
+        ` + html;
+    }
 
     // 老兵点评
     if (plan?.trader_notes) {

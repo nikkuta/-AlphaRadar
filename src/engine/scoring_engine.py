@@ -46,9 +46,12 @@ W_MACRO = 0.3    # 宏观面权重: 风向
 W_SENT = 0.2     # 情绪面权重: 燃料
 
 # 共振触发条件
-RESONANCE_MACRO_THRESHOLD = 80   # 宏观分 ≥ 80
-RESONANCE_SENT_THRESHOLD = 80    # 情绪分 ≥ 80
-RESONANCE_MULTIPLIER = 1.15      # 共振加成 15%
+RESONANCE_MACRO_THRESHOLD = 80   # 宏观分 ≥ 80 → 强共振
+RESONANCE_SENT_THRESHOLD = 80    # 情绪分 ≥ 80 → 强共振
+RESONANCE_MULTIPLIER = 1.15      # 强共振加成 15%
+WEAK_RESONANCE_MACRO_THRESHOLD = 65  # 宏观分 ≥ 65 → 弱共振
+WEAK_RESONANCE_SENT_THRESHOLD = 65   # 情绪分 ≥ 65 → 弱共振
+WEAK_RESONANCE_MULTIPLIER = 1.08     # 弱共振加成 8%
 
 # API 限流
 RATE_LIMIT_SLEEP = 1.0           # 每只股票间隔（秒）—— 主要是 Agent D 摘要 API
@@ -184,8 +187,17 @@ def score_single_stock(
         sent_reason = sent_result["reason"]
 
     # ── 共振判定 ────────────────────────────────────────────
-    is_resonance = s_macro >= RESONANCE_MACRO_THRESHOLD and s_sent >= RESONANCE_SENT_THRESHOLD
-    phi = RESONANCE_MULTIPLIER if is_resonance else 1.0
+    is_strong_resonance = s_macro >= RESONANCE_MACRO_THRESHOLD and s_sent >= RESONANCE_SENT_THRESHOLD
+    is_weak_resonance = s_macro >= WEAK_RESONANCE_MACRO_THRESHOLD and s_sent >= WEAK_RESONANCE_SENT_THRESHOLD
+    if is_strong_resonance:
+        phi = RESONANCE_MULTIPLIER
+        resonance_tag = "强共振"
+    elif is_weak_resonance:
+        phi = WEAK_RESONANCE_MULTIPLIER
+        resonance_tag = "弱共振"
+    else:
+        phi = 1.0
+        resonance_tag = ""
 
     # ── 融合公式 ────────────────────────────────────────────
     raw_total = (W_TECH * s_tech + W_MACRO * s_macro + W_SENT * s_sent) * phi
@@ -259,9 +271,16 @@ def score_single_stock(
             "theme_name": theme_match.get("matched_theme", ""),
             "theme_similarity": theme_match.get("similarity", 0),
             "theme_score": theme_match.get("score", 0),
+            # 仓位上限 (V3.6: 注入 market_context 供前端消费)
+            "position_limit": (lambda c, a: 0 if c == "red" else {
+                ("green", "重拳出击"): 100, ("green", "高潮警报"): 0,
+                ("green", "防守主线"): 50, ("green", "持股防守"): 0,
+                ("yellow", "控仓游击"): 50, ("yellow", "冰点试错"): 33,
+                ("yellow", "全面防守"): 30,
+            }.get((c, a), 33))(traffic.get("climate", ""), traffic.get("action", "")),
         },
         "scoring_engine": {
-            "version": "3.0_Final",
+            "version": "3.6",
             "weights": {
                 "w_tech": W_TECH,
                 "w_macro": W_MACRO,
@@ -274,7 +293,8 @@ def score_single_stock(
                 "sentiment_score": s_sent,
             },
             "engine_states": {
-                "is_resonance_active": is_resonance,
+                "is_resonance_active": bool(is_strong_resonance or is_weak_resonance),
+                "resonance_strength": "strong" if is_strong_resonance else ("weak" if is_weak_resonance else "none"),
                 "resonance_multiplier": phi,
             },
             "theme_concept": theme_match.get("ai_concept", ""),
@@ -343,24 +363,42 @@ def generate_ai_evaluation(
     ma5 = signal_row.get("ma5", 0) or 0
     ma10 = signal_row.get("ma10", 0) or 0
     ma20 = signal_row.get("ma20", 0) or 0
+    ma60 = signal_row.get("ma60", 0) or 0
     pivot_low = signal_row.get("pivot_low", 0) or 0
     base_high = signal_row.get("base_high_resistance", 0) or 0
     atr20 = signal_row.get("atr_20", 0) or 0
     base_depth = signal_row.get("base_max_depth_pct", 0) or 0
     pct_chg = signal_row.get("pct_chg", 0) or 0
-    max_position = engine.get("macro_breakdown", [{}])[0].get("_max_position", 33) if engine.get("macro_breakdown") else 33
+
+    # ── 仓位上限 (严格对齐 V3.0 二级嵌套状态机) ──
+    market_ctx = result.get("market_context", {})
+    climate = market_ctx.get("traffic_light", "")
+    action = market_ctx.get("action", "")
+    _position_map = {
+        ("green", "重拳出击"): 100, ("green", "高潮警报"): 0,
+        ("green", "防守主线"): 50, ("green", "持股防守"): 0,
+        ("yellow", "控仓游击"): 50, ("yellow", "冰点试错"): 33,
+        ("yellow", "全面防守"): 30,
+    }
+    if climate == "red":
+        max_position = 0
+    else:
+        max_position = _position_map.get((climate, action), 33)
 
     # ── 预计算：MA 偏离度 ──
     ma_lines = []
     dist_ma5 = ((close_price - ma5) / ma5 * 100) if ma5 > 0 else 0
     dist_ma10 = ((close_price - ma10) / ma10 * 100) if ma10 > 0 else 0
     dist_ma20 = ((close_price - ma20) / ma20 * 100) if ma20 > 0 else 0
+    dist_ma60 = ((close_price - ma60) / ma60 * 100) if ma60 > 0 else 0
     if ma5 > 0:
         ma_lines.append(f"  MA5={ma5:.2f} (偏离{dist_ma5:+.1f}%)")
     if ma10 > 0:
         ma_lines.append(f"  MA10={ma10:.2f} (偏离{dist_ma10:+.1f}%)")
     if ma20 > 0:
         ma_lines.append(f"  MA20={ma20:.2f} (偏离{dist_ma20:+.1f}%)")
+    if ma60 > 0:
+        ma_lines.append(f"  MA60={ma60:.2f} (偏离{dist_ma60:+.1f}%)")
     ma_info = "\n".join(ma_lines) if ma_lines else "均线数据缺失"
 
     # ── 预计算：ATR 参考止损 ──
@@ -423,10 +461,8 @@ def generate_ai_evaluation(
     pivot_low_str = f"{pivot_low:.2f}" if pivot_low > 0 else "无"
 
     # ── 大盘上下文 ──────────────────────────────────────
-    market_ctx = result.get("market_context", {})
-    climate = market_ctx.get("traffic_light", "")
+    # (climate/action 已在仓位上限处提取，此处补提其余字段)
     momentum = market_ctx.get("momentum", "")
-    action = market_ctx.get("action", "")
     market_style = market_ctx.get("market_style", "")
     traffic_score = market_ctx.get("traffic_score", 0)
 
@@ -523,8 +559,10 @@ def generate_ai_evaluation(
 
     # ── 特征语义化：VCP 突破场景翻译 ──
     breakout_semantic = ""
-    if breakout_above and pct_chg >= 9.5:
+    if breakout_above and is_limit_up:
         breakout_semantic = "涨停突破基底 — 强势确认，但溢价较高，次日开板/回踩才是正常入场点"
+    elif breakout_above and pct_chg >= near_limit_pct:
+        breakout_semantic = f"接近涨停突破基底({limit_pct}%涨跌幅) — 强势确认但接近极限，溢价较高"
     elif breakout_above and base_depth > 0:
         breakout_semantic = f"放量突破{base_depth:.0f}日整理基底 — 结构上属于有效突破，但需次日确认不回落到基底内"
     elif breakout_above:
@@ -570,7 +608,7 @@ def generate_ai_evaluation(
 
 ═ 三维得分 ═
   技术面: {scores.get('tech_score',0)}/100  宏观面: {scores.get('macro_score',0)}/100  情绪面: {scores.get('sentiment_score',0)}/100
-  总分: {scores.get('total_score',0)}/100  |  共振: {"已触发 Φ=1.15" if states.get("is_resonance_active") else "未触发"}
+  总分: {scores.get('total_score',0)}/100  |  共振: {"强共振 Φ=1.15" if states.get("resonance_strength") == "strong" else ("弱共振 Φ=1.08" if states.get("resonance_strength") == "weak" else "未触发")}
 
 ═ 技术面加减分 ═
 {tech_detail}
@@ -614,7 +652,7 @@ def generate_ai_evaluation(
             {"role": "system", "content": "你是AlphaRadar AI投研助手。evaluation用专业分析师语气，trade_plan/trader_notes用老兵实战语气。只返回JSON，不要markdown包裹，不要任何额外解释。"},
             {"role": "user", "content": prompt},
         ],
-        "temperature": 0.5,
+        "temperature": 0.3,
         "max_tokens": 1024,
         "thinking": {"type": "disabled"},
     }).encode("utf-8")
@@ -726,7 +764,11 @@ def run_scoring_engine(date: str = None, dry_run: bool = False) -> List[Dict[str
                 results.append(result)
                 scored += 1
 
-                resonance_tag = " ★共振★" if result["scoring_engine"]["engine_states"]["is_resonance_active"] else ""
+                resonance_tag = ""
+                if result["scoring_engine"]["engine_states"]["resonance_strength"] == "strong":
+                    resonance_tag = " ★强共振★"
+                elif result["scoring_engine"]["engine_states"]["resonance_strength"] == "weak":
+                    resonance_tag = " ☆弱共振☆"
                 print(
                     f"  [{i}/{len(signals)}] ({pct}%) {ts_code} {name} "
                     f"总={scores['total_score']} "
@@ -758,11 +800,15 @@ def run_scoring_engine(date: str = None, dry_run: bool = False) -> List[Dict[str
             total_scores = [r["scoring_engine"]["scores"]["total_score"] for r in results]
             resonance_count = sum(
                 1 for r in results
-                if r["scoring_engine"]["engine_states"]["is_resonance_active"]
+                if r["scoring_engine"]["engine_states"]["resonance_strength"] != "none"
+            )
+            strong_count = sum(
+                1 for r in results
+                if r["scoring_engine"]["engine_states"]["resonance_strength"] == "strong"
             )
             print(f"  均分: {sum(total_scores)/len(total_scores):.1f}")
             print(f"  最高: {max(total_scores)} | 最低: {min(total_scores)}")
-            print(f"  共振: {resonance_count} 只触发共振加成")
+            print(f"  共振: {resonance_count} 只（强共振 {strong_count} / 弱共振 {resonance_count - strong_count}）")
             print(f"{'='*60}\n")
 
         return results
