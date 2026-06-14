@@ -692,13 +692,15 @@ Style Delta使用**双创50 vs 国证2000**代表成长vs小盘，但风格匹�
 ### 14.2 特征利用率分析
 
 **已利用特征**: 19/30+ = ~63%
-**计算但未使用的"孤儿特征"**: base_high_resistance, ema5, ema13, bias_ema5, bias_ema13, amplitude, is_doji, is_yang_doji （8个）
+**计算但未使用的"孤儿特征"**: ema5, ema13, bias_ema5, bias_ema13, amplitude, is_doji, is_yang_doji （7个，其中 ema/bias 为 V3.1 已废除但代码未清理的遗留字段）
 
 > ⚠️ 注：原始审计列入的 `rs_rating` 已移除。该字段为V3.0前旧字段，已被 `rs_strength`（`calculate_original_rs()` 计算，前端RS曲线展示）正式替代，属于正常的字段升级迁移，非缺陷。
 
-**🟡 问题37: base_high_resistance（60日最高阻力位）未参与打分**
+**🟡 问题37: base_high_resistance（60日最高阻力位）未参与数值打分**
 
-这是VCP特征中唯一未使用的维度。突破日收盘价与60日最高价的关系（是否有效突破阻力）是技术分析的核心判断——但当前系统中既没有"突破确认"加分，也没有"假突破"扣分。
+这是VCP特征中唯一未进入 tech_scorer 数值打分的维度。突破日收盘价与60日最高价的关系（是否有效突破阻力）是技术分析的核心判断——但当前系统的数值评分中没有"突破确认"加分或"假突破"扣分。
+
+> ⚠️ 订正：base_high_resistance 并非完全孤——scoring_engine.py L436 在读它用于 AI evaluation 的突破状态描述（breakout_status）。这里说"未使用"是指未参与 tech_scorer 的数值加减分，已从孤儿特征列表中移除。
 
 **建议**: 引入 `breakout_quality = (close - base_high) / ATR20`，正值为有效突破，负值为假突破。
 
@@ -1025,7 +1027,7 @@ def get_yesterday_count_250y(conn):
 
 | 编号 | 严重度 | 问题 | 位置 |
 |------|--------|------|------|
-| #10 | 🔴 | 关键词匹配时 `set.update(stock_name)` 逐字拆分 | macro_scorer.py L424 |
+| #10 | ✅ | 关键词匹配时 `set.update(stock_name)` 逐字拆分 — **已修复** | macro_scorer.py L424 |
 | #41 | 🔴 | Market Breadth pre_close缺失→静默降级→除权日宽度指标失真 | indicators.py L196 |
 | #47 | 🔴 | 冷启动首日count_yesterday=0→共振向上条件恒真→过度乐观 | market_radar.py L196 |
 
@@ -1072,7 +1074,7 @@ def get_yesterday_count_250y(conn):
 | 全部阈值硬编码 | 不适应市场结构变化 |
 | 情绪数据单点故障 | 飞书爬虫故障→20%打分维度失效 |
 | Style Delta与风格匹配口径不一致 | 市值方向用"成长vs小盘"剪刀差，但标签用全市场排名 |
-| 8个"孤儿特征"计算但不使用 | 浪费计算资源+丢失信号 |
+| 7个"孤儿特征"计算但不使用 | V3.1遗留ema/bias字段+十字星/振幅从未接入打分，轻微浪费 |
 | scan_market失败→全链路静默运行在过期数据上 | 前端看到"正常"结果但已过时 |
 | fina_indicator 883文件零引用 | 基本面维度完全缺失，"科技成长"名不副实 |
 | 飞书受保护条目无限增长 | 3年后6000+条永不清理 |
