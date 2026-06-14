@@ -1,4 +1,4 @@
-# AlphaRadar V3.4 — 新会话启动提示词
+# AlphaRadar V3.6 — 新会话启动提示词
 
 > 复制以下内容，新开对话时粘贴发送。
 
@@ -6,24 +6,26 @@
 
 ## 0. 必读文档（请先读完再回复"已就绪"）
 
-你面前是一个量化交易项目 AlphaRadar V3.4。在动手之前，请务必完整阅读以下两份 **Source of Truth**，所有操作必须以它们为准：
+你面前是一个量化交易项目 AlphaRadar V3.6。在动手之前，请务必完整阅读以下三份 **Source of Truth**，所有操作必须以它们为准：
 
 1. `docs/核心金融业务逻辑与量化算子白皮书.md` — 公式、参数、业务逻辑
 2. `docs/FEATURE_REGISTRY.md` — 模块地图、文件路径、表结构
+3. `docs/scientific_audit_V3.6.md` — 全系统科学审计（20章，3 Bug + 28 设计缺陷 + 10 架构缺陷）
 
-**未能完整阅读两份文件前，请勿开始编写代码。**
+**未能完整阅读这三份文件前，请勿开始编写代码。**
 
 ---
 
 ## 1. 硬性约束
 
 ### 1.1 文档刚性约束
-- 两份文档是唯一真相来源，任何代码修改必须同步更新文档。
-- 不存在第三份权威文档。不要引用已删除的 `indicators_spec.md`、`system_parameters_spec.md` 等过时文档。
+- 上述三份文档是唯一真相来源，任何代码修改必须同步更新文档。
+- 不存在其他权威文档。不要引用已删除的 `indicators_spec.md`、`system_parameters_spec.md` 等过时文档。
 
-### 1.2 开发阶段顺序
-- **数据库先行 → 后端先行**。在前端未搭建前，不进行前端相关开发。
-- 当前阶段：前端 Phase 1-3 已完成（单文件 index.html，三层架构 + Modal K 线），后端 AI 总评 + Agent D 摘要已接入 scoring_engine。
+### 1.2 开发阶段
+- 当前阶段：前端 Phase 3 已完成（单文件 index.html，三层架构 + Modal K 线）
+- 后端 AI 总评 + Embedding 语义匹配已接入 scoring_engine + macro_scorer
+- 技术面打分 V3.1 改造完成（Z_ext_20 动力学偏离度算子 + 涨停/光头阳线互斥）
 
 ### 1.3 RS 指标纯正性
 - 严格按通达信原始公式翻译：`RS1=CLOSE/INDEXC; RSS=SMA(RS1,20); RS=((RS1/RSS)-1)*10`
@@ -37,6 +39,23 @@
 - ~~白皮书 模块九~~ — 由模块十替代
 - ~~`rs_rating` 字段~~ — 已替换为 `rs_strength`
 
+### 1.5 Embedding 语义匹配（V3.6 新接入）
+- 主线匹配主路径：SiliconFlow `BAAI/bge-large-zh-v1.5` / 1024 维余弦 ≥0.75 → 30 分
+- 降级路径（Embedding 不可用时）：`_keyword_match_stock_to_theme()` 关键词子串匹配
+- 配置：`config/.env` 中 `EMBEDDING_API_KEY` + `EMBEDDING_BASE_URL` 独立于 DeepSeek Chat
+- 代码：`settings.py` L62-78 + `macro_scorer.py` `_call_embedding_api()` / `_compute_theme_match_score()`
+
+### 1.6 审计已知缺陷速查
+- 剩余 Bug（3 个）：#41 后复权 pre_close 缺失→静默降级 / #47 冷启动 count_yesterday=0→过度乐观
+- 参数类缺陷（阈值、权重）：**无回测框架前禁止调参**，先建回测再调
+- 已修复 Bug：#10 关键词逐字拆分（`set.update(string)` → `set.add(整词)` + `re.split` 拆词）
+
+### 1.7 审计已确认的业务决策
+- 私域数据源 99.9% 吹票、无唱空样本 → 情绪分析无需区分多空方向
+- 国证2000 ≈ 中证2000，两指数高度雷同 → Style Delta 使用国证2000 没问题
+- 当前 A 股 2-3 万亿成交额常态 → TOP100 聚类范围合理
+- "新主线发车" Prompt 条款为新兴主线兜底 → 霸榜标签 3 天门槛非硬断链
+
 ---
 
 ## 2. 运行环境
@@ -46,10 +65,9 @@
 | OS | Windows 11 (25H2) |
 | Shell | PowerShell（语句分隔用 `;`，**禁用** `&&`）|
 | Python | 3.12.10 |
-| 已安装包 | `python-dotenv` |
-| 待安装 | `pandas`、`tushare`、`supabase`、`DrissionPage`（按需 `pip install`）|
-| Git | `C:\Program Files\Git\bin\git.exe`|
-|| 项目根 | `d:\AlphaRadar_V1` |
+| 已安装包 | `python-dotenv`、`pandas`、`tushare`、`supabase`、`DrissionPage` |
+| Git | `C:\Program Files\Git\bin\git.exe` |
+| 项目根 | `d:\AlphaRadar_V1` |
 
 ---
 
@@ -70,6 +88,8 @@ Tushare API → CSV 缓存 (cache/daily/*.csv)
            scoring_engine.py (三维打分)
            market_radar.py   (红绿灯)
            theme_radar.py    (主线雷达)
+                    ↓
+           sync_to_supabase.py → Supabase → 前端
 ```
 
 ---
@@ -94,7 +114,18 @@ Tushare API → CSV 缓存 (cache/daily/*.csv)
 - **不写 README**，等项目稳定后再补
 - **V3.1 技术面打分改进**：废除 BIAS_EMA5，引入 Z_ext_20 动力学偏离度算子；涨停/光头阳线互斥；止损 2→2.5×ATR；长上影 <60%→<40%
 - **V3.2 结构化打分输出**：新增 theme_concept（AI概念标注）、macro_breakdown[] 和 sentiment_breakdown[] 结构化打分明细数组；前端三维打分明细统一为左项右分的排版格式
-- **V3.3 K线时间范围扩展至 250 天（约 1 年）**：前端 fetchKlineFromSupabase() 查询上限从 100 提升到 250；K线弹窗升级为全屏三Tab页（AI分析/小作文/交易计划）
-- **V3.4 飞书爬虫修复与统一**：`pull_feishu_messages.py` 修复 `REQUEST_TIMEOUT` 未定义导致无法运行的 Bug；`feishu_spider/main.py` 重构为走 `feishu_adapter` 链路（过滤+缓存+全量合并），周末/非交易日手动运行即等同于管线效果
-- **AI 总评（scoring_engine.generate_ai_evaluation）**：基于结构化打分结果调用 DeepSeek 生成 100-180 字投研评价，temperature=0.3。API 失败降级为公式化摘要
-- **Agent D（sentiment_summarizer）**：存储纯摘要到 signals.private_sentiment（不含"近5日捕捉到..."前缀），前端条件展示
+- **V3.3 K线时间范围扩展至 250 天（约 1 年）**：前端 fetchKlineFromSupabase() 查询上限从 100 提升到 250；K线弹窗升级为全屏三Tab页
+- **V3.4 飞书爬虫修复与统一**：`feishu_spider/main.py` 重构为走 `feishu_adapter` 链路
+- **AI 总评**：基于结构化打分调用 DeepSeek 生成投研评价，temperature=0.3，API 失败降级为公式化摘要
+
+---
+
+## 6. V3.4 → V3.6 关键变化
+
+| 维度 | V3.4 | V3.6 |
+|------|------|------|
+| 主线匹配 | 纯关键词 Jaccard（逐字拆分） | Embedding 1024维余弦 → 关键词降级 |
+| Embedding | 无 | SiliconFlow BAAI/bge-large-zh-v1.5 |
+| 审计覆盖 | 无 | 全系统科学审计，4.6→5.0/10 |
+| 技术面打分 | V3.1 Z_ext_20 | 不变 |
+| 数据管道 | 不变 | 不变 |
