@@ -77,6 +77,7 @@ TOKEN_EXPIRED_CODE = 99914014
 PAGE_SIZE = 50                 # 飞书 API 单页上限（硬限制）
 MAX_PAGES = 10                # 分页安全阀（50×10=500 条，覆盖一天消息量）
 PAGE_DELAY = 0.3              # 翻页间隔（秒），避免触发频率风控
+REQUEST_TIMEOUT = 15         # HTTP 请求超时（秒）
 
 _BJT = timezone(timedelta(hours=8))
 

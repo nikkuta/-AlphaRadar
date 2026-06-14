@@ -24,9 +24,6 @@
     <!-- ECharts CDN -->
     <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
 
-    <!-- TradingView Lightweight Charts CDN (专业K线图) -->
-    <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
-
     <!-- Supabase JS SDK CDN -->
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 
@@ -68,7 +65,9 @@
         .modal-panel::-webkit-scrollbar { width: 6px; }
         .modal-panel::-webkit-scrollbar-thumb { background: #475569; border-radius: 3px; }
         .chart-container { width: 100%; }
-        #tvStockChart { width: 100%; overflow: hidden; }
+        #tvStockChart { width: 100%; position: relative; overflow: hidden; }
+        .crosshair-line { position: absolute; top: 0; bottom: 0; width: 0;
+            border-left: 1px dashed #475569; pointer-events: none; z-index: 10; display: none; }
         @media (max-width: 640px) {
             .cockpit-chart { height: 160px; }
             #tvStockChart { height: 320px; }
@@ -1114,7 +1113,7 @@ function closeKlineModal() {
     document.querySelector('main').style.display = '';
     // 清除 hash（不触发 hashchange 的重复关闭）
     history.replaceState(null, '', window.location.pathname + window.location.search);
-    if (modalCharts.tvChart) { try { modalCharts.tvChart.remove(); } catch(e) {} }
+    if (modalCharts.tvChart) { try { modalCharts.tvChart.dispose(); } catch(e) {} }
     modalCharts = {};
 }
 
@@ -1128,125 +1127,112 @@ function switchTab(name) {
 // ESC 关闭
 window.addEventListener('keydown', e => { if (e.key === 'Escape') closeKlineModal(); });
 
-// ── 统一 K 线图渲染（TradingView Lightweight Charts）──────────
+// ── 统一 K 线图渲染（ECharts）──────────────────────────────
 function renderStockChart(kd, signalDate) {
     const container = document.getElementById('tvStockChart');
-    container.innerHTML = '';  // 清除"K线加载中..."占位
-    if (modalCharts.tvChart) { try { modalCharts.tvChart.remove(); } catch(e) {} }
+    container.innerHTML = '';
+    if (modalCharts.tvChart) { try { modalCharts.tvChart.dispose(); } catch(e) {} }
 
-    const chart = LightweightCharts.createChart(container, {
-        layout: {
-            background: { type: 'solid', color: '#0f172a' },
-            textColor: '#94a3b8',
-            fontSize: 10,
-        },
-        grid: {
-            vertLines: { color: '#1e293b' },
-            horzLines: { color: '#1e293b' },
-        },
-        crosshair: {
-            mode: LightweightCharts.CrosshairMode.Normal,
-            vertLine: { color: '#475569', width: 1, style: LightweightCharts.LineStyle.Dashed, labelVisible: false },
-            horzLine: { color: '#475569', width: 1, style: LightweightCharts.LineStyle.Dashed, labelVisible: false },
-        },
-        timeScale: {
-            borderColor: '#334155',
-            timeVisible: false,
-            rightOffset: 5,
-            barSpacing: 10,
-            minBarSpacing: 5,
-        },
-        rightPriceScale: {
-            borderVisible: false,
-            scaleMargins: { top: 0.05, bottom: 0.48 },
-            minimumWidth: 0,
-        },
-        handleScroll: { vertTouchDrag: false },
-    });
+    const dates = kd.dates.map(d => d.slice(0,4) + '-' + d.slice(4,6) + '-' + d.slice(6,8));
+    const ohlc = kd.klines.map(k => [k[0], k[1], k[2], k[3]]);  // [open, close, low, high]
+    const vols  = kd.volumes;
+    const rs    = kd.rsValues;
+
+    // 信号日标记
+    const sigDate = signalDate ? signalDate.slice(0,4)+'-'+signalDate.slice(4,6)+'-'+signalDate.slice(6,8) : null;
+    const sigIdx  = sigDate ? dates.indexOf(sigDate) : -1;
+
+    const chart = echarts.init(container, null, { renderer: 'canvas' });
     modalCharts.tvChart = chart;
 
-    // 主价格刻度：文字浮动叠加在K线区域，零占用横向空间
-    chart.priceScale('right').applyOptions({
-        entireTextOnly: true,
-        minimumWidth: 0,
+    const option = {
+        backgroundColor: '#0f172a',
+        textStyle: { color: '#94a3b8', fontSize: 10 },
+        grid: [
+            { left: 12, right: 12, top: 12,  height: '48%' },
+            { left: 12, right: 12, top: '57%', height: '17%' },
+            { left: 12, right: 12, top: '82%', height: '14%' },
+        ],
+        xAxis: [
+            { gridIndex: 0, type: 'category', data: dates, axisLine: { lineStyle: { color: '#334155' } },
+              axisLabel: { show: false }, axisTick: { show: false }, splitLine: { show: false } },
+            { gridIndex: 1, type: 'category', data: dates, axisLine: { lineStyle: { color: '#334155' } },
+              axisLabel: { show: false }, axisTick: { show: false }, splitLine: { show: false } },
+            { gridIndex: 2, type: 'category', data: dates, axisLine: { lineStyle: { color: '#334155' } },
+              axisLabel: { color: '#64748b', fontSize: 9 }, axisTick: { show: false } },
+        ],
+        yAxis: [
+            // K-line 价格轴：inside=true 标签内嵌左侧
+            { gridIndex: 0, type: 'value', scale: true, position: 'left',
+              splitLine: { lineStyle: { color: '#1e293b' } },
+              axisLabel: { inside: true, color: '#94a3b8', fontSize: 10,
+                formatter: v => v.toFixed(v >= 10 ? 1 : 2) },
+              axisLine: { show: false }, axisTick: { show: false } },
+            // 成交量轴（隐藏）
+            { gridIndex: 1, type: 'value', axisLabel: { show: false }, splitLine: { show: false },
+              axisLine: { show: false }, axisTick: { show: false } },
+            // RS 轴（隐藏）
+            { gridIndex: 2, type: 'value', axisLabel: { show: false }, splitLine: { show: false },
+              axisLine: { show: false }, axisTick: { show: false } },
+        ],
+        dataZoom: [
+            { type: 'inside', xAxisIndex: [0,1,2], start: 0, end: 100, minSpan: 10 },
+        ],
+        tooltip: { trigger: 'axis', show: false },
+        series: [
+            // K线
+            { name: 'K线', type: 'candlestick', xAxisIndex: 0, yAxisIndex: 0, data: ohlc,
+              itemStyle: { color: '#ef4444', color0: '#22c55e', borderColor: '#ef4444', borderColor0: '#22c55e' },
+              markPoint: sigIdx >= 0 ? { symbol: 'pin', symbolSize: 20,
+                  data: [{ name: '信号', coord: [sigIdx, ohlc[sigIdx][1]],
+                    itemStyle: { color: '#f59e0b' } }],
+                  label: { show: true, position: 'top', color: '#f59e0b', fontSize: 10, formatter: '信号' }
+              } : undefined },
+            // MA5
+            { name: 'MA5', type: 'line', xAxisIndex: 0, yAxisIndex: 0,
+              data: kd.ma5, lineStyle: { color: '#f59e0b', width: 1 }, symbol: 'none', silent: true },
+            // MA10
+            { name: 'MA10', type: 'line', xAxisIndex: 0, yAxisIndex: 0,
+              data: kd.ma10, lineStyle: { color: '#a78bfa', width: 1 }, symbol: 'none', silent: true },
+            // MA20
+            { name: 'MA20', type: 'line', xAxisIndex: 0, yAxisIndex: 0,
+              data: kd.ma20, lineStyle: { color: '#38bdf8', width: 1 }, symbol: 'none', silent: true },
+            // 成交量
+            { name: '成交量', type: 'bar', xAxisIndex: 1, yAxisIndex: 1, data: vols.map((v, i) => ({
+                value: v,
+                itemStyle: { color: ohlc[i][1] >= ohlc[i][0] ? '#ef444480' : '#22c55e80' }
+            })) },
+            // RS
+            { name: 'RS', type: 'line', xAxisIndex: 2, yAxisIndex: 2,
+              data: rs, lineStyle: { color: '#f472b6', width: 2 }, symbol: 'none',
+              markLine: { silent: true, symbol: 'none',
+                lineStyle: { color: '#64748b', type: 'solid', width: 1 },
+                data: [{ yAxis: 0, label: { show: false } }] } },
+        ],
+    };
+    chart.setOption(option);
+
+    // ── 纯 CSS 十字光标竖线 + Legend 联动 ──
+    let crossLine = container.querySelector('.crosshair-line');
+    if (!crossLine) { crossLine = document.createElement('div'); crossLine.className = 'crosshair-line'; container.appendChild(crossLine); }
+    chart.getZr().on('mousemove', function(e) {
+        crossLine.style.left = e.offsetX + 'px';
+        crossLine.style.display = 'block';
+        const pt = [e.offsetX, e.offsetY];
+        for (const gi of [0, 1, 2]) {
+            if (chart.containPixel({ gridIndex: gi }, pt)) {
+                const xv = chart.convertFromPixel({ gridIndex: gi }, pt)[0];
+                if (xv != null) { setLegend(Math.round(xv)); }
+                break;
+            }
+        }
+    });
+    chart.getZr().on('mouseout', function() {
+        crossLine.style.display = 'none';
+        setLegend(lastIdx);
     });
 
-    // ── 蜡烛图（红涨绿跌，A股配色）──────────────
-    const candleSeries = chart.addCandlestickSeries({
-        upColor: '#ef4444', downColor: '#22c55e',
-        borderUpColor: '#ef4444', borderDownColor: '#22c55e',
-        wickUpColor: '#ef4444', wickDownColor: '#22c55e',
-        lastValueVisible: false,
-        priceLineVisible: false,
-        priceFormat: { type: 'price', precision: 1, minMove: 0.1 },
-    });
-    const candleData = kd.dates.map((d, i) => ({
-        time: d.slice(0,4)+'-'+d.slice(4,6)+'-'+d.slice(6,8),
-        open: kd.klines[i][0], close: kd.klines[i][1],
-        low: kd.klines[i][2], high: kd.klines[i][3],
-    }));
-    candleSeries.setData(candleData);
-
-    // ── 均线 MA5 / MA10 / MA20 ──────────────────
-    function addMA(values, color) {
-        const s = chart.addLineSeries({ color, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
-        s.setData(values.map((v, i) => v != null ? { time: kd.dates[i].slice(0,4)+'-'+kd.dates[i].slice(4,6)+'-'+kd.dates[i].slice(6,8), value: v } : null).filter(Boolean));
-        return s;
-    }
-    const ma5Series  = addMA(kd.ma5,  '#f59e0b');
-    const ma10Series = addMA(kd.ma10, '#a78bfa');
-    const ma20Series = addMA(kd.ma20, '#38bdf8');
-
-    // ── 成交量柱状图 ────────────────────────────
-    const volSeries = chart.addHistogramSeries({
-        priceFormat: { type: 'volume' },
-        priceScaleId: 'vol',
-        lastValueVisible: false,
-        priceLineVisible: false,
-    });
-    chart.priceScale('vol').applyOptions({
-        scaleMargins: { top: 0.57, bottom: 0.25 },
-        visible: false,
-    });
-    volSeries.setData(kd.dates.map((d, i) => ({
-        time: d.slice(0,4)+'-'+d.slice(4,6)+'-'+d.slice(6,8),
-        value: kd.volumes[i],
-        color: kd.klines[i][1] >= kd.klines[i][0] ? '#ef444480' : '#22c55e80',
-    })));
-
-    // ── RS 相对强度（底部独立窗格）────────────
-    const rsSeries = chart.addLineSeries({
-        color: '#f472b6', lineWidth: 2,
-        priceLineVisible: false, lastValueVisible: false,
-        priceScaleId: 'rs',
-        crosshairMarkerVisible: true,
-        crosshairMarkerRadius: 3,
-    });
-    chart.priceScale('rs').applyOptions({
-        scaleMargins: { top: 0.82, bottom: 0 },
-        visible: false,
-    });
-    rsSeries.setData(kd.dates.map((d, i) =>
-        kd.rsValues[i] != null
-            ? { time: d.slice(0,4)+'-'+d.slice(4,6)+'-'+d.slice(6,8), value: kd.rsValues[i] }
-            : null
-    ).filter(Boolean));
-
-    // ── RS 零轴（虚线）────────────────────────
-    const rsZeroLine = chart.addLineSeries({
-        color: '#64748b', lineWidth: 1,
-        lineStyle: LightweightCharts.LineStyle.Dashed,
-        priceLineVisible: false, lastValueVisible: false,
-        priceScaleId: 'rs',
-        crosshairMarkerVisible: false,
-    });
-    const rsDates = kd.dates.filter((d, i) => kd.rsValues[i] != null);
-    rsZeroLine.setData([
-        { time: rsDates[0]?.slice(0,4)+'-'+rsDates[0]?.slice(4,6)+'-'+rsDates[0]?.slice(6,8), value: 0 },
-        { time: rsDates[rsDates.length-1]?.slice(0,4)+'-'+rsDates[rsDates.length-1]?.slice(4,6)+'-'+rsDates[rsDates.length-1]?.slice(6,8), value: 0 },
-    ]);
-
-    // ── Legend：默认显示最新日，十字光标跟随更新 ──
+    // ── Legend
     const legendEl1 = document.getElementById('tvLegendRow1');
     const legendEl2 = document.getElementById('tvLegendRow2');
     const lastIdx = kd.dates.length - 1;
@@ -1262,39 +1248,22 @@ function renderStockChart(kd, signalDate) {
         const closeCls = c[1] >= c[0] ? 'text-up' : 'text-down';
         const chgAmt = c[1] - prevClose;
         const amtStr = (chgAmt >= 0 ? '+' : '') + chgAmt.toFixed(2);
-        // 行1：日期 + 开高低收 + 涨跌额(涨跌幅)
         let row1 = `<span class="text-slate-500">${dateStr}</span>  `;
         row1 += `开 <span class="text-white">${c[0].toFixed(2)}</span>  `;
         row1 += `高 <span class="text-up">${c[3].toFixed(2)}</span>  `;
         row1 += `低 <span class="text-down">${c[2].toFixed(2)}</span>  `;
         row1 += `收 <span class="${closeCls}">${c[1].toFixed(2)}</span>`;
         row1 += ` <span class="${pctCls}">${amtStr} (${pctStr})</span>`;
-        // 行2：均线 + 成交量 + RS
         let row2 = '';
-        if (kd.ma5[idx] != null) row2 += `MA5 <span class="text-amber-400">${kd.ma5[idx].toFixed(2)}</span>  `;
+        if (kd.ma5[idx] != null)  row2 += `MA5 <span class="text-amber-400">${kd.ma5[idx].toFixed(2)}</span>  `;
         if (kd.ma10[idx] != null) row2 += `MA10 <span class="text-violet-400">${kd.ma10[idx].toFixed(2)}</span>  `;
         if (kd.ma20[idx] != null) row2 += `MA20 <span class="text-sky-400">${kd.ma20[idx].toFixed(2)}</span>`;
         if (kd.volumes[idx] != null) row2 += `  量 <span class="text-slate-400">${(kd.volumes[idx]/10000).toFixed(1)}万</span>`;
         if (kd.rsValues[idx] != null) row2 += `  RS <span class="text-pink-400">${kd.rsValues[idx].toFixed(2)}</span>`;
         return { row1, row2 };
     }
-
-    function setLegend(idx) {
-        const { row1, row2 } = fmtLegend(idx);
-        legendEl1.innerHTML = row1;
-        legendEl2.innerHTML = row2;
-    }
-
+    function setLegend(idx) { const { row1, row2 } = fmtLegend(idx); legendEl1.innerHTML = row1; legendEl2.innerHTML = row2; }
     setLegend(lastIdx);
-
-    chart.subscribeCrosshairMove(param => {
-        if (!param.time || !param.seriesData) { setLegend(lastIdx); return; }
-        const idx = kd.dates.findIndex(d => d.slice(0,4)+'-'+d.slice(4,6)+'-'+d.slice(6,8) === param.time);
-        if (idx >= 0) setLegend(idx); else setLegend(lastIdx);
-    });
-
-    // ── 自适应 ──────────────────────────────────
-    chart.timeScale().fitContent();
 }
 
 // ── Modal 打分明细 ──────────────────────────────────────

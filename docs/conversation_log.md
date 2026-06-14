@@ -4,6 +4,39 @@
 
 ---
 
+## 2026-06-13 — V3.3 K线时间范围扩展 + 弹窗三Tab页升级
+
+### 背景
+前端 K 线图仅展示最近 100 天（约 4 个月），用户希望看到更长周期的量价走势。同时 K 线详情页内容单一，缺少 AI 分析和小作文等辅助信息。
+
+### 改动清单
+- K 线查询上限从 100 提升到 250 天（约 1 年）：前端 `fetchKlineFromSupabase()` LIMIT 250
+- K 线弹窗从单图表升级为全屏三 Tab 页：🧠 AI分析 / 📝 小作文 / 📊 交易计划
+- `daily_indicators` 表查询范围对应扩大至 250 天
+- 回填脚本 `backfill_historical_indicators.py` 默认 LOOKBACK 从 100 改为 250
+
+### 关键决策
+- 250 天覆盖约 1 年交易数据，足够观察中期趋势和基底形态
+
+---
+
+## 2026-06-12 — V3.2 打分明细结构化 + AI 概念标注
+
+### 背景
+前端三维打分明细靠 `structural_reasons` 纯文本展示，缺乏结构化排版。Tushare 静态行业与 AI 聚类主题词汇体系不兼容，主线匹配率极低。
+
+### 改动清单
+- `scoring_json` 新增 `macro_breakdown[]`、`sentiment_breakdown[]` 结构化数组（每项 `{reason, points}`）
+- 新增 `theme_concept` 字段：批量 AI 概念标注（DeepSeek Chat），将 "中际旭创 通信设备" 转为 "中际旭创 光模块/CPO"
+- 前端三维打分明细统一为左项右分的排版格式
+- 主线匹配 Embedding 输入改用 AI 概念标签，语义匹配精度大幅提升
+
+### 关键决策
+- AI 概念标注为单次批量调用，无额外限流
+- embedding 降级链：DeepSeek Embedding (≥0.75 → 30分) → 关键词 Jaccard (≥0.5 → 30分) → Tushare 行业兜底
+
+---
+
 ## 2026-06-11 — 前端去 Mock 化 + 日期回看逻辑重构
 
 ### 背景
@@ -45,6 +78,25 @@
 - **前端唯一数据源**：Supabase（不再有 SQLite 直读、Mock 编造等任何降级路径）
 - **K 线查询容错**：`daily_indicators` 必须成功，`rs_daily` 可选（失败不影响 K 线渲染）
 - **日期降级链**：目标日无数据 → 最近交易日 → 完全无数据则 showError
+
+---
+
+## 2026-06-14 — V3.4 飞书爬虫 Bug 修复 + main.py 统一存储链路
+
+### 背景
+用户执行飞书爬虫时报 `NameError: name 'REQUEST_TIMEOUT' is not defined`，蜘蛛无法启动。
+修复后发现 `main.py` 直接调用 `fetch_latest_essays()` 绕过了 `feishu_adapter.py` 的系统消息过滤和缓存层，导致拉取 484 条中混入 182 条噪音。
+
+### 改动清单
+- `feishu_spider/feishu_service/pull_feishu_messages.py`：新增常量 `REQUEST_TIMEOUT = 15`（HTTP 请求超时秒数），修复 5 处引用缺失
+- `feishu_spider/main.py`：重构为纯飞书独立入口，改为调用 `src/crawlers/feishu_adapter.fetch_feishu_essays()`，走完整存储链路（过滤 + 日缓存 + 全量合并），与管线行为完全一致
+
+### 运行结果
+- 当日拉取 484 条原始消息 → 过滤 182 条噪音 → 302 条有效小作文
+- 全量新增 233 条（MD5 去重后合并至 `feishu_essays_all.json`）
+
+### 关键决策
+- 周末/非交易日手动运行 `feishu_spider/main.py` 即等同于管线效果，AI 助手的触发词为"跑一下飞书"或"拉一下飞书消息"
 
 ---
 

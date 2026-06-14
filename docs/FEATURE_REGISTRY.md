@@ -1,7 +1,7 @@
 # AlphaRadar V3.0 — 功能清单与模块地图
 
 > **用途**：AI 修改代码前必须先查阅此文档，确认功能已存在及对应文件位置，避免重复开发或误改。
-> **版本**: V3.3 | **更新**: 2026-06-13 — K线时间范围扩展至 250 天（约 1 年），打分明细结构化，K线弹窗升级全屏三Tab页
+> **版本**: V3.4 | **更新**: 2026-06-14 — 飞书爬虫 Bug 修复（REQUEST_TIMEOUT）、main.py 重构为走 adapter 统一存储链路、周末手动运行入口
 
 ---
 
@@ -317,6 +317,7 @@ python src/radar/theme_radar.py 20260610
 - 支持 text 和 post（富文本）两种消息类型解析
 - Token 自动刷新（refresh_token 30 天有效期）
 - 双重 JSON 解析（处理飞书富文本嵌套格式）
+- `REQUEST_TIMEOUT = 15` 秒 HTTP 超时保护（5 处请求统一使用）
 
 **前置条件**:
 - `feishu_spider/.env` 中配置 `FEISHU_APP_ID`、`FEISHU_APP_SECRET`、`TARGET_CHAT_ID`
@@ -327,6 +328,8 @@ python src/radar/theme_radar.py 20260610
 from feishu_service.pull_feishu_messages import fetch_latest_essays
 essays = fetch_latest_essays()  # 返回 [{"time": "YYYY-MM-DD HH:mm:ss", "content": "纯文本"}, ...]
 ```
+
+**注意**：`fetch_latest_essays()` 返回原始未过滤数据，生产环境应通过 `feishu_adapter.fetch_feishu_essays()` 调用以获得过滤+缓存。
 
 ### 7.2 飞书数据适配器
 **文件**: `src/crawlers/feishu_adapter.py`
@@ -340,7 +343,8 @@ essays = fetch_latest_essays()  # 返回 [{"time": "YYYY-MM-DD HH:mm:ss", "conte
 
 **用法**:
 ```bash
-python src/crawlers/feishu_adapter.py                  # 拉取今天的小作文
+python src/crawlers/feishu_adapter.py                  # 拉取今天的小作文（管线调用入口）
+python feishu_spider/main.py                           # 同上（周末/非交易日手动运行入口，行为完全一致）
 python src/crawlers/feishu_adapter.py 20260607         # 指定日期
 python src/crawlers/feishu_adapter.py --clear-cache    # 清除当日缓存后重新拉取
 ```
