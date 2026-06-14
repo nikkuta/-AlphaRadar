@@ -32,6 +32,7 @@ from core.db import get_connection
 from config.settings import (
     DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, DEEPSEEK_MODEL,
     DEEPSEEK_EMBEDDING_MODEL, CACHE_DIR,
+    EMBEDDING_API_KEY, EMBEDDING_BASE_URL,
 )
 
 # ── 常量 ──────────────────────────────────────────────────────────────────────
@@ -277,17 +278,22 @@ def _get_theme_clusters(date: str) -> List[Dict[str, Any]]:
 
 
 def _call_embedding_api(text: str) -> Optional[List[float]]:
-    """调用 DeepSeek Embedding API 获取文本向量。"""
+    """调用 Embedding API 获取文本向量。
+    
+    优先使用 EMBEDDING_API_KEY / EMBEDDING_BASE_URL（可指向硅基流动等第三方），
+    未单独配置时复用 DeepSeek 的 Key 和 URL。
+    """
     import urllib.request
     import urllib.error
 
-    if not DEEPSEEK_API_KEY or not DEEPSEEK_EMBEDDING_MODEL:
+    api_key = EMBEDDING_API_KEY or DEEPSEEK_API_KEY
+    if not api_key or not DEEPSEEK_EMBEDDING_MODEL:
         return None
 
-    url = f"{DEEPSEEK_BASE_URL}/v1/embeddings"
+    url = f"{EMBEDDING_BASE_URL}/v1/embeddings"
     headers = {
         "Content-Type": "application/json",
-        "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
+        "Authorization": f"Bearer {api_key}",
     }
     payload = json.dumps({
         "model": DEEPSEEK_EMBEDDING_MODEL,

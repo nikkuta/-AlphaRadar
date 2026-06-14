@@ -68,8 +68,15 @@ DEEPSEEK_MODEL: str = os.getenv("DEEPSEEK_MODEL", "deepseek-chat").strip()
 
 # DeepSeek Embedding 模型 (主线匹配用，可选)
 # DeepSeek 官方暂未提供独立 embedding 模型，主线匹配会自动降级为关键词匹配。
-# 如需启用 embedding，在 .env 中填入实际可用的模型名（如通过第三方代理）。
+# 如需启用 embedding，在 .env 中填入实际可用的模型名（如硅基流动的 BAAI/bge-large-zh-v1.5）。
 DEEPSEEK_EMBEDDING_MODEL: str = os.getenv("DEEPSEEK_EMBEDDING_MODEL", "").strip()
+
+# Embedding 专用 API 配置（独立于 DeepSeek Chat，可指向第三方 embedding 服务）
+# 默认复用 DeepSeek 的 Key 和 URL，接入硅基流动等第三方服务时单独配置。
+EMBEDDING_API_KEY: str = os.getenv("EMBEDDING_API_KEY", DEEPSEEK_API_KEY).strip()
+EMBEDDING_BASE_URL: str = os.getenv(
+    "EMBEDDING_BASE_URL", DEEPSEEK_BASE_URL
+).strip()
 
 # Supabase 云数据库配置（阶段三：数据同步 + 前端读取）
 SUPABASE_URL: str = os.getenv("SUPABASE_URL", "").strip()
