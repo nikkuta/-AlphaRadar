@@ -1149,9 +1149,9 @@ function renderStockChart(kd, signalDate) {
         backgroundColor: '#0f172a',
         textStyle: { color: '#94a3b8', fontSize: 10 },
         grid: [
-            { left: 12, right: 12, top: 12,  height: '48%' },
-            { left: 12, right: 12, top: '57%', height: '17%' },
-            { left: 12, right: 12, top: '82%', height: '14%' },
+            { left: 12, right: 12, top: 12,  height: '42%' },
+            { left: 12, right: 12, top: '49%', height: '14%' },
+            { left: 12, right: 12, top: '65%', bottom: 16 },
         ],
         xAxis: [
             { gridIndex: 0, type: 'category', data: dates, axisLine: { lineStyle: { color: '#334155' } },
@@ -1159,7 +1159,7 @@ function renderStockChart(kd, signalDate) {
             { gridIndex: 1, type: 'category', data: dates, axisLine: { lineStyle: { color: '#334155' } },
               axisLabel: { show: false }, axisTick: { show: false }, splitLine: { show: false } },
             { gridIndex: 2, type: 'category', data: dates, axisLine: { lineStyle: { color: '#334155' } },
-              axisLabel: { color: '#64748b', fontSize: 9 }, axisTick: { show: false } },
+              axisLabel: { color: '#64748b', fontSize: 9, rotate: 0, margin: 2 }, axisTick: { show: false } },
         ],
         yAxis: [
             // K-line 价格轴：inside=true 标签内嵌左侧
@@ -1367,22 +1367,34 @@ function renderModalTradePlan(signal) {
     let plan = null;
     try { plan = JSON.parse(signal.trade_plan || '{}'); } catch(e) {}
 
+    const hasPlan = plan && Object.keys(plan).length > 0;
+    if (!hasPlan) {
+        document.getElementById('modalTradePlan').innerHTML = '<p class="text-slate-500">交易计划待生成（需运行 scoring_engine）</p>';
+        return;
+    }
+
     const items = [
         { label: '入场价', value: plan?.entry_price, unit: '元', color: 'text-sky-400' },
         { label: '止损价', value: plan?.stop_loss, unit: '元', color: 'text-red-400' },
         { label: '目标价', value: plan?.target_price, unit: '元', color: 'text-emerald-400' },
         { label: '仓位', value: plan?.position_pct, unit: '%', color: 'text-amber-400' },
-        { label: '风险收益比', value: plan?.risk_reward_ratio, unit: '', color: 'text-violet-400' },
+        { label: '盈亏比', value: plan?.risk_reward_ratio, unit: '', color: 'text-violet-400' },
     ];
 
-    const hasPlan = plan && Object.keys(plan).length > 0;
+    let html = items.map(i => `<div class="flex justify-between py-0.5">
+        <span class="text-slate-500">${i.label}</span>
+        <span class="font-mono font-bold ${i.color}">${i.value !== undefined && i.value !== null && i.value !== '' ? i.value : '—'}${i.unit ? ' ' + i.unit : ''}</span>
+    </div>`).join('');
 
-    document.getElementById('modalTradePlan').innerHTML = hasPlan
-        ? items.map(i => `<div class="flex justify-between">
-            <span class="text-slate-500">${i.label}</span>
-            <span class="font-mono font-bold ${i.color}">${i.value ?? '—'}${i.unit ? ' ' + i.unit : ''}</span>
-        </div>`).join('')
-        : '<p class="text-slate-500">交易计划待生成（需运行 scoring_engine）</p>';
+    // 老兵点评
+    if (plan?.trader_notes) {
+        html += `<div class="mt-3 pt-3 border-t border-slate-700/50">
+            <p class="text-[11px] text-amber-400/80 mb-1">老兵点评</p>
+            <p class="text-[11px] text-slate-300 leading-relaxed">${plan.trader_notes}</p>
+        </div>`;
+    }
+
+    document.getElementById('modalTradePlan').innerHTML = html;
 }
 
 // ── 小作文渲染：AI 摘要 + 原文列表 ─────────────────────
@@ -1555,10 +1567,9 @@ window.addEventListener('resize', () => {
     _resizeTimer = setTimeout(() => {
         if (chartCount250yInstance) chartCount250yInstance.resize();
         if (chartWidth50Instance) chartWidth50Instance.resize();
-        // TradingView Lightweight Charts resize
+        // ECharts K-line 图表 resize
         if (modalCharts.tvChart) {
-            const el = document.getElementById('tvStockChart');
-            if (el) modalCharts.tvChart.applyOptions({ width: el.offsetWidth, height: el.offsetHeight });
+            modalCharts.tvChart.resize();
         }
     }, 150);
 });

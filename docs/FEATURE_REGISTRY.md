@@ -1,7 +1,7 @@
 # AlphaRadar V3.0 — 功能清单与模块地图
 
 > **用途**：AI 修改代码前必须先查阅此文档，确认功能已存在及对应文件位置，避免重复开发或误改。
-> **版本**: V3.4 | **更新**: 2026-06-14 — 飞书爬虫 Bug 修复（REQUEST_TIMEOUT）、main.py 重构为走 adapter 统一存储链路、周末手动运行入口
+> **版本**: V3.5 | **更新**: 2026-06-14 — 交易计划 Prompt 重构（主线/风格/情绪三独立区块、红绿灯V3.0对齐、涨跌幅感知、自我反思）；K线图移动端X轴修复
 
 ---
 
@@ -146,7 +146,17 @@ V3.0 中 Agent D **被降维为纯粹的信息降噪器**，不再参与打分�
 4. 调用 `generate_ai_evaluation()` 生成 LLM 投研评价（DeepSeek API，100-180 字）
 5. 写入 `signals.scoring_json`（V3.0 定型 JSON）+ `ai_reason` + `private_sentiment` 兼容字段
 
-**AI 总评函数**: `generate_ai_evaluation(signal_row, result)` — 基于结构化打分结果（三维分数/共振状态/A-B-C 加减分明细）调用 DeepSeek 生成投研风格评价，temperature=0.3。API 失败降级为公式化摘要。评价存入 `signals.ai_reason`，前端在 K 线详情页「AI 分析」Tab 中展示。
+**V3.5 交易计划 Prompt 重构**:
+
+| 改进项 | 说明 | 影响 |
+|--------|------|------|
+| **三独立数据区块** | 旧版"宏观 & 情绪"文本混排拆为「主线雷达」「市值风格」「私域情绪」三个 `═══` 独立区块 | LLM 注意力不再稀释，每个区块作为独立信号令牌被模型感知 |
+| **红绿灯 V3.0 对齐** | 大盘环境描述严格对齐 `market_radar.py` 二级嵌套状态机的 7 个场景（共振向上/高潮警报/动量转移/核心破位/局部抱团/冰点试错/全面退潮/绝对空头），仓位上限精确到% | 消除 Prompt 中"红=15%"等凭空编造的数字，与系统状态机完全一致 |
+| **特征语义化** | MA 偏离度转为"严重乖离MA10，K线悬空，短期回踩概率高"等老兵盘面语言；VCP 结构解读转为交易员用语 | AI 不再面对裸数字，直接获得盘面语义上下文 |
+| **自我反思（少数派报告）** | AI 在输出 trade_plan 前内置角色扮演风险审计员，自主寻找 3 个失败场景并纳入操盘考量 | 零架构成本，纯 Prompt 内化，抑制 AI 过度乐观偏差 |
+| **涨跌幅感知** | 追高风险评级和股票信息行区分 10cm/20cm 涨跌幅（688/300 开头为 20%），追高阈值由 `pct_chg>=9.5` 改为 `is_limit_up` 优先 + `near_limit_pct`（20cm→18%, 10cm→9.5%） | 杜绝"嘉元科技 +10.97%=涨停"类幻觉，20cm 股票不再被误判为封板 |
+
+**AI 总评函数**: `generate_ai_evaluation(signal_row, result)` — 基于结构化打分结果（三维分数/共振状态/A-B-C 加减分明细）调用 DeepSeek 生成投研风格评价，temperature=0.3。API 失败降级为公式化摘要。评价存入 `signals.ai_reason`，前端在 K 线详情页「AI 分析」Tab 中展示。**同一调用同时产出 `trade_plan`（含 trader_notes 老兵实战点评），音色由 Prompt 中的角色扮演指令约束（evaluation=分析师语气，trade_plan=老兵语气）**。
 
 **V3.2 新增结构化字段**: `theme_concept`（AI 概念标注结果）、`macro_breakdown[]`（宏观打分明细，每个元素 `{reason, points}`）、`sentiment_breakdown[]`（情绪打分明细，格式同上）。前端三维打分明细统一为左项右分的排版格式。
 
@@ -439,6 +449,8 @@ python scripts/sync_to_supabase.py --check      # 检查差异
 > - **空窗日处理**：选中无数据日期时，`getNearestDate()` 自动 fallback 到最近一个有数据的交易日，页面顶部标注"数据来源: YYYYMMDD"
 > - **无数据提示**：管线从未运行过 → 直接提示"管线未运行 — 该日期无分析数据"，**不再编造 Mock 假数据**
 > **K 线图**：`fetchKlineFromSupabase()` 从 `daily_indicators` 表拉取最新 250 天（约 1 年）OHLCV + MA，`rs_daily` 查询可选（查询失败不影响 K 线展示）
+>
+> 🆕 **V3.5 移动端适配**：底部第三格 grid 改用 `bottom: 16` 像素硬性留白替代 `height: '14%'` 百分比（手机 320px 容器下原设计仅剩 12.8px 给 X 轴标签，现固定保留 16px）；resize handler 从 Lightweight Charts 的 `applyOptions()` API 修正为 ECharts 标准的 `resize()`。
 >
 > > ⚠️ **重要**：scan 每次只写**当天**一行/股到 `daily_indicators` / `rs_daily`。新环境首次 scan 后这两个表只有 1 天数据，需执行回填脚本补充历史。
 >
