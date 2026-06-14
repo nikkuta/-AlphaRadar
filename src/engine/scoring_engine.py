@@ -5,8 +5,10 @@ AlphaRadar V3.0 — 三维决策打分融合引擎
 核心公式:
   S_total = min(100, (0.5 × S_tech + 0.3 × S_macro + 0.2 × S_sent) × Φ)
 
-共振乘数:
-  Φ = 1.15 当 S_macro ≥ 80 且 S_sent ≥ 80, 否则 Φ = 1.0
+共振乘数 (V3.6 两级分级):
+  Φ = 1.15 (强共振) 当 S_macro ≥ 80 且 S_sent ≥ 80
+  Φ = 1.08 (弱共振) 当 S_macro ≥ 65 且 S_sent ≥ 65
+  否则 Φ = 1.0
 
 设计理念:
   A 股最暴利的股票往往是"图形好 + 逻辑硬 + 情绪热"三者共振。
@@ -704,7 +706,7 @@ def run_scoring_engine(date: str = None, dry_run: bool = False) -> List[Dict[str
     print(f"AlphaRadar V3.0 — 三维决策打分融合引擎")
     print(f"  日期: {date}")
     print(f"  权重: W_tech={W_TECH}, W_macro={W_MACRO}, W_sent={W_SENT}")
-    print(f"  共振: Φ={RESONANCE_MULTIPLIER} (触发条件: macro≥{RESONANCE_MACRO_THRESHOLD} & sent≥{RESONANCE_SENT_THRESHOLD})")
+    print(f"  共振: 强Φ={RESONANCE_MULTIPLIER} (macro≥{RESONANCE_MACRO_THRESHOLD}&sent≥{RESONANCE_SENT_THRESHOLD}), 弱Φ={WEAK_RESONANCE_MULTIPLIER} (macro≥{WEAK_RESONANCE_MACRO_THRESHOLD}&sent≥{WEAK_RESONANCE_SENT_THRESHOLD})")
     if dry_run:
         print(f"  [DRY RUN] 干跑模式，不写库")
     print(f"{'='*60}\n")

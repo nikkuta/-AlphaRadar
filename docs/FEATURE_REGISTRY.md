@@ -65,8 +65,16 @@ V3.0 将旧版单一 LLM 打分（`master_agent.py`）重构为 **确定性三�
 **融合公式**:
 \[S_{total} = \min(100, (0.5 \times S_{tech} + 0.3 \times S_{macro} + 0.2 \times S_{sent}) \times \Phi)\]
 
-**共振乘数**:
-\[\Phi = 1.15 \quad \text{当} \, S_{macro} \ge 80 \, \land \, S_{sent} \ge 80, \, \text{否则} \, \Phi = 1.0\]
+**共振乘数 (V3.6 两级分级)**:
+\[
+\Phi = \begin{cases}
+1.15, & S_{macro} \ge 80 \land S_{sent} \ge 80 \quad \text{(强共振)}\\
+1.08, & S_{macro} \ge 65 \land S_{sent} \ge 65 \quad \text{(弱共振)}\\
+1.0, & \text{否则}
+\end{cases}
+\]
+
+强共振触发条件设计意图："宏观环境极度友好"（绿灯+风格匹配+主线匹配）且"私域情绪极度狂热"（多篇独立吹票文同时发酵），进入"宏观-情绪正反馈"，用 15% 乘数加成。弱共振(双65×Φ=1.08)解决原版双80过严"从未触发"的问题，覆盖"环境尚可+情绪有苗头"的中性场景。
 
 **设计理念**: A 股最暴利的股票往往是"图形好 + 逻辑硬 + 情绪热"三者共振，用乘数效应将超级牛股排序拔高到最顶层。
 
@@ -173,7 +181,7 @@ V3.0 中 Agent D **被降维为纯粹的信息降噪器**，不再参与打分�
 
 **V3.2 新增结构化字段**: `theme_concept`（AI 概念标注结果）、`macro_breakdown[]`（宏观打分明细，每个元素 `{reason, points}`）、`sentiment_breakdown[]`（情绪打分明细，格式同上）。前端三维打分明细统一为左项右分的排版格式。
 
-**V3.2 定型 JSON 结构**（新增 macro_breakdown、sentiment_breakdown、theme_concept）:
+**V3.6 定型 JSON 结构**:
 ```json
 {
   "ts_code": "000823.SZ",
@@ -181,28 +189,48 @@ V3.0 中 Agent D **被降维为纯粹的信息降噪器**，不再参与打分�
   "trade_date": "20260610",
   "sentiment_summary": "PCB需求上修，谷歌/AWS供方",
   "ai_evaluation": "超声电子今日涨停封板，筹码结构极度干净(+15)...",
+  "trade_plan": {
+    "entry_price": 0,
+    "stop_loss": 12.80,
+    "target_price": 17.50,
+    "position_pct": 33,
+    "risk_reward_ratio": "1:2.5",
+    "trader_notes": "老铁，今天是封板..."
+  },
+  "market_context": {
+    "traffic_light": "yellow",
+    "traffic_score": 20,
+    "momentum": "局部抱团",
+    "action": "冰点试错",
+    "market_style": "中大市值",
+    "position_limit": 33
+  },
   "scoring_engine": {
-    "version": "3.2",
+    "version": "3.6",
     "weights": {"w_tech": 0.5, "w_macro": 0.3, "w_sent": 0.2},
     "scores": {"total_score": 78, "tech_score": 82, "macro_score": 65, "sentiment_score": 50},
-    "engine_states": {"is_resonance_active": false, "resonance_multiplier": 1.0},
+    "engine_states": {
+      "is_resonance_active": true,
+      "resonance_strength": "weak",
+      "resonance_multiplier": 1.08
+    },
     "structural_reasons": {"tech_reason": "...", "macro_reason": "...", "sentiment_reason": "..."},
     "theme_concept": "半导体材料与设备",
     "tech_breakdown": {
       "A_筹码与结构": {},
       "B_爆发与表态": {},
       "C_风险与阻尼": {},
-      "_bonus_items": [{"reason": "筹码极度干净(波动收敛比0.45<0.6,缩量4天)", "points": 15}],
-      "_penalty_items": [{"reason": "动力学超买(Z_ext_20=4.4>4.0,短期赶顶风险)", "points": -20}]
+      "_bonus_items": [{"reason": "筹码极度干净", "points": 15}],
+      "_penalty_items": [{"reason": "动力学超买", "points": -20}]
     },
     "macro_breakdown": [
-      {"reason": "大盘yellow灯", "points": 20},
+      {"reason": "大盘黄灯", "points": 20},
       {"reason": "个股市值大盘股匹配均衡风格", "points": 15},
       {"reason": "与【半导体材料与设备】相似度0.50", "points": 30}
     ],
     "sentiment_breakdown": [
       {"reason": "近5日捕捉到1篇独立私域提及", "points": 50},
-      {"reason": "光刻胶国产替代，日系供应链脆弱性凸显...", "points": 0}
+      {"reason": "光刻胶国产替代", "points": null}
     ]
   }
 }
