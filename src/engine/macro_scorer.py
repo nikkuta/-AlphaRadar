@@ -16,6 +16,7 @@ AlphaRadar V3.0 — 宏观三维打分模块
 
 import sys
 import json
+import re
 import time
 from pathlib import Path
 from typing import Dict, Any, List, Optional
@@ -427,12 +428,15 @@ def _keyword_match_stock_to_theme(
 
     stock_keywords = set()
     if stock_name:
-        stock_keywords.update(stock_name)
-    # 优先用 AI 概念标签做关键词匹配
+        stock_keywords.add(stock_name)
+    # 优先用 AI 概念标签做关键词匹配（按 /、,、空格等分隔符拆词，避免逐字匹配）
     if ai_concept:
-        stock_keywords.update(ai_concept)
+        for part in re.split(r'[/、,，\s]+', ai_concept):
+            part = part.strip()
+            if part:
+                stock_keywords.add(part)
     elif industry:
-        stock_keywords.update(industry)
+        stock_keywords.add(industry)
 
     best_similarity = 0.0
     best_cluster = None
