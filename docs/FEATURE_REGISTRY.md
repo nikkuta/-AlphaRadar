@@ -82,7 +82,7 @@ V3.0 将旧版单一 LLM 打分（`master_agent.py`）重构为 **确定性三�
 **文件**: `src/engine/tech_scorer.py` → `compute_tech_score()`
 
 零 LLM 依赖的纯确定性算法。基准分 50，逐条应用加减分规则，最终 clamp 到 [0, 100]。
-V3.1 引入 Z_ext_20 = (Close - MA20) / max(ATR20, 0.01) 动力学偏离度算子，替代旧版 BIAS_EMA5。
+V3.1 引入 Z_ext_20 = (Close - MA20) / max(ATR20, Close×2.5%) 动力学偏离度算子，替代旧版 BIAS_EMA5。分母采用 ATR20 与股价 2.5% 的较大值，防止 VCP 收敛末期 ATR 被压缩后 Z_ext_20 爆炸，误杀完美突破形态。
 
 **A. 筹码与结构（最高 +30）**:
 
@@ -116,7 +116,7 @@ V3.1 引入 Z_ext_20 = (Close - MA20) / max(ATR20, 0.01) 动力学偏离度算�
 | 子维度 | 满分 | 数据来源 | 说明 |
 |--------|------|----------|------|
 | 大盘红绿灯 | 40 | `market_macro_daily` 表 | GREEN→40, YELLOW→20, RED→0, 无数据兜底10 |
-| 风格匹配 | 30 | Tushare daily_basic 市值数据 | 市值百分位 × 当前风格方向，完美匹配→30，错配→0，均衡→15 |
+| 风格匹配 | 30 | Tushare daily_basic 市值数据 | 市值百分位 × 当前风格方向，大盘股(P_rank≥85%)完美匹配→30，中盘股(50-85%)中庸补偿→15，均衡→15，错配→0 |
 | 主线匹配 | 30 | `ai_radar_reports` 表 + DeepSeek Chat + Embedding | 批量AI概念标注(替代Tushare静态行业)后做Embedding余弦相似度≥0.75→30分，API不可用→关键词降级 |
 
 **主线匹配输入改进 (V3.1+)**: 旧版用 Tushare 静态行业（如"通信设备"）与 AI 聚类主题（如"北美 AI 光模块"）做 Embedding 匹配，两套词汇体系不兼容，匹配率极低。新版在评分前先对全部信号股做一次批量 AI 概念标注（`_batch_ai_concept_label`），将"中际旭创 通信设备"转为"中际旭创 光模块/CPO"，与聚类主题使用同一套市场炒作用语，大幅提升语义匹配精度。

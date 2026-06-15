@@ -64,7 +64,9 @@ def compute_tech_score(signal_row: Dict[str, Any]) -> Dict[str, Any]:
     atr20 = _f("atr_20")
 
     # ── V3.1 动力学偏离度算子 Z_ext_20 ────────────────────────────────
-    atr20_safe = max(atr20, 0.01)  # 防御性守卫，防止除零
+    # 动态波动率底线：取 ATR20 和 (股价×2.5%) 的最大值，防止 VCP 收敛
+    # 末期 ATR 被压缩后 Z_ext_20 爆炸，误杀完美突破形态
+    atr20_safe = max(atr20, close * 0.025) if close > 0 else max(atr20, 0.01)
     z_ext_20 = (close - ma20) / atr20_safe if ma20 > 0 else 0.0
 
     # ═════════════════════════════════════════════════════════════

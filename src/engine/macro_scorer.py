@@ -229,12 +229,18 @@ def _compute_style_match_score(
         if cap_label == "大盘股":
             score = 30
             reason = f"市场偏好大票风格，该股为大盘股(P_rank={p_rank:.1f}%)，完美匹配，得30分"
+        elif cap_label == "中盘股":
+            score = 15
+            reason = f"市场偏好大票风格，该股为中盘股(P_rank={p_rank:.1f}%)，中庸补偿，得15分"
         else:
             reason = f"市场偏好大票风格，该股为{cap_label}(P_rank={p_rank:.1f}%)，风格错配，得0分"
     elif style == "中小盘":
         if cap_label == "小盘股":
             score = 30
             reason = f"市场偏好小票风格，该股为小盘股(P_rank={p_rank:.1f}%)，完美匹配，得30分"
+        elif cap_label == "中盘股":
+            score = 15
+            reason = f"市场偏好小票风格，该股为中盘股(P_rank={p_rank:.1f}%)，中庸补偿，得15分"
         else:
             reason = f"市场偏好小票风格，该股为{cap_label}(P_rank={p_rank:.1f}%)，风格错配，得0分"
     else:
