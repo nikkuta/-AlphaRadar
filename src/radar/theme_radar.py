@@ -388,7 +388,7 @@ def call_ai_clustering(labeled_top100: list) -> dict:
             {"role": "user", "content": prompt},
         ],
         "temperature": 0.3,
-        "max_tokens": 1500,
+        "max_tokens": 3000,
         "thinking": {"type": "disabled"},
     }).encode("utf-8")
 
@@ -472,6 +472,14 @@ def run_theme_radar(trade_date: str = None, dry_run: bool = False):
             print(f"  [OK] AI 聚类完成")
             cluster_list = clusters.get("clusters", [])
             summary = clusters.get("market_summary", "")
+
+            # ── 校验 cluster_type 字段，防止 AI 输出不规范值导致前端展示异常 ──
+            VALID_CLUSTER_TYPES = frozenset(["今日绝对主线", "新主线发车", "防守阵地", "轮动/诱多噪音"])
+            for c in cluster_list:
+                ct = c.get("cluster_type", "")
+                if ct not in VALID_CLUSTER_TYPES:
+                    print(f"[WARNING] AI 返回不规范 cluster_type='{ct}'（集群：{c.get('cluster_name','?')}），降级为'轮动/诱多噪音'")
+                    c["cluster_type"] = "轮动/诱多噪音"
 
             # ── 用 labeled 数据补全每只股票的 pct_chg / close ──
             price_map = {s["ts_code"]: {"pct_chg": s["pct_chg"], "close": s["close"]} for s in labeled}

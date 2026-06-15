@@ -46,9 +46,9 @@
 - 代码：`settings.py` L62-78 + `macro_scorer.py` `_call_embedding_api()` / `_compute_theme_match_score()`
 
 ### 1.6 审计已知缺陷速查
-- 剩余 Bug（3 个）：#41 后复权 pre_close 缺失→静默降级 / #47 冷启动 count_yesterday=0→过度乐观
+- 剩余 Bug（0 个）：#47 已降级为 🟡 设计缺陷（冷启动边界场景，人工判断兜底）
 - 参数类缺陷（阈值、权重）：**无回测框架前禁止调参**，先建回测再调
-- 已修复 Bug：#10 关键词逐字拆分（`set.update(string)` → `set.add(整词)` + `re.split` 拆词）
+- 已修复 Bug：#10 关键词逐字拆分（`set.update(string)` → `set.add(整词)` + `re.split` 拆词）、#41 后复权 pre_close 缺失→加 WARNING 日志、#35 市值缓存加 mtime 校验（跨天不信任旧缓存）、#31 AI聚类 max_tokens 1500→3000（消除 JSON 截断风险）、#32 cluster_type 加白名单校验+降级（防止前端展示异常）
 
 ### 1.7 审计已确认的业务决策
 - 私域数据源 99.9% 吹票、无唱空样本 → 情绪分析无需区分多空方向

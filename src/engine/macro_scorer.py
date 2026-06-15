@@ -18,6 +18,7 @@ import sys
 import json
 import re
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 
@@ -105,7 +106,9 @@ def _fetch_market_cap(date: str) -> pd.DataFrame:
     if MARKET_CAP_CACHE_FILE.exists():
         df = pd.read_csv(MARKET_CAP_CACHE_FILE, dtype={"ts_code": str, "trade_date": str})
         if date in df["trade_date"].values:
-            return df[df["trade_date"] == date]
+            cache_mtime = MARKET_CAP_CACHE_FILE.stat().st_mtime
+            if datetime.fromtimestamp(cache_mtime).date() == datetime.now().date():
+                return df[df["trade_date"] == date]
 
     # 调用 Tushare
     try:

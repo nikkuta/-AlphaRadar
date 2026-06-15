@@ -242,6 +242,7 @@ def compute_market_breadth(df_list: list, date: str) -> dict:
             priced = close_series * adj_cum
         else:
             # 兜底：无 pre_close 时用原始收盘价
+            print(f"[WARNING] {ts_code} pre_close 列缺失，宽度计算降级使用原始价格，除权日数据可能失真")
             priced = close_series
 
         # width_50: 收盘 > SMA50 (= above_ma50)
