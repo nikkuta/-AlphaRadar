@@ -32,8 +32,11 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 # ── 引入 settings.py 中的全局配置 ──────────────────────────────────────────────
 _CONFIG_DIR = str(PROJECT_ROOT / "config")
+_SRC_DIR = str(PROJECT_ROOT / "src")
 if _CONFIG_DIR not in sys.path:
     sys.path.insert(0, _CONFIG_DIR)
+if _SRC_DIR not in sys.path:
+    sys.path.insert(0, _SRC_DIR)
 
 from settings import TUSHARE_TOKEN  # noqa: E402
 

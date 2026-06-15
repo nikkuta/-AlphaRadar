@@ -960,7 +960,7 @@ function applySignalFilter(signals) {
         return `<tbody class="signal-group">
             <tr class="signal-row border-b border-slate-700/30" id="${rowId}" onclick="toggleSignalDetail('${detailId}','${rowId}'); openKlineModal('${s.ts_code}')">
                 <td class="px-1.5 sm:px-3 py-2 font-mono text-slate-400 text-[10px] sm:text-xs">${(s.ts_code || '').replace('.SZ','').replace('.SH','')}</td>
-                <td class="px-1.5 sm:px-3 py-2 font-medium text-slate-200 whitespace-nowrap">${s.name} ${badges.join('')}</td>
+                <td class="px-1.5 sm:px-3 py-2 font-medium text-slate-200 whitespace-nowrap">${s.name}<span class="inline-flex gap-1 ml-1 align-middle">${badges.join('')}</span></td>
                 <td class="px-1.5 sm:px-3 py-2 text-slate-500 hidden sm:table-cell">${s.industry || '—'}</td>
                 <td class="px-1.5 sm:px-3 py-2 text-right font-mono ${pctCls} whitespace-nowrap">${pctSign}${(s.pct_chg || 0).toFixed(1)}%</td>
                 <td class="px-1 sm:px-3 py-2 text-center">
