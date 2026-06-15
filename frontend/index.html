@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>AlphaRadar V3.0 — A 股盘后复盘仪表盘</title>
+    <title>αRadar</title>
 
     <!-- Tailwind CSS CDN -->
     <script src="https://cdn.tailwindcss.com"></script>
@@ -134,13 +134,13 @@
 <!-- ═══════════════════════════════════════════════════════════ -->
 <section id="layer-cockpit" class="space-y-3 sm:space-y-4">
 
-    <!-- 1A. 驾驶舱：六大指数 + 大盘状态 + 风格 -->
+    <!-- 1A. 驾驶舱：六大指数 + 状态 -->
     <div class="glass-card rounded-xl p-3 sm:p-4" id="cockpitCard">
-        <!-- 上排：六大指数迷你卡 (3列手机 / 6列桌面) -->
+        <!-- 六大指数迷你卡 (3列手机 / 6列桌面) -->
         <div class="grid grid-cols-3 sm:grid-cols-6 gap-1.5 sm:gap-2 mb-2 sm:mb-3" id="cockpitIndices">
             <!-- JS 动态渲染 -->
         </div>
-        <!-- 下排：状态栏 -->
+        <!-- 状态栏 -->
         <div class="flex items-center gap-2 sm:gap-3 text-[10px] sm:text-xs flex-wrap" id="cockpitStatus">
             <!-- JS 动态渲染 -->
         </div>
@@ -149,7 +149,7 @@
         <!-- count_250y 趋势 -->
         <div class="glass-card rounded-xl p-3 sm:p-4">
             <div class="flex items-center justify-between mb-2">
-                <h3 class="text-xs sm:text-sm font-semibold text-slate-300">🔥 年度新高家数 <span class="text-slate-500 font-normal">count_250y</span></h3>
+                <h3 class="text-xs sm:text-sm font-semibold text-slate-300">🔥 年度新高家数</h3>
                 <span id="count250yToday" class="text-xs font-mono text-sky-400">--</span>
             </div>
             <div id="chartCount250y" class="w-full cockpit-chart"></div>
@@ -157,7 +157,7 @@
         <!-- width_50 趋势 -->
         <div class="glass-card rounded-xl p-3 sm:p-4">
             <div class="flex items-center justify-between mb-2">
-                <h3 class="text-xs sm:text-sm font-semibold text-slate-300">📊 中线宽度 <span class="text-slate-500 font-normal">width_50</span></h3>
+                <h3 class="text-xs sm:text-sm font-semibold text-slate-300">📊 50日均线以上占比</h3>
                 <span id="width50Today" class="text-xs font-mono text-sky-400">--</span>
             </div>
             <div id="chartWidth50" class="w-full cockpit-chart"></div>
@@ -260,7 +260,10 @@
             <!-- K 线图（全宽） -->
             <div class="glass-card rounded-lg p-2 sm:p-3">
                 <div class="flex items-center justify-between mb-1">
-                    <h3 class="text-xs text-slate-500">📈 K线 · 均线 · 量 · RS（近1年）</h3>
+                    <div class="flex items-center gap-2">
+                        <h3 class="text-xs text-slate-500">📈 K线 · 均线 · 量 · RS（近1年）</h3>
+                        <span id="tvDateLabel" class="text-[11px] text-slate-600 font-mono"></span>
+                    </div>
                 </div>
                 <div id="tvChartLegend" class="text-[11px] text-slate-300 font-mono mb-1 px-1 py-0.5 bg-slate-800/50 rounded">
                     <div id="tvLegendRow1"></div>
@@ -279,7 +282,7 @@
             <!-- Tab: AI分析 -->
             <div id="tab-ai" class="tab-content space-y-3">
                 <div class="glass-card rounded-lg p-3">
-                    <h3 class="text-xs text-sky-400 font-semibold mb-1.5 uppercase tracking-wider">AI 核心驱动逻辑</h3>
+                    <h3 class="text-xs text-sky-400 font-semibold mb-1.5 uppercase tracking-wider">三维综合分析</h3>
                     <p id="modalAiEval" class="text-xs text-slate-300 leading-relaxed">—</p>
                 </div>
                 <div class="glass-card rounded-lg p-3">
@@ -560,6 +563,13 @@ function renderCockpit(traffic, indices, style) {
     const iconMap = { green: '🟢', yellow: '🟡', red: '🔴' };
     const labelMap = { green: '绿灯', yellow: '黄灯', red: '红灯' };
 
+    const climateColorMap = {
+        green: 'bg-green-500/20 text-green-400 border-green-500/30',
+        yellow: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
+        red: 'bg-red-500/20 text-red-400 border-red-500/30',
+    };
+    const climateBadge = climateColorMap[climate] || climateColorMap.yellow;
+
     // ── 上排：六大指数迷你卡 ──
     const displayIndices = [
         { ts_code: '__CSI__',     name: '中证全指' },
@@ -600,13 +610,6 @@ function renderCockpit(traffic, indices, style) {
     const dirColor = dirColors[dir] || 'bg-slate-600 text-slate-300';
     const stableText = style.style_stable ? '稳定' : '⚡波动';
     const position = traffic.max_position_pct || 0;
-
-    const climateColorMap = {
-        green: 'bg-green-500/20 text-green-400 border-green-500/30',
-        yellow: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
-        red: 'bg-red-500/20 text-red-400 border-red-500/30',
-    };
-    const climateBadge = climateColorMap[climate] || climateColorMap.yellow;
 
     document.getElementById('cockpitStatus').innerHTML = `
         <span class="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-bold border ${climateBadge}">
@@ -863,12 +866,13 @@ function renderClusterCards(clusters, container) {
                 const amt = cls - prev;
                 const clr = pct >= 0 ? 'text-up' : 'text-down';
                 const sgn = pct >= 0 ? '+' : '';
-                chgHtml = `<span class="font-mono text-[11px] ${clr}">${sgn}${amt.toFixed(2)} (${sgn}${pct.toFixed(1)}%)</span>`;
+                chgHtml = `<span class="font-mono text-[11px] ${clr} shrink-0">${sgn}${amt.toFixed(2)} ${sgn}${pct.toFixed(1)}%</span>`;
             }
-            return `<div class="flex items-center justify-between text-xs">
-                <span class="text-slate-300">${s.name}</span>
+            return `<div class="flex items-center gap-1.5 text-xs">
+                <span class="text-slate-300 whitespace-nowrap inline-block w-12">${s.name}</span>
                 ${chgHtml}
-                <span class="flex gap-1">${tagsHtml}</span>
+                <span class="flex-1"></span>
+                <span class="flex gap-1 min-w-0 shrink">${tagsHtml}</span>
             </div>`;
         }).join('');
 
@@ -1248,8 +1252,7 @@ function renderStockChart(kd, signalDate) {
         const closeCls = c[1] >= c[0] ? 'text-up' : 'text-down';
         const chgAmt = c[1] - prevClose;
         const amtStr = (chgAmt >= 0 ? '+' : '') + chgAmt.toFixed(2);
-        let row1 = `<span class="text-slate-500">${dateStr}</span>  `;
-        row1 += `开 <span class="text-white">${c[0].toFixed(2)}</span>  `;
+        let row1 = `开 <span class="text-white">${c[0].toFixed(2)}</span>  `;
         row1 += `高 <span class="text-up">${c[3].toFixed(2)}</span>  `;
         row1 += `低 <span class="text-down">${c[2].toFixed(2)}</span>  `;
         row1 += `收 <span class="${closeCls}">${c[1].toFixed(2)}</span>`;
@@ -1262,7 +1265,12 @@ function renderStockChart(kd, signalDate) {
         if (kd.rsValues[idx] != null) row2 += `  RS <span class="text-pink-400">${kd.rsValues[idx].toFixed(2)}</span>`;
         return { row1, row2 };
     }
-    function setLegend(idx) { const { row1, row2 } = fmtLegend(idx); legendEl1.innerHTML = row1; legendEl2.innerHTML = row2; }
+    function setLegend(idx) {
+        const { row1, row2 } = fmtLegend(idx);
+        legendEl1.innerHTML = row1; legendEl2.innerHTML = row2;
+        const dateLabel = document.getElementById('tvDateLabel');
+        if (dateLabel) dateLabel.textContent = kd.dates[idx].slice(0,4) + '-' + kd.dates[idx].slice(4,6) + '-' + kd.dates[idx].slice(6,8);
+    }
     setLegend(lastIdx);
 }
 
