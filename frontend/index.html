@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>αRadar</title>
+    <title>AlphaRadar V3.0 — A 股盘后复盘仪表盘</title>
 
     <!-- Tailwind CSS CDN -->
     <script src="https://cdn.tailwindcss.com"></script>
@@ -127,21 +127,21 @@
     </div>
 </header>
 
-<main class="max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-4 sm:space-y-6">
+<main class="max-w-7xl mx-auto px-1.5 sm:px-6 py-4 sm:py-6 space-y-4 sm:space-y-6">
 
 <!-- ═══════════════════════════════════════════════════════════ -->
 <!-- 层 1：顶部驾驶舱 — 宏观全局                                -->
 <!-- ═══════════════════════════════════════════════════════════ -->
 <section id="layer-cockpit" class="space-y-3 sm:space-y-4">
 
-    <!-- 1A. 驾驶舱：六大指数 + 状态 -->
+    <!-- 1A. 驾驶舱：六大指数 + 大盘状态 + 风格 -->
     <div class="glass-card rounded-xl p-3 sm:p-4" id="cockpitCard">
-        <!-- 六大指数迷你卡 (3列手机 / 6列桌面) -->
+        <!-- 上排：六大指数迷你卡 (3列手机 / 6列桌面) -->
         <div class="grid grid-cols-3 sm:grid-cols-6 gap-1.5 sm:gap-2 mb-2 sm:mb-3" id="cockpitIndices">
             <!-- JS 动态渲染 -->
         </div>
-        <!-- 状态栏 -->
-        <div class="flex items-center gap-2 sm:gap-3 text-[10px] sm:text-xs flex-wrap" id="cockpitStatus">
+        <!-- 下排：状态栏 -->
+        <div class="flex items-center gap-1.5 sm:gap-2 text-[10px] sm:text-xs overflow-x-auto whitespace-nowrap" id="cockpitStatus">
             <!-- JS 动态渲染 -->
         </div>
     </div>
@@ -149,7 +149,7 @@
         <!-- count_250y 趋势 -->
         <div class="glass-card rounded-xl p-3 sm:p-4">
             <div class="flex items-center justify-between mb-2">
-                <h3 class="text-xs sm:text-sm font-semibold text-slate-300">🔥 年度新高家数</h3>
+                <h3 class="text-xs sm:text-sm font-semibold text-slate-300">🔥 年度新高家数 <span class="text-slate-500 font-normal">count_250y</span></h3>
                 <span id="count250yToday" class="text-xs font-mono text-sky-400">--</span>
             </div>
             <div id="chartCount250y" class="w-full cockpit-chart"></div>
@@ -157,7 +157,7 @@
         <!-- width_50 趋势 -->
         <div class="glass-card rounded-xl p-3 sm:p-4">
             <div class="flex items-center justify-between mb-2">
-                <h3 class="text-xs sm:text-sm font-semibold text-slate-300">📊 50日均线以上占比</h3>
+                <h3 class="text-xs sm:text-sm font-semibold text-slate-300">📊 中线宽度 <span class="text-slate-500 font-normal">width_50</span></h3>
                 <span id="width50Today" class="text-xs font-mono text-sky-400">--</span>
             </div>
             <div id="chartWidth50" class="w-full cockpit-chart"></div>
@@ -195,7 +195,7 @@
 <!-- ═══════════════════════════════════════════════════════════ -->
 <section id="layer-signals" class="space-y-3 sm:space-y-4">
     <div class="flex items-center justify-between flex-wrap gap-2">
-        <h2 class="text-sm sm:text-base font-bold text-slate-200">🎯 信号池 · 选股成果 <span id="signalCount" class="text-slate-500 font-normal text-xs"></span></h2>
+        <h2 class="text-sm sm:text-base font-bold text-slate-200">🎯 信号池 · 选股成果 <span id="signalCount" class="text-slate-500 font-normal text-xs"></span><span id="resonanceBadge" class="ml-2"></span></h2>
     </div>
     <!-- 筛选器 -->
     <div class="glass-card rounded-xl p-2 sm:p-3 flex flex-wrap items-center gap-2 sm:gap-3">
@@ -212,14 +212,14 @@
             <table class="w-full text-xs sm:text-sm">
                 <thead>
                     <tr class="text-slate-500 border-b border-slate-700/50">
-                        <th class="text-left px-2 sm:px-3 py-2 font-medium w-14">代码</th>
-                        <th class="text-left px-2 sm:px-3 py-2 font-medium">名称</th>
-                        <th class="text-left px-2 sm:px-3 py-2 font-medium hidden sm:table-cell">行业</th>
-                        <th class="text-right px-2 sm:px-3 py-2 font-medium">涨幅</th>
-                        <th class="text-center px-2 sm:px-3 py-2 font-medium">总分</th>
-                        <th class="text-center px-1 py-2 font-medium text-[10px] sm:text-xs">技术</th>
-                        <th class="text-center px-1 py-2 font-medium text-[10px] sm:text-xs">宏观</th>
-                        <th class="text-center px-1 py-2 font-medium text-[10px] sm:text-xs">情绪</th>
+                        <th class="text-left px-1.5 sm:px-3 py-2 font-medium w-11 sm:w-14">代码</th>
+                        <th class="text-left px-1.5 sm:px-3 py-2 font-medium">名称</th>
+                        <th class="text-left px-1.5 sm:px-3 py-2 font-medium hidden sm:table-cell">行业</th>
+                        <th class="text-right px-1.5 sm:px-3 py-2 font-medium">涨幅</th>
+                        <th class="text-center px-1 sm:px-3 py-2 font-medium">总分</th>
+                        <th class="text-center px-0.5 sm:px-1 py-2 font-medium text-[10px] sm:text-xs">技术</th>
+                        <th class="text-center px-0.5 sm:px-1 py-2 font-medium text-[10px] sm:text-xs">宏观</th>
+                        <th class="text-center px-0.5 sm:px-1 py-2 font-medium text-[10px] sm:text-xs">情绪</th>
                     </tr>
                 </thead>
                 <tbody id="signalTableBody">
@@ -260,10 +260,7 @@
             <!-- K 线图（全宽） -->
             <div class="glass-card rounded-lg p-2 sm:p-3">
                 <div class="flex items-center justify-between mb-1">
-                    <div class="flex items-center gap-2">
-                        <h3 class="text-xs text-slate-500">📈 K线 · 均线 · 量 · RS（近1年）</h3>
-                        <span id="tvDateLabel" class="text-[11px] text-slate-600 font-mono"></span>
-                    </div>
+                    <h3 class="text-xs text-slate-500">📈 K线 · 均线 · 量 · RS（近1年）</h3>
                 </div>
                 <div id="tvChartLegend" class="text-[11px] text-slate-300 font-mono mb-1 px-1 py-0.5 bg-slate-800/50 rounded">
                     <div id="tvLegendRow1"></div>
@@ -282,7 +279,7 @@
             <!-- Tab: AI分析 -->
             <div id="tab-ai" class="tab-content space-y-3">
                 <div class="glass-card rounded-lg p-3">
-                    <h3 class="text-xs text-sky-400 font-semibold mb-1.5 uppercase tracking-wider">三维综合分析</h3>
+                    <h3 class="text-xs text-sky-400 font-semibold mb-1.5 uppercase tracking-wider">AI 核心驱动逻辑</h3>
                     <p id="modalAiEval" class="text-xs text-slate-300 leading-relaxed">—</p>
                 </div>
                 <div class="glass-card rounded-lg p-3">
@@ -563,13 +560,6 @@ function renderCockpit(traffic, indices, style) {
     const iconMap = { green: '🟢', yellow: '🟡', red: '🔴' };
     const labelMap = { green: '绿灯', yellow: '黄灯', red: '红灯' };
 
-    const climateColorMap = {
-        green: 'bg-green-500/20 text-green-400 border-green-500/30',
-        yellow: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
-        red: 'bg-red-500/20 text-red-400 border-red-500/30',
-    };
-    const climateBadge = climateColorMap[climate] || climateColorMap.yellow;
-
     // ── 上排：六大指数迷你卡 ──
     const displayIndices = [
         { ts_code: '__CSI__',     name: '中证全指' },
@@ -611,20 +601,27 @@ function renderCockpit(traffic, indices, style) {
     const stableText = style.style_stable ? '稳定' : '⚡波动';
     const position = traffic.max_position_pct || 0;
 
+    const climateColorMap = {
+        green: 'bg-green-500/20 text-green-400 border-green-500/30',
+        yellow: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
+        red: 'bg-red-500/20 text-red-400 border-red-500/30',
+    };
+    const climateBadge = climateColorMap[climate] || climateColorMap.yellow;
+
     document.getElementById('cockpitStatus').innerHTML = `
-        <span class="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-bold border ${climateBadge}">
+        <span class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] sm:text-xs font-bold border shrink-0 ${climateBadge}">
             <span>${iconMap[climate] || '🟡'}</span>${labelMap[climate] || '黄灯'}
         </span>
-        <span class="text-slate-600 text-xs">|</span>
-        <span class="text-slate-200 text-xs font-medium">${traffic.momentum_state || '—'}</span>
-        <span class="text-slate-600 text-xs">|</span>
-        <span class="text-slate-300 text-xs">${traffic.action_instruction || '—'}</span>
-        <span class="text-slate-600 text-xs">|</span>
-        <span class="text-slate-400 text-xs">仓位</span>
-        <span class="font-mono font-bold text-sm text-white">${position}%</span>
-        <span class="text-slate-600 text-xs">|</span>
-        <span class="px-2 py-0.5 rounded-full text-xs font-semibold ${dirColor}">${dir}</span>
-        <span class="text-slate-300 text-xs font-medium">${stableText}</span>`;
+        <span class="text-slate-500 text-[10px]">·</span>
+        <span class="text-slate-200 text-[10px] sm:text-xs font-medium shrink-0">${traffic.momentum_state || '—'}</span>
+        <span class="text-slate-500 text-[10px]">·</span>
+        <span class="text-slate-300 text-[10px] sm:text-xs shrink-0">${traffic.action_instruction || '—'}</span>
+        <span class="text-slate-500 text-[10px]">·</span>
+        <span class="text-slate-400 text-[10px] sm:text-xs">仓位</span>
+        <span class="font-mono font-bold text-xs sm:text-sm text-white shrink-0">${position}%</span>
+        <span class="text-slate-500 text-[10px]">·</span>
+        <span class="px-1.5 py-0.5 rounded-full text-[10px] sm:text-xs font-semibold shrink-0 ${dirColor}">${dir}</span>
+        <span class="text-slate-300 text-[10px] sm:text-xs font-medium shrink-0">${stableText}</span>`;
 }
 
 // ── 1B. 核心指标趋势图 ──────────────────────────────────
@@ -866,13 +863,12 @@ function renderClusterCards(clusters, container) {
                 const amt = cls - prev;
                 const clr = pct >= 0 ? 'text-up' : 'text-down';
                 const sgn = pct >= 0 ? '+' : '';
-                chgHtml = `<span class="font-mono text-[11px] ${clr} shrink-0">${sgn}${amt.toFixed(2)} ${sgn}${pct.toFixed(1)}%</span>`;
+                chgHtml = `<span class="font-mono text-[11px] ${clr}">${sgn}${amt.toFixed(2)} (${sgn}${pct.toFixed(1)}%)</span>`;
             }
-            return `<div class="flex items-center gap-1.5 text-xs">
-                <span class="text-slate-300 whitespace-nowrap inline-block w-12">${s.name}</span>
+            return `<div class="flex items-center justify-between text-xs">
+                <span class="text-slate-300">${s.name}</span>
                 ${chgHtml}
-                <span class="flex-1"></span>
-                <span class="flex gap-1 min-w-0 shrink">${tagsHtml}</span>
+                <span class="flex gap-1">${tagsHtml}</span>
             </div>`;
         }).join('');
 
@@ -916,6 +912,21 @@ function applySignalFilter(signals) {
 
     countEl.textContent = `(${filtered.length} 条)`;
 
+    // 共振标识：扫描所有信号，显示强/弱共振状态
+    const badgeEl = document.getElementById('resonanceBadge');
+    let hasStrong = false, hasWeak = false;
+    filtered.forEach(s => {
+        try {
+            const st = JSON.parse(s.scoring_json || '{}').scoring_engine?.engine_states;
+            if (st?.resonance_strength === 'strong') hasStrong = true;
+            if (st?.resonance_strength === 'weak') hasWeak = true;
+        } catch(e) {}
+    });
+    const rBadges = [];
+    if (hasStrong) rBadges.push('<span class="text-[10px] bg-amber-500/20 text-amber-400 px-1.5 py-0.5 rounded-full font-semibold">⚡强共振 Φ=1.15</span>');
+    if (hasWeak) rBadges.push('<span class="text-[10px] bg-slate-500/20 text-slate-400 px-1.5 py-0.5 rounded-full font-semibold">🔗弱共振 Φ=1.08</span>');
+    badgeEl.innerHTML = rBadges.join(' ');
+
     if (filtered.length === 0) {
         tbody.innerHTML = '<tr><td colspan="8" class="text-center text-slate-500 py-8 text-xs">无匹配信号</td></tr>';
         return;
@@ -940,28 +951,28 @@ function applySignalFilter(signals) {
         else if (ts >= 40) heatClass = 'score-heat-1';
 
         const badges = [];
-        if (s.is_limit_up) badges.push('<span class="text-[10px] bg-red-500/20 text-red-400 px-1 rounded">涨停</span>');
-        if (s.is_big_yang && !s.is_limit_up) badges.push('<span class="text-[10px] bg-orange-500/20 text-orange-400 px-1 rounded">大阳</span>');
+        if (s.is_limit_up) badges.push('<span class="text-[9px] bg-red-500/20 text-red-400 px-1 rounded">涨停</span>');
+        if (s.is_big_yang && !s.is_limit_up) badges.push('<span class="text-[9px] bg-orange-500/20 text-orange-400 px-1 rounded">大阳</span>');
 
         const detailId = `detail-${i}`;
         const rowId = `row-${i}`;
 
         return `<tbody class="signal-group">
             <tr class="signal-row border-b border-slate-700/30" id="${rowId}" onclick="toggleSignalDetail('${detailId}','${rowId}'); openKlineModal('${s.ts_code}')">
-                <td class="px-2 sm:px-3 py-2 font-mono text-slate-400 text-[10px] sm:text-xs">${(s.ts_code || '').replace('.SZ','').replace('.SH','')}</td>
-                <td class="px-2 sm:px-3 py-2 font-medium text-slate-200">${s.name} ${badges.join('')}</td>
-                <td class="px-2 sm:px-3 py-2 text-slate-500 hidden sm:table-cell">${s.industry || '—'}</td>
-                <td class="px-2 sm:px-3 py-2 text-right font-mono ${pctCls}">${pctSign}${(s.pct_chg || 0).toFixed(1)}%</td>
-                <td class="px-2 sm:px-3 py-2 text-center">
-                    <div class="flex items-center gap-1.5 justify-center">
-                        <span class="font-mono font-bold text-sm ${ts >= 70 ? 'text-sky-300' : ts >= 50 ? 'text-slate-300' : 'text-slate-500'}">${ts}</span>
-                        ${isResonance ? '<span class="text-[10px] resonance-glow rounded px-1 bg-amber-500/20 text-amber-400">Φ</span>' : ''}
+                <td class="px-1.5 sm:px-3 py-2 font-mono text-slate-400 text-[10px] sm:text-xs">${(s.ts_code || '').replace('.SZ','').replace('.SH','')}</td>
+                <td class="px-1.5 sm:px-3 py-2 font-medium text-slate-200 whitespace-nowrap">${s.name} ${badges.join('')}</td>
+                <td class="px-1.5 sm:px-3 py-2 text-slate-500 hidden sm:table-cell">${s.industry || '—'}</td>
+                <td class="px-1.5 sm:px-3 py-2 text-right font-mono ${pctCls} whitespace-nowrap">${pctSign}${(s.pct_chg || 0).toFixed(1)}%</td>
+                <td class="px-1 sm:px-3 py-2 text-center">
+                    <div class="flex items-center gap-1 justify-center">
+                        <span class="font-mono font-bold text-xs sm:text-sm ${ts >= 70 ? 'text-sky-300' : ts >= 50 ? 'text-slate-300' : 'text-slate-500'}">${ts}</span>
+                        ${isResonance ? '<span class="text-[9px] resonance-glow rounded px-1 bg-amber-500/20 text-amber-400">Φ</span>' : ''}
                     </div>
                     <div class="w-full h-1 mt-0.5 rounded-full ${heatClass}"></div>
                 </td>
-                <td class="px-1 py-2 text-center font-mono text-[10px] sm:text-xs text-slate-400">${tech}</td>
-                <td class="px-1 py-2 text-center font-mono text-[10px] sm:text-xs text-slate-400">${macro}</td>
-                <td class="px-1 py-2 text-center font-mono text-[10px] sm:text-xs text-slate-400">${sent}</td>
+                <td class="px-0.5 sm:px-1 py-2 text-center font-mono text-[10px] sm:text-xs text-slate-400">${tech}</td>
+                <td class="px-0.5 sm:px-1 py-2 text-center font-mono text-[10px] sm:text-xs text-slate-400">${macro}</td>
+                <td class="px-0.5 sm:px-1 py-2 text-center font-mono text-[10px] sm:text-xs text-slate-400">${sent}</td>
             </tr>
             <tr id="${detailId}" class="expand-detail">
                 <td colspan="8" class="px-3 sm:px-4 py-0">
@@ -1252,7 +1263,8 @@ function renderStockChart(kd, signalDate) {
         const closeCls = c[1] >= c[0] ? 'text-up' : 'text-down';
         const chgAmt = c[1] - prevClose;
         const amtStr = (chgAmt >= 0 ? '+' : '') + chgAmt.toFixed(2);
-        let row1 = `开 <span class="text-white">${c[0].toFixed(2)}</span>  `;
+        let row1 = `<span class="text-slate-500">${dateStr}</span>  `;
+        row1 += `开 <span class="text-white">${c[0].toFixed(2)}</span>  `;
         row1 += `高 <span class="text-up">${c[3].toFixed(2)}</span>  `;
         row1 += `低 <span class="text-down">${c[2].toFixed(2)}</span>  `;
         row1 += `收 <span class="${closeCls}">${c[1].toFixed(2)}</span>`;
@@ -1265,12 +1277,7 @@ function renderStockChart(kd, signalDate) {
         if (kd.rsValues[idx] != null) row2 += `  RS <span class="text-pink-400">${kd.rsValues[idx].toFixed(2)}</span>`;
         return { row1, row2 };
     }
-    function setLegend(idx) {
-        const { row1, row2 } = fmtLegend(idx);
-        legendEl1.innerHTML = row1; legendEl2.innerHTML = row2;
-        const dateLabel = document.getElementById('tvDateLabel');
-        if (dateLabel) dateLabel.textContent = kd.dates[idx].slice(0,4) + '-' + kd.dates[idx].slice(4,6) + '-' + kd.dates[idx].slice(6,8);
-    }
+    function setLegend(idx) { const { row1, row2 } = fmtLegend(idx); legendEl1.innerHTML = row1; legendEl2.innerHTML = row2; }
     setLegend(lastIdx);
 }
 
