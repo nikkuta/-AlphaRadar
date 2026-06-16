@@ -169,7 +169,7 @@ def get_daily_data(
                     df.to_csv(cache_file, index=False, encoding="utf-8-sig")
                     time.sleep(TUSHARE_API_SLEEP)  # 限流: Tushare 积分越高频次越高
             except Exception as e:
-                pass  # 增量失败不阻塞，使用已有缓存数据
+                print(f"[WARN] {ts_code} 增量拉取失败 ({cache_max}→{end_date}): {e}")
 
         # 按日期范围过滤
         df = df[(df["trade_date"] >= start_date) & (df["trade_date"] <= end_date)]
