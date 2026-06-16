@@ -27,3 +27,7 @@ exports/
 _*.py
 _*.txt
 test*.txt
+*.png
+
+# Vercel 部署临时文件
+.vercel-tmp/

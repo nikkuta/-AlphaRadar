@@ -1102,8 +1102,26 @@ async function fetchKlineFromSupabase(tsCode) {
             .select('*').eq('ts_code', tsCode)
             .order('date', { ascending: true }).limit(250);
     } catch (e) {
-        console.warn('[AlphaRadar] daily_indicators 查询失败:', e.message);
+        console.warn('[AlphaRadar] daily_indicators 查询异常:', e.message);
         return null;
+    }
+
+    // 检测 Supabase 错误（冷启动/超时/RLS 等），data 可能为 null
+    if (indRes.error) {
+        console.warn('[AlphaRadar] daily_indicators 首查错误:', indRes.error.message || indRes.error, '→ 500ms 后重试');
+        await new Promise(r => setTimeout(r, 500));
+        try {
+            indRes = await sbClient.from('daily_indicators')
+                .select('*').eq('ts_code', tsCode)
+                .order('date', { ascending: true }).limit(250);
+        } catch (e2) {
+            console.warn('[AlphaRadar] daily_indicators 重试异常:', e2.message);
+            return null;
+        }
+        if (indRes.error) {
+            console.warn('[AlphaRadar] daily_indicators 重试仍失败:', indRes.error.message || indRes.error);
+            return null;
+        }
     }
 
     const indRows = indRes.data || [];
@@ -1118,9 +1136,13 @@ async function fetchKlineFromSupabase(tsCode) {
         const rsRes = await sbClient.from('rs_daily')
             .select('*').eq('ts_code', tsCode)
             .order('date', { ascending: true }).limit(250);
-        rsRows = rsRes.data || [];
+        if (!rsRes.error) {
+            rsRows = rsRes.data || [];
+        } else {
+            console.warn('[AlphaRadar] rs_daily 查询错误（K线仍可用）:', rsRes.error.message || rsRes.error);
+        }
     } catch (e) {
-        console.warn('[AlphaRadar] rs_daily 查询失败（K线仍可用）:', e.message);
+        console.warn('[AlphaRadar] rs_daily 查询异常（K线仍可用）:', e.message);
     }
 
     const dates = indRows.map(r => r.date);
@@ -1141,10 +1163,17 @@ async function fetchKlineFromSupabase(tsCode) {
 
 // ── Modal 打开 / 关闭 ───────────────────────────────────
 let modalCharts = {};
+let _openingKlineTs = null;  // 重入防护：记录正在打开的 ts_code
 
 async function openKlineModal(tsCode) {
+    // 重入防护：如果正在打开同一只股票，跳过（防止 hashchange 触发重复调用）
+    if (_openingKlineTs === tsCode) return;
+
     const signal = (allData?.signals || []).find(s => s.ts_code === tsCode);
-    if (!signal) return;
+    if (!signal) { _openingKlineTs = null; return; }
+
+    // 标记正在打开（后续异步操作会检查此标记，防止被覆盖）
+    _openingKlineTs = tsCode;
     const signalDate = document.getElementById('datePicker').value;  // 信号触发日
 
     // ── 静态内容立即填充（数据已在内存） ──
@@ -1181,18 +1210,31 @@ async function openKlineModal(tsCode) {
     switchTab('ai');
 
     // ── 隐藏仪表盘 + 全屏显示 + 更新 URL hash ──
+    // 关键：先显示 modal 再设置 hash，确保 hashchange 触发时 modal 已可见
     document.querySelector('main').style.display = 'none';
     document.body.classList.add('kline-open');
-    window.location.hash = '#kline=' + tsCode;
     document.getElementById('klineModal').classList.remove('hidden');
     document.body.style.overflow = 'hidden';
+    // 在 modal 显示后再设 hash（避免 hashchange 在 modal 隐藏时触发重复 openKlineModal）
+    if (window.location.hash !== '#kline=' + tsCode) {
+        window.location.hash = '#kline=' + tsCode;
+    }
     const container = document.getElementById('tvStockChart');
     container.innerHTML = '<div class="flex items-center justify-center h-64"><div class="animate-pulse text-slate-500 text-sm">K线加载中...</div></div>';
     document.getElementById('tvLegendRow1').textContent = '';
     document.getElementById('tvLegendRow2').textContent = '';
 
     // ── 异步加载 K 线数据 ──
-    let kd = await fetchKlineFromSupabase(tsCode);
+    let kd = null;
+    try {
+        kd = await fetchKlineFromSupabase(tsCode);
+    } catch (e) {
+        console.warn('[AlphaRadar] fetchKlineFromSupabase 异常:', e.message);
+    }
+
+    // 检查是否已被新调用覆盖（用户可能已切换到其他股票）
+    if (_openingKlineTs !== tsCode) return;
+
     if (kd && kd.dates && kd.dates.length < 20) {
         console.warn('[AlphaRadar] Supabase K线仅 ' + kd.dates.length + ' 天，数据不足');
         kd = null;
@@ -1202,14 +1244,19 @@ async function openKlineModal(tsCode) {
         container.innerHTML = '<div class="flex items-center justify-center h-64 text-slate-500 text-sm">K线数据不可用<br>请确认 daily_indicators 表已同步</div>';
         document.getElementById('tvLegendRow1').textContent = '无数据';
         document.getElementById('tvLegendRow2').textContent = '';
+        // 失败时清除锁，允许重试
+        _openingKlineTs = null;
     } else {
         requestAnimationFrame(() => {
+            // 再次检查：渲染时可能已被覆盖
+            if (_openingKlineTs !== tsCode) return;
             renderStockChart(kd, signalDate);
         });
     }
 }
 
 function closeKlineModal() {
+    _openingKlineTs = null;  // 清除重入锁
     document.getElementById('klineModal').classList.add('hidden');
     document.body.style.overflow = '';
     document.body.classList.remove('kline-open');
@@ -1699,9 +1746,12 @@ init();
 window.addEventListener('hashchange', () => {
     const hashMatch = window.location.hash.match(/^#kline=(.+)$/);
     if (hashMatch) {
+        const tsCode = hashMatch[1];
+        // 如果正在打开同一只股票（由 openKlineModal 自身设置的 hash），跳过
+        if (_openingKlineTs === tsCode) return;
         // 从仪表盘进入 K 线（例如点前进按钮回到之前的 K 线页）
         if (document.getElementById('klineModal').classList.contains('hidden')) {
-            openKlineModal(hashMatch[1]);
+            openKlineModal(tsCode);
         }
     } else {
         // hash 被清空 → 关闭 K 线，回到仪表盘

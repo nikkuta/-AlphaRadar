@@ -176,3 +176,31 @@
 - `matched_essays` 需同时出现在 CREATE TABLE、迁移块、upsert_signals INSERT 三处，缺一不可
 - 管线各步骤之间无强依赖检测——漏跑某个步骤不会阻止后续步骤执行，导致"跑完了但数据不全"的假象
 - 长期建议：pipeline.py 增加每步完成后的数据完整性校验（检查对应表是否有当日行）
+
+---
+
+## 2026-06-16 — K线首次打开\"不可用\"Bug 两轮修复
+
+### 背景
+线上首次点击信号打开K线图总是提示\"K线数据不可用\"，刷新一次就正常。
+
+### 第一轮：hashchange 竞态修复（不充分）
+- **根因**: `openKlineModal()` 先设 `window.location.hash` 再 `classList.remove('hidden')`，hashchange 在 modal 隐藏时触发，又调用一次 `openKlineModal`，两路并发 fetch 互相干扰
+- **修复**: 新增 `_openingKlineTs` 重入锁；`classList.remove('hidden')` 移至 `location.hash` 之前；hashchange 处理函数加锁检查
+- **结果**: 未解决——竞态不是根因
+
+### 第二轮：Supabase 错误静默吞掉（命中根因）
+- **根因**: `fetchKlineFromSupabase()` 只检查 `indRes.data`，完全忽略了 `indRes.error`。Supabase 免费实例冷启动时返回 `{data: null, error: {message: "..."}}`，被误判为"无数据"。刷新时连接已预热，查询成功。
+- **修复**: 
+  - 显式检测 `indRes.error`（包括 `daily_indicators` 和 `rs_daily`）
+  - 首查失败后 500ms 延迟重试一次，给冷启动实例预热时间
+  - 所有 Supabase 查询增加 error 日志记录
+- **结果**: ✅ 修复生效，K线首次打开正常
+
+### 教训
+- **任何 Supabase JS 调用必须检查 `res.error`**，`data: null` 不等于"无数据"，可能是网络/冷启动/RLS 错误
+- 免费实例冷启动是已知现象，关键查询应内置一次重试
+- 前端错误日志要记录实际 error message，不要吞掉
+
+### 部署
+- Vercel 前端部署（两次），ECS 后端无需更新
