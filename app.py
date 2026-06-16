@@ -589,14 +589,12 @@ async def chat(request: Request):
     # ── Token 校验（支持 Header 或 Body 传 token）──
     if CHAT_TOKEN:
         client_token = request.headers.get("X-Chat-Token", "")
-        # 如果 Header 没传，稍后从 body 中读取
-        _token_from_body = False
+        _body_pre_read = None
         if not client_token:
             try:
                 _peek = await request.body()
-                _body = json.loads(_peek)
-                client_token = _body.get("chat_token", "")
-                _token_from_body = True
+                _body_pre_read = json.loads(_peek)
+                client_token = _body_pre_read.get("chat_token", "")
             except Exception:
                 pass
         if client_token != CHAT_TOKEN:
@@ -613,7 +611,7 @@ async def chat(request: Request):
         )
     _rate_store[client_ip].append(now)
     try:
-        body = await request.json()
+        body = _body_pre_read if _body_pre_read is not None else await request.json()
     except Exception:
         return JSONResponse({"error": "请求体不是有效 JSON"}, status_code=400)
 
