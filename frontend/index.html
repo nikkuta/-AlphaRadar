@@ -1692,10 +1692,10 @@ let chatState = {
 
 function initModalChat() {
     if (!allData || !allData.signals) return;
-    // 从 hash 或者当前激活的 K 线 modal 获取股票代码
-    const hash = window.location.hash.slice(1);
-    if (!hash) return;
-    const [tsCode] = hash.split('_');
+    // 从 hash 读取股票代码（格式: #kline=TSCODE）
+    const raw = window.location.hash.slice(1);
+    if (!raw || !raw.startsWith('kline=')) return;
+    const tsCode = raw.slice(6);
     if (!tsCode) return;
     const signal = allData.signals.find(s => s.ts_code === tsCode);
     if (!signal) return;
