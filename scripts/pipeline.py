@@ -4,12 +4,13 @@ AlphaRadar V1 — 全自动管线 (Pipeline)
 纯盘后 Tushare 模式, 每日 17:00 定时执行。
 
 流程:
-  Step 1/6: scan_market.py         (全市场 Tushare 扫描 + 策略筛选)
-  Step 2/6: feishu_adapter.py      (飞书私域小作文拉取)
-  Step 3/6: market_radar.py        (大盘红绿灯 — V3.0 新接入)
-  Step 4/6: theme_radar.py         (主线雷达 TOP100+AI聚类 — V3.0 新接入)
-  Step 5/6: scoring_engine.py      (V3.0 三维融合打分 — 替代旧 master_agent)
-  Step 6/6: sync_to_supabase.py    (Supabase 数据同步)
+  Step 1/7: scan_market.py         (全市场 Tushare 扫描 + 策略筛选)
+  Step 2/7: feishu_adapter.py      (飞书私域小作文拉取)
+  Step 3/7: market_radar.py        (大盘红绿灯 — V3.0 新接入)
+  Step 4/7: theme_radar.py         (主线雷达 TOP100+AI聚类 — V3.0 新接入)
+  Step 5/7: scoring_engine.py      (V3.0 三维融合打分 — 替代旧 master_agent)
+  Step 6/7: sync_to_supabase.py    (Supabase 数据同步)
+  Step 7/7: app.py                 (启动对话代理 FastAPI 服务，后台运行)
 
 用法:
     python pipeline.py                          # 盘后全面板
@@ -18,10 +19,13 @@ AlphaRadar V1 — 全自动管线 (Pipeline)
     python pipeline.py --skip-theme              # 跳过主线雷达
     python pipeline.py --skip-scoring            # 跳过打分（兼容 --skip-master）
     python pipeline.py --skip-sync               # 跳过 Supabase 同步
+    python pipeline.py --skip-chat               # 跳过对话代理启动
     python pipeline.py --scan-limit 100          # 调试: 只扫前100只
 """
 
 import sys
+import os
+import signal
 import time
 import subprocess
 from datetime import datetime
@@ -98,6 +102,7 @@ def _fill_pipeline_gaps(target_date: str, **skip_flags):
         run_pipeline(
             date=gap_date,
             skip_feishu=True,  # 历史日期无法拉取飞书消息
+            skip_chat=True,     # 缺口补跑不启动对话服务
             skip_radar=skip_flags.get("skip_radar", False),
             skip_theme=skip_flags.get("skip_theme", False),
             skip_scoring=skip_flags.get("skip_scoring", False),
@@ -330,6 +335,87 @@ def _run_step(step_name: str, cmd: list, timeout: int = 3600) -> dict:
 #  主管线
 # ═══════════════════════════════════════════════════════════════════════════════
 
+def _start_chat_service() -> dict:
+    """后台启动/重启对话代理服务 (app.py FastAPI)。
+
+    - 先尝试停止旧进程（PID 文件 + 端口检查）
+    - 后台启动新进程，stdout/stderr 写入 cache/chat_agent.log
+    - 等待 2 秒后健康检查确认启动成功
+
+    返回:
+        {"success": bool, "duration": float, "message": str}
+    """
+    pid_file = PROJECT_ROOT / "cache" / "chat_agent.pid"
+    log_file = PROJECT_ROOT / "cache" / "chat_agent.log"
+    log_file.parent.mkdir(parents=True, exist_ok=True)
+
+    start_time = time.time()
+
+    # ── 1. 停止旧进程 ──
+    # 1a. 先尝试 PID 文件
+    if pid_file.exists():
+        try:
+            old_pid = int(pid_file.read_text().strip())
+            try:
+                os.kill(old_pid, signal.SIGTERM)
+                print(f"[CHAT] 已停止旧服务 PID={old_pid}")
+                time.sleep(0.5)
+            except (ProcessLookupError, PermissionError):
+                pass  # 进程已不存在
+        except (ValueError, FileNotFoundError):
+            pass
+        pid_file.unlink(missing_ok=True)
+
+    # 1b. 端口检查兜底（Linux fuser）
+    try:
+        result = subprocess.run(
+            ["fuser", "-k", "8000/tcp"],
+            capture_output=True, timeout=5
+        )
+        if "8000" in (result.stdout.decode() + result.stderr.decode()):
+            print("[CHAT] fuser 已释放端口 8000")
+            time.sleep(1)
+    except Exception:
+        pass
+
+    # ── 2. 后台启动新进程 ──
+    try:
+        with open(log_file, "a") as lf:
+            lf.write(f"\n{'='*40}\n")
+            lf.write(f"启动时间: {datetime.now().isoformat()}\n")
+            lf.write(f"{'='*40}\n")
+
+        proc = subprocess.Popen(
+            [sys.executable, str(PROJECT_ROOT / "app.py")],
+            cwd=str(PROJECT_ROOT),
+            stdout=open(log_file, "a"),
+            stderr=subprocess.STDOUT,
+            start_new_session=True,  # 脱离父进程，后台存活
+        )
+
+        # 写入新 PID
+        pid_file.write_text(str(proc.pid))
+
+        # ── 3. 健康检查 ──
+        time.sleep(2)
+        try:
+            import urllib.request
+            req = urllib.request.Request("http://localhost:8000/api/health")
+            resp = urllib.request.urlopen(req, timeout=3)
+            if resp.status == 200:
+                duration = time.time() - start_time
+                return {"success": True, "duration": duration, "message": f"OK (PID={proc.pid})"}
+        except Exception:
+            pass
+
+        duration = time.time() - start_time
+        return {"success": True, "duration": duration, "message": f"Started (PID={proc.pid}, 健康检查超时)"}
+
+    except Exception as e:
+        duration = time.time() - start_time
+        return {"success": False, "duration": duration, "message": str(e)}
+
+
 def run_pipeline(
     date: str = None,
     skip_feishu: bool = False,
@@ -339,9 +425,10 @@ def run_pipeline(
     skip_sync: bool = False,
     scan_limit: int = 0,
     since_hours: int = None,
+    skip_chat: bool = False,
     _is_gap_fill: bool = False,  # 内部标记：缺口补跑时不递归检测缺口
 ):
-    """执行完整的盘后全自动管线: gap-fill → scan → feishu → radar → theme → scoring → sync。"""
+    """执行完整的盘后全自动管线: gap-fill → scan → feishu → radar → theme → scoring → sync → chat。"""
     if date is None:
         date = datetime.now().strftime("%Y%m%d")
 
@@ -386,52 +473,61 @@ def run_pipeline(
     scan_cmd = [sys.executable, "scripts/scan_market.py", date]
     if scan_limit > 0:
         scan_cmd.append(f"--scan-limit={scan_limit}")
-    results["scan"] = _run_step("Step 1/6: 全市场扫描 (Tushare)", scan_cmd)
+    results["scan"] = _run_step("Step 1/7: 全市场扫描 (Tushare)", scan_cmd)
 
     if not results["scan"]["success"]:
         print("[PIPELINE] 扫描失败，后续步骤仍尝试执行...")
 
     # ── Step 2: 飞书私域爬虫 ────────────────────────────────────────────────
     if skip_feishu:
-        print(f"\n[SKIP] Step 2/6: 飞书私域小作文拉取 (--skip-feishu)")
+        print(f"\n[SKIP] Step 2/7: 飞书私域小作文拉取 (--skip-feishu)")
         results["feishu"] = {"success": True, "duration": 0, "message": "Skipped"}
     else:
         feishu_script = str(PROJECT_ROOT / "src" / "crawlers" / "feishu_adapter.py")
         feishu_cmd = [sys.executable, feishu_script, date]
-        results["feishu"] = _run_step("Step 2/6: 飞书私域小作文拉取", feishu_cmd, timeout=120)
+        results["feishu"] = _run_step("Step 2/7: 飞书私域小作文拉取", feishu_cmd, timeout=120)
 
     # ── Step 3: 大盘红绿灯 ──────────────────────────────────────────────────
     if skip_radar:
-        print(f"\n[SKIP] Step 3/6: 大盘红绿灯 (--skip-radar)")
+        print(f"\n[SKIP] Step 3/7: 大盘红绿灯 (--skip-radar)")
         results["radar"] = {"success": True, "duration": 0, "message": "Skipped"}
     else:
         radar_cmd = [sys.executable, "src/radar/market_radar.py", date]
-        results["radar"] = _run_step("Step 3/6: 大盘红绿灯", radar_cmd, timeout=300)
+        results["radar"] = _run_step("Step 3/7: 大盘红绿灯", radar_cmd, timeout=300)
 
     # ── Step 4: 主线雷达 ────────────────────────────────────────────────────
     if skip_theme:
-        print(f"\n[SKIP] Step 4/6: 主线雷达 (--skip-theme)")
+        print(f"\n[SKIP] Step 4/7: 主线雷达 (--skip-theme)")
         results["theme"] = {"success": True, "duration": 0, "message": "Skipped"}
     else:
         theme_cmd = [sys.executable, "src/radar/theme_radar.py", date]
-        results["theme"] = _run_step("Step 4/6: 主线雷达 TOP100+AI聚类", theme_cmd, timeout=600)
+        results["theme"] = _run_step("Step 4/7: 主线雷达 TOP100+AI聚类", theme_cmd, timeout=600)
 
     # ── Step 5: V3.0 三维融合打分 ───────────────────────────────────────────
     if skip_scoring:
-        print(f"\n[SKIP] Step 5/6: V3.0 打分引擎 (--skip-scoring)")
+        print(f"\n[SKIP] Step 5/7: V3.0 打分引擎 (--skip-scoring)")
         results["scoring"] = {"success": True, "duration": 0, "message": "Skipped"}
     else:
         scoring_cmd = [sys.executable, "src/engine/scoring_engine.py", date]
         # 如果跳过了飞书私域，情绪维度会自动降级为 0
-        results["scoring"] = _run_step("Step 5/6: V3.0 三维融合打分", scoring_cmd, timeout=1800)
+        results["scoring"] = _run_step("Step 5/7: V3.0 三维融合打分", scoring_cmd, timeout=1800)
 
     # ── Step 6: Supabase 同步 ──────────────────────────────────────────────
     if skip_sync:
-        print(f"\n[SKIP] Step 6/6: Supabase 同步 (--skip-sync)")
+        print(f"\n[SKIP] Step 6/7: Supabase 同步 (--skip-sync)")
         results["sync"] = {"success": True, "duration": 0, "message": "Skipped"}
     else:
         sync_cmd = [sys.executable, "scripts/sync_to_supabase.py", date]
-        results["sync"] = _run_step("Step 6/6: Supabase 数据同步", sync_cmd, timeout=600)
+        results["sync"] = _run_step("Step 6/7: Supabase 数据同步", sync_cmd, timeout=600)
+
+    # ── Step 7: 对话代理服务（后台启动） ──────────────────────────────────
+    if skip_chat:
+        print(f"\n[SKIP] Step 7/7: 对话代理服务 (--skip-chat)")
+        results["chat"] = {"success": True, "duration": 0, "message": "Skipped"}
+    else:
+        results["chat"] = _start_chat_service()
+        status = "OK" if results["chat"]["success"] else "WARN"
+        print(f"\n[CHAT] 对话代理服务: {results['chat']['message']}")
 
     # ── 汇总报告 ──────────────────────────────────────────────────────────
     total_duration = time.time() - total_start
@@ -477,6 +573,7 @@ if __name__ == "__main__":
     skip_theme = "--skip-theme" in args
     skip_scoring = "--skip-scoring" in args or "--skip-master" in args  # --skip-master 为别名
     skip_sync = "--skip-sync" in args
+    skip_chat = "--skip-chat" in args
     scan_limit = 0
     since_hours = None
 
@@ -507,6 +604,7 @@ if __name__ == "__main__":
         skip_theme=skip_theme,
         skip_scoring=skip_scoring,
         skip_sync=skip_sync,
+        skip_chat=skip_chat,
         scan_limit=scan_limit,
         since_hours=since_hours,
     )
