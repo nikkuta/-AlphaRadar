@@ -121,7 +121,7 @@
         .chat-send-btn:disabled { opacity: 0.4; cursor: not-allowed; }
         .chat-empty-state { text-align: center; color: #64748b; padding: 3rem 1rem; font-size: 0.85rem; }
         /* Cluster card collapse */
-        .cluster-toggle { cursor: pointer; color: #475569; transition: color 0.15s; user-select: none; font-size: 1rem; line-height: 1; }
+        .cluster-toggle { cursor: pointer; color: #475569; transition: color 0.15s; user-select: none; font-size: 1.3rem; line-height: 1; padding: 0 0.2rem; }
         .cluster-toggle:hover { color: #94a3b8; }
         .cluster-stocks.collapsed { display: none; }
     </style>
@@ -916,11 +916,9 @@ function renderClusterCards(clusters, container) {
     container.innerHTML = clusters.map(c => {
         const borderCls = borderMap[c.cluster_type] || 'cluster-noise';
         const typeCls = typeTagMap[c.cluster_type] || 'tag-noise';
-        const stocksHtml = c.stocks.map(s => {
-            const tagsHtml = (s.tags || []).map(t =>
-                `<span class="${tagLabelMap[t] || 'bg-slate-700 text-slate-400 text-[10px] px-1.5 py-0.5 rounded'}">${t}</span>`
-            ).join(' ');
-            // 优先用集群自带 pct_chg/close，没有则从信号池匹配
+
+        // 左列：股票名 + 涨跌幅（固定不动）
+        const leftCols = c.stocks.map(s => {
             let pct = s.pct_chg, cls = s.close;
             if (pct == null || cls == null) {
                 const sig = (allData?.signals || []).find(x => x.ts_code === s.code || x.ts_code?.replace(/\..*/, '') === s.code);
@@ -932,14 +930,20 @@ function renderClusterCards(clusters, container) {
                 const amt = cls - prev;
                 const clr = pct >= 0 ? 'text-up' : 'text-down';
                 const sgn = pct >= 0 ? '+' : '';
-                chgHtml = `<span class="font-mono text-[11px] ${clr} shrink-0">${sgn}${amt.toFixed(2)} ${sgn}${pct.toFixed(1)}%</span>`;
+                chgHtml = `<span class="font-mono text-[11px] ${clr}">${sgn}${amt.toFixed(2)} ${sgn}${pct.toFixed(1)}%</span>`;
             }
-            return `<div class="flex items-center gap-1.5 text-xs">
-                <span class="text-slate-300 whitespace-nowrap w-12 shrink-0">${s.name}</span>
+            return `<div class="flex items-center gap-1.5 text-xs whitespace-nowrap" style="height:1.8em">
+                <span class="text-slate-300 w-12 shrink-0">${s.name}</span>
                 ${chgHtml}
-                <span class="flex-1 min-w-[4px]"></span>
-                <span class="flex gap-1 overflow-x-auto whitespace-nowrap max-w-[12em] shrink-0" style="scrollbar-width:none;-webkit-overflow-scrolling:touch">${tagsHtml}</span>
             </div>`;
+        }).join('');
+
+        // 右列：所有标签统一滑动（一个卡片一个滑动区，空白也能滑）
+        const rightCols = c.stocks.map(s => {
+            const tagsHtml = (s.tags || []).map(t =>
+                `<span class="${tagLabelMap[t] || 'bg-slate-700 text-slate-400 text-[10px] px-1.5 py-0.5 rounded'}">${t}</span>`
+            ).join(' ');
+            return `<div class="flex items-center gap-1 text-xs whitespace-nowrap" style="height:1.8em">${tagsHtml}</div>`;
         }).join('');
 
         return `<div class="glass-card rounded-lg p-3 ${borderCls}">
@@ -949,9 +953,29 @@ function renderClusterCards(clusters, container) {
                 <span class="cluster-toggle" onclick="toggleClusterStocks(this)" title="折叠/展开">▾</span>
             </div>
             <p class="text-xs text-slate-400 mb-2 leading-relaxed">${c.core_logic}</p>
-            <div class="cluster-stocks space-y-1 mt-2 pt-2 border-t border-slate-700/40">${stocksHtml}</div>
+            <div class="cluster-stocks mt-2 pt-2 border-t border-slate-700/40">
+                <div class="flex">
+                    <div class="shrink-0 space-y-1">${leftCols}</div>
+                    <div class="overflow-x-auto space-y-1 flex-1 cluster-tags-scroll" style="scrollbar-width:none;-webkit-overflow-scrolling:touch;touch-action:pan-x">
+                        ${rightCols}
+                    </div>
+                </div>
+            </div>
         </div>`;
     }).join('');
+
+    // 非主线卡片默认折叠（主线=今日绝对主线 / 新主线发车）
+    container.querySelectorAll('.glass-card').forEach(card => {
+        const isMainline = card.querySelector('.tag-mainline, .tag-emerging');
+        if (!isMainline) {
+            const stocks = card.querySelector('.cluster-stocks');
+            const toggle = card.querySelector('.cluster-toggle');
+            if (stocks && toggle) {
+                stocks.classList.add('collapsed');
+                toggle.textContent = '▸';
+            }
+        }
+    });
 }
 
 function toggleClusterStocks(el) {
