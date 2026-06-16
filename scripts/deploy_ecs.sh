@@ -69,10 +69,10 @@ ok "项目代码就绪: $APP_DIR"
 
 # ── 4. 安装 Python 依赖 ──────────────────────────────────────────────────
 log "安装 Python 依赖..."
-pip3 install -q httpx fastapi uvicorn python-dotenv
+pip3 install -q --break-system-packages httpx fastapi uvicorn python-dotenv
 # 安装项目 requirements
 if [ -f requirements.txt ]; then
-    pip3 install -q -r requirements.txt 2>/dev/null || true
+    pip3 install -q --break-system-packages -r requirements.txt 2>/dev/null || true
 fi
 ok "Python 依赖安装完成"
 
