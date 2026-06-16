@@ -1679,10 +1679,12 @@ window.addEventListener('resize', () => {
 // ═══════════════════════════════════════════════════════════
 
 // 本地开发用 localhost:8000，线上用 ECS HTTPS
-const CHAT_API = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+const _isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+const CHAT_API = _isLocal
     ? 'http://localhost:8000/api/chat'
     : 'https://chat.fanyucai.top/api/chat';
 const CHAT_TOKEN = 'ar_84eb01ae';
+let _chatFallbackMode = false; // 降级模式：不发自定义 Header，避免 CORS preflight
 
 let chatState = {
     ts_code: null,
@@ -1771,18 +1773,60 @@ async function sendModalChatMessage() {
     chatState.isStreaming = true;
     document.getElementById('modalChatSendBtn').disabled = true;
 
-    try {
+    // 构造请求体（包含 token 用于降级模式）
+    const reqBody = {
+        signal_data: chatState.signalData,
+        messages: chatState.messages.filter(m => m.role !== 'error' && !m.streaming)
+            .map(m => ({ role: m.role, content: m.content })),
+        chat_token: CHAT_TOKEN,
+    };
+
+    // 发送请求函数（支持正常模式和降级模式）
+    async function _doChat(mode) {
+        const headers = {};
+        if (mode === 'normal') {
+            headers['Content-Type'] = 'application/json';
+            headers['X-Chat-Token'] = CHAT_TOKEN;
+        } else if (mode === 'no-header') {
+            // 降级 1：不发自定义 Header，但仍发 application/json
+            headers['Content-Type'] = 'application/json';
+        } else {
+            // 降级 2：用 text/plain 完全绕过 CORS preflight
+            headers['Content-Type'] = 'text/plain;charset=utf-8';
+        }
         const resp = await fetch(CHAT_API, {
-            method: 'POST', headers: {
-                'Content-Type': 'application/json',
-                'X-Chat-Token': CHAT_TOKEN,
-            },
-            body: JSON.stringify({
-                signal_data: chatState.signalData,
-                messages: chatState.messages.filter(m => m.role !== 'error' && !m.streaming)
-                    .map(m => ({ role: m.role, content: m.content })),
-            }),
+            method: 'POST', headers,
+            body: JSON.stringify(reqBody),
         });
+        return resp;
+    }
+
+    try {
+        let resp;
+        if (_chatFallbackMode) {
+            // 已知降级模式有效，直接走降级
+            resp = await _doChat(_chatFallbackMode);
+        } else {
+            // 先尝试正常模式
+            try {
+                resp = await _doChat('normal');
+            } catch (e1) {
+                // 正常模式失败，依次尝试降级
+                console.warn('[Chat] 标准模式失败，尝试降级...', e1.message);
+                try {
+                    _chatFallbackMode = 'no-header';
+                    resp = await _doChat('no-header');
+                } catch (e2) {
+                    try {
+                        _chatFallbackMode = 'text-plain';
+                        resp = await _doChat('text-plain');
+                    } catch (e3) {
+                        _chatFallbackMode = false;
+                        throw new Error('无法连接到 AI 服务。请检查网络连接，或尝试切换 WiFi/4G。');
+                    }
+                }
+            }
+        }
         if (!resp.ok) throw new Error('API ' + resp.status);
 
         const reader = resp.body.getReader();
@@ -1819,7 +1863,17 @@ async function sendModalChatMessage() {
         aiMsg.streaming = false;
         aiEl.classList.remove('chat-streaming');
     } catch (err) {
-        aiMsg.content = '连接失败: ' + (err.message || '');
+        let errMsg = err.message || '';
+        if (errMsg.includes('Failed to fetch') || errMsg.includes('NetworkError') || errMsg.includes('无法连接')) {
+            errMsg = '网络连接失败。可能原因：\n1) 网络信号不佳\n2) 运营商 DNS 未解析 chat.fanyucai.top\n请尝试切换 WiFi/4G 后重试。';
+        } else if (errMsg.includes('401')) {
+            errMsg = '认证失败，请刷新页面重试。';
+        } else if (errMsg.includes('429')) {
+            errMsg = '请求过于频繁，请稍后再试。';
+        } else {
+            errMsg = '连接失败: ' + errMsg;
+        }
+        aiMsg.content = errMsg;
         aiEl.className = 'chat-msg error';
         aiEl.textContent = aiMsg.content;
         aiMsg.role = 'error';

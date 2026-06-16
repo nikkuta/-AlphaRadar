@@ -39,18 +39,51 @@ from fastapi.responses import StreamingResponse, JSONResponse
 
 app = FastAPI(title="AlphaRadar Chat Agent", version="1.0.0")
 
-# CORS — 仅允许已知前端来源
+# CORS — 允许已知前端来源 + 移动端 Vercel 域名
+_CORS_ORIGINS = [
+    "https://fanyucai.top",
+    "https://www.fanyucai.top",
+    "http://localhost:8080",
+    "http://127.0.0.1:8080",
+    "http://localhost:5173",
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "https://fanyucai.top",
-        "http://localhost:8080",
-        "http://127.0.0.1:8080",
-    ],
+    allow_origins=_CORS_ORIGINS,
+    allow_origin_regex=r"https://.*\.fanyucai\.top",
     allow_credentials=True,
-    allow_methods=["POST", "GET", "OPTIONS"],
-    allow_headers=["Content-Type", "X-Chat-Token"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+    expose_headers=["X-Chat-Status"],
 )
+
+
+@app.middleware("http")
+async def cors_fallback_middleware(request: Request, call_next):
+    """为 OPTIONS 预检和所有响应手动注入 CORS 头（兜底 CORSMiddleware 失效场景）。"""
+    origin = request.headers.get("origin", "")
+    # 判断 origin 是否合法
+    allowed = origin in _CORS_ORIGINS or bool(
+        re.match(r"https://.*\.fanyucai\.top$", origin)
+    )
+
+    if request.method == "OPTIONS":
+        # 手动处理预检，避免 405
+        headers = {
+            "Access-Control-Allow-Origin": origin if allowed else _CORS_ORIGINS[0],
+            "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+            "Access-Control-Allow-Headers": "Content-Type, X-Chat-Token",
+            "Access-Control-Allow-Credentials": "true",
+            "Access-Control-Max-Age": "86400",
+        }
+        return JSONResponse(content="", status_code=204, headers=headers)
+
+    response = await call_next(request)
+    # 兜底：如果 CORSMiddleware 没有注入 CORS 头，手动补
+    if allowed and not response.headers.get("access-control-allow-origin"):
+        response.headers["Access-Control-Allow-Origin"] = origin
+        response.headers["Access-Control-Allow-Credentials"] = "true"
+    return response
 
 # ── 安全: Token & 速率限制 ─────────────────────────────────────────────────
 CHAT_TOKEN = os.getenv("CHAT_TOKEN", "").strip()
@@ -78,7 +111,7 @@ def _clean_rate_store():
 
 @app.get("/api/health")
 async def health():
-    return {"status": "ok"}
+    return {"status": "ok", "service": "alpharadar-chat", "version": "3.7"}
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -553,9 +586,19 @@ async def chat(request: Request):
             "messages": [...]        # 对话历史 [{role, content}, ...]
         }
     """
-    # ── Token 校验 ──
+    # ── Token 校验（支持 Header 或 Body 传 token）──
     if CHAT_TOKEN:
         client_token = request.headers.get("X-Chat-Token", "")
+        # 如果 Header 没传，稍后从 body 中读取
+        _token_from_body = False
+        if not client_token:
+            try:
+                _peek = await request.body()
+                _body = json.loads(_peek)
+                client_token = _body.get("chat_token", "")
+                _token_from_body = True
+            except Exception:
+                pass
         if client_token != CHAT_TOKEN:
             return JSONResponse({"error": "未授权访问"}, status_code=401)
 
