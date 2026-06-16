@@ -1,7 +1,7 @@
-# AlphaRadar V3.0 — 功能清单与模块地图
+# AlphaRadar V3.7 — 功能清单与模块地图
 
 > **用途**：AI 修改代码前必须先查阅此文档，确认功能已存在及对应文件位置，避免重复开发或误改。
-> **版本**: V3.6 | **更新**: 2026-06-14 — 全系统审计优化：max_position Bug修复、entry_price=0前端展示、breakout_semantic涨跌幅感知、MA60注入、temperature统一0.3、共振分级(强/弱)、前端共振标识+仓位提示
+> **版本**: V3.7 | **更新**: 2026-06-16 — AI深度对话面板上线（FastAPI SSE代理+前端浮动UI），管线升级为七步自动后台启动对话服务
 
 ---
 
@@ -539,25 +539,27 @@ python scripts/sync_to_supabase.py --check      # 检查差异
 python scripts/scan_market.py 20260610
 ```
 
-### 10.2 pipeline.py（完整六步流水线 V3.0）
+### 10.2 pipeline.py（完整七步流水线 V3.7）
 **文件**: `scripts/pipeline.py`
 
-**执行流程** (V3.0 六步):
+**执行流程** (V3.7 七步):
 1. `scan_market.py` — 全市场 Tushare 扫描 + 策略筛选
 2. `feishu_adapter.py` — 飞书私域小作文拉取
 3. `market_radar.py` — 大盘红绿灯（V3.0 新接入管线）
 4. `theme_radar.py` — 主线雷达 TOP100+AI聚类（V3.0 新接入管线）
 5. `scoring_engine.py` — V3.0 三维融合打分（替代旧 master_agent）
 6. `sync_to_supabase.py` — Supabase 数据同步
+7. `app.py` — 🆕 后台启动对话代理服务（FastAPI + SSE）
 
 **用法**:
 ```bash
-python scripts/pipeline.py 20260610                            # 完整六步管线
+python scripts/pipeline.py 20260610                            # 完整七步管线
 python scripts/pipeline.py 20260610 --skip-feishu              # 跳过飞书拉取
 python scripts/pipeline.py 20260610 --skip-radar               # 跳过红绿灯
 python scripts/pipeline.py 20260610 --skip-theme               # 跳过主线雷达
 python scripts/pipeline.py 20260610 --skip-scoring             # 跳过打分
 python scripts/pipeline.py 20260610 --skip-sync                # 跳过云同步
+python scripts/pipeline.py 20260610 --skip-chat                # 跳过对话代理启动
 python scripts/pipeline.py 20260610 --scan-limit 100           # 调试: 只扫前100只
 ```
 
