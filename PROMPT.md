@@ -23,9 +23,10 @@
 - 不存在其他权威文档。不要引用已删除的 `indicators_spec.md`、`system_parameters_spec.md` 等过时文档。
 
 ### 1.2 开发阶段
-- 当前阶段：前端 Phase 3 已完成（单文件 index.html，三层架构 + Modal K 线）
+- 当前阶段：前端 Phase 3 已完成（单文件 index.html，三层架构 + Modal K 线 + 对话面板 V3.7）
 - 后端 AI 总评 + Embedding 语义匹配已接入 scoring_engine + macro_scorer
 - 技术面打分 V3.1 改造完成（Z_ext_20 动力学偏离度算子 + 涨停/光头阳线互斥）
+- 股票 AI 深度对话 V3.7 已上线（app.py FastAPI SSE 代理 + 前端浮动对话面板）
 
 ### 1.3 RS 指标纯正性
 - 严格按通达信原始公式翻译：`RS1=CLOSE/INDEXC; RSS=SMA(RS1,20); RS=((RS1/RSS)-1)*10`
@@ -72,6 +73,7 @@
 | 已安装包 | `python-dotenv`、`pandas`、`tushare`、`supabase`、`DrissionPage` |
 | Git | `C:\Program Files\Git\bin\git.exe` |
 | 项目根 | `d:\AlphaRadar_V1` |
+| 对话代理 | `python app.py` → `http://localhost:8000`（`POST /api/chat` SSE 流式 + `GET /api/health`）|
 
 ---
 
@@ -121,15 +123,17 @@ Tushare API → CSV 缓存 (cache/daily/*.csv)
 - **V3.3 K线时间范围扩展至 250 天（约 1 年）**：前端 fetchKlineFromSupabase() 查询上限从 100 提升到 250；K线弹窗升级为全屏三Tab页
 - **V3.4 飞书爬虫修复与统一**：`feishu_spider/main.py` 重构为走 `feishu_adapter` 链路
 - **AI 总评**：基于结构化打分调用 DeepSeek 生成投研评价，temperature=0.3，API 失败降级为公式化摘要
+- **V3.7 AI 深度对话**：股票对话面板（FastAPI SSE 代理，app.py），Prompt 分层注入（身份锚点→决策摘要→三维分解→技术细节→参考），temperature=0.6，知识边界声明+内化反思+反模式禁止，多轮对话 localStorage 持久化
 
 ---
 
-## 6. V3.4 → V3.6 关键变化
+## 6. V3.4 → V3.7 关键变化
 
-| 维度 | V3.4 | V3.6 |
-|------|------|------|
-| 主线匹配 | 纯关键词 Jaccard（逐字拆分） | Embedding 1024维余弦 → 关键词降级 |
-| Embedding | 无 | SiliconFlow BAAI/bge-large-zh-v1.5 |
-| 审计覆盖 | 无 | 全系统科学审计，4.6→5.0/10 |
-| 技术面打分 | V3.1 Z_ext_20 | 不变 |
-| 数据管道 | 不变 | 不变 |
+| 维度 | V3.4 | V3.6 | V3.7 |
+|------|------|------|------|
+| 主线匹配 | 纯关键词 Jaccard（逐字拆分） | Embedding 1024维余弦 → 关键词降级 | 不变 |
+| Embedding | 无 | SiliconFlow BAAI/bge-large-zh-v1.5 | 不变 |
+| 审计覆盖 | 无 | 全系统科学审计，4.6→5.0/10 | 不变 |
+| 技术面打分 | V3.1 Z_ext_20 | 不变 | 不变 |
+| 数据管道 | 不变 | 不变 | 不变 |
+| AI 对话 | 无 | 无 | FastAPI SSE 代理 + 前端浮动面板，Prompt 分层注入 |

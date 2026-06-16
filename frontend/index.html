@@ -86,6 +86,62 @@
         .tab-btn:hover { color: #e2e8f0; border-color: rgba(148,163,184,0.25); }
         .tab-btn.active { color: #38bdf8; border-color: rgba(56,189,248,0.35); background: rgba(56,189,248,0.08); }
         .tab-content.hidden { display: none; }
+        /* Chat panel */
+        .chat-toggle-btn { position: fixed; bottom: 1.5rem; right: 1.5rem; z-index: 90;
+            width: 48px; height: 48px; border-radius: 50%;
+            background: linear-gradient(135deg, #0ea5e9, #6366f1);
+            border: none; color: white; font-size: 1.2rem; cursor: pointer;
+            box-shadow: 0 4px 20px rgba(14,165,233,0.35);
+            transition: transform 0.2s, box-shadow 0.2s; display: flex; align-items: center; justify-content: center; }
+        .chat-toggle-btn:hover { transform: scale(1.08); box-shadow: 0 6px 28px rgba(14,165,233,0.5); }
+        .chat-toggle-btn:active { transform: scale(0.95); }
+        .chat-panel { position: fixed; top: 0; right: 0; z-index: 95;
+            width: 100%; height: 100%;
+            background: #0f172a; border-left: 1px solid #334155;
+            display: flex; flex-direction: column;
+            transform: translateX(100%); transition: transform 0.25s ease; }
+        .chat-panel.open { transform: translateX(0); }
+        .chat-panel-header { display: flex; align-items: center; justify-content: space-between;
+            padding: 0.75rem 1rem; border-bottom: 1px solid #334155;
+            background: rgba(15,23,42,0.95); backdrop-filter: blur(8px); flex-shrink: 0; }
+        .chat-panel-messages { flex: 1; overflow-y: auto; padding: 1rem;
+            display: flex; flex-direction: column; gap: 0.75rem; }
+        .chat-panel-messages::-webkit-scrollbar { width: 4px; }
+        .chat-panel-messages::-webkit-scrollbar-thumb { background: #475569; border-radius: 2px; }
+        .chat-msg { max-width: 88%; padding: 0.6rem 0.85rem; border-radius: 0.75rem;
+            font-size: 0.82rem; line-height: 1.55; word-break: break-word; }
+        .chat-msg.user { align-self: flex-end; background: rgba(14,165,233,0.15);
+            border: 1px solid rgba(14,165,233,0.25); color: #e0f2fe; }
+        .chat-msg.assistant { align-self: flex-start; background: #1e293b;
+            border: 1px solid rgba(148,163,184,0.1); color: #cbd5e1; }
+        .chat-msg.error { align-self: center; background: rgba(239,68,68,0.1);
+            border: 1px solid rgba(239,68,68,0.2); color: #fca5a5; font-size: 0.75rem; }
+        .chat-msg.system { align-self: center; color: #64748b; font-size: 0.7rem; }
+        .chat-streaming::after { content: '|'; animation: chatBlink 0.8s infinite; color: #38bdf8; }
+        @keyframes chatBlink { 0%,100% { opacity: 1; } 50% { opacity: 0; } }
+        .chat-input-area { padding: 0.75rem 1rem; border-top: 1px solid #334155;
+            display: flex; gap: 0.5rem; align-items: flex-end; flex-shrink: 0; }
+        .chat-input-area textarea { flex: 1; background: #1e293b; border: 1px solid #334155;
+            border-radius: 0.5rem; padding: 0.5rem 0.75rem; color: #e2e8f0; font-size: 0.82rem;
+            resize: none; outline: none; min-height: 38px; max-height: 120px;
+            font-family: inherit; line-height: 1.4; }
+        .chat-input-area textarea:focus { border-color: #0ea5e9; }
+        .chat-input-area textarea::placeholder { color: #64748b; }
+        .chat-send-btn { padding: 0.45rem 0.9rem; background: linear-gradient(135deg, #0ea5e9, #6366f1);
+            border: none; border-radius: 0.5rem; color: white; font-size: 0.82rem; cursor: pointer;
+            white-space: nowrap; transition: opacity 0.15s; flex-shrink: 0; }
+        .chat-send-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+        .chat-date-label { font-size: 0.68rem; color: #38bdf8; background: rgba(56,189,248,0.1);
+            border: 1px solid rgba(56,189,248,0.2); border-radius: 0.35rem; padding: 0.15rem 0.5rem;
+            cursor: pointer; transition: background 0.15s; }
+        .chat-date-label:hover { background: rgba(56,189,248,0.2); }
+        .chat-empty-state { text-align: center; color: #64748b; padding: 3rem 1rem; font-size: 0.85rem; }
+        @media (min-width: 768px) {
+            .chat-panel { width: 420px; }
+        }
+        @media (max-width: 767px) {
+            .chat-toggle-btn { bottom: 1rem; right: 1rem; width: 44px; height: 44px; font-size: 1.1rem; }
+        }
     </style>
 </head>
 <body class="bg-[#0b1120] text-slate-200 min-h-screen">
@@ -220,6 +276,7 @@
                         <th class="text-center px-1 py-2 font-medium text-[10px] sm:text-xs">技术</th>
                         <th class="text-center px-1 py-2 font-medium text-[10px] sm:text-xs">宏观</th>
                         <th class="text-center px-1 py-2 font-medium text-[10px] sm:text-xs">情绪</th>
+                        <th class="text-center px-1 py-2 font-medium w-8"></th>
                     </tr>
                 </thead>
                 <tbody id="signalTableBody">
@@ -234,6 +291,36 @@
 </section>
 
 </main>
+
+<!-- ═══════════════════════════════════════════════════════════ -->
+<!-- 对话面板（浮动）                                           -->
+<!-- ═══════════════════════════════════════════════════════════ -->
+<button id="chatToggleBtn" class="chat-toggle-btn hidden" onclick="toggleChatPanel()" title="AI 深度对话">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+    </svg>
+</button>
+
+<div id="chatPanel" class="chat-panel">
+    <div class="chat-panel-header">
+        <div class="flex items-center gap-2 min-w-0">
+            <span id="chatStockName" class="text-sm font-semibold text-white truncate">选择股票开始对话</span>
+            <span id="chatStockCode" class="text-xs text-slate-500 font-mono hidden"></span>
+            <span id="chatDateLabel" class="chat-date-label hidden"></span>
+        </div>
+        <button onclick="closeChatPanel()" class="text-slate-400 hover:text-white transition text-lg leading-none px-1">&times;</button>
+    </div>
+    <div id="chatMessages" class="chat-panel-messages">
+        <div class="chat-empty-state">
+            <p class="mb-1">从信号池点击 💬 开始深度对话</p>
+            <p class="text-xs text-slate-600">AI 将基于三维打分、AI概念、小作文等数据进行多轮分析</p>
+        </div>
+    </div>
+    <div class="chat-input-area">
+        <textarea id="chatInput" rows="1" placeholder="输入你的问题或分析观点..." onkeydown="handleChatKeydown(event)"></textarea>
+        <button id="chatSendBtn" class="chat-send-btn" onclick="sendChatMessage()">发送</button>
+    </div>
+</div>
 
 <!-- ═══════════════════════════════════════════════════════════ -->
 <!-- K 线详情页（全屏）                                         -->
@@ -503,6 +590,13 @@ async function fetchSupabaseData(date) {
             is_big_yang: s.is_big_yang === 1,
             trade_plan: s.trade_plan,
             matched_essays: s.matched_essays,
+            // 对话模块需要的原始字段
+            trade_date: s.date,
+            ma5: s.ma5, ma10: s.ma10, ma20: s.ma20, ma60: s.ma60,
+            atr_20: s.atr_20,
+            base_high_resistance: s.base_high_resistance,
+            pivot_low: s.pivot_low,
+            base_max_depth_pct: s.base_max_depth_pct,
         })),
     };
 }
@@ -917,7 +1011,7 @@ function applySignalFilter(signals) {
     countEl.textContent = `(${filtered.length} 条)`;
 
     if (filtered.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="8" class="text-center text-slate-500 py-8 text-xs">无匹配信号</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="9" class="text-center text-slate-500 py-8 text-xs">无匹配信号</td></tr>';
         return;
     }
 
@@ -962,9 +1056,14 @@ function applySignalFilter(signals) {
                 <td class="px-1 py-2 text-center font-mono text-[10px] sm:text-xs text-slate-400">${tech}</td>
                 <td class="px-1 py-2 text-center font-mono text-[10px] sm:text-xs text-slate-400">${macro}</td>
                 <td class="px-1 py-2 text-center font-mono text-[10px] sm:text-xs text-slate-400">${sent}</td>
+                <td class="px-1 py-2 text-center">
+                    <button onclick="event.stopPropagation(); openStockChat('${s.ts_code}')"
+                        class="text-sky-400 hover:text-sky-300 hover:bg-sky-500/10 rounded px-1.5 py-0.5 text-xs transition"
+                        title="AI 深度对话">💬</button>
+                </td>
             </tr>
             <tr id="${detailId}" class="expand-detail">
-                <td colspan="8" class="px-3 sm:px-4 py-0">
+                <td colspan="9" class="px-3 sm:px-4 py-0">
                     <div class="py-2 sm:py-3 space-y-2 border-t border-slate-700/20">
                         ${s.private_sentiment ? `
                         <div class="bg-violet-500/5 border border-violet-500/15 rounded p-2">
@@ -1617,6 +1716,210 @@ window.addEventListener('resize', () => {
         }
     }, 150);
 });
+
+// ═══════════════════════════════════════════════════════════
+//  对话模块 — AI 深度对话
+// ═══════════════════════════════════════════════════════════
+
+const CHAT_API = 'http://localhost:8000/api/chat';
+
+let chatState = {
+    ts_code: null,
+    trade_date: null,
+    signalData: null,
+    messages: [],
+    isStreaming: false,
+};
+
+function toggleChatPanel() {
+    const panel = document.getElementById('chatPanel');
+    if (panel.classList.contains('open')) closeChatPanel();
+    else panel.classList.add('open');
+}
+
+function closeChatPanel() {
+    document.getElementById('chatPanel').classList.remove('open');
+}
+
+function openStockChat(tsCode) {
+    if (!allData || !allData.signals) return;
+    const signal = allData.signals.find(s => s.ts_code === tsCode);
+    if (!signal) return;
+
+    const tradeDate = signal.trade_date || currentDate;
+    const sameStock = chatState.ts_code === tsCode && chatState.trade_date === tradeDate;
+
+    document.getElementById('chatStockName').textContent = signal.name;
+    document.getElementById('chatStockCode').textContent = tsCode.replace('.SZ','').replace('.SH','');
+    document.getElementById('chatStockCode').classList.remove('hidden');
+    const dl = document.getElementById('chatDateLabel');
+    dl.textContent = tradeDate.slice(4,6) + '/' + tradeDate.slice(6,8);
+    dl.classList.remove('hidden');
+    document.getElementById('chatToggleBtn').classList.remove('hidden');
+    document.getElementById('chatPanel').classList.add('open');
+
+    if (sameStock) { scrollChatToBottom(); return; }
+
+    chatState.ts_code = tsCode;
+    chatState.trade_date = tradeDate;
+    chatState.signalData = {
+        ts_code: signal.ts_code, name: signal.name, trade_date: tradeDate,
+        industry: signal.industry || '', strategy: signal.strategy || '',
+        close: signal.close, pct_chg: signal.pct_chg,
+        is_limit_up: signal.is_limit_up ? 1 : 0, is_big_yang: signal.is_big_yang ? 1 : 0,
+        ma5: signal.ma5 || 0, ma10: signal.ma10 || 0, ma20: signal.ma20 || 0, ma60: signal.ma60 || 0,
+        atr_20: signal.atr_20 || 0,
+        base_high_resistance: signal.base_high_resistance || 0,
+        pivot_low: signal.pivot_low || 0,
+        base_max_depth_pct: signal.base_max_depth_pct || 0,
+        total_score: signal.total_score || 0,
+        scoring_json: signal.scoring_json || '{}',
+        ai_evaluation: signal.ai_evaluation || '',
+        private_sentiment: signal.private_sentiment || '',
+        matched_essays: signal.matched_essays || '[]',
+    };
+    chatState.isStreaming = false;
+
+    const stockKey = 'ar_chat_' + tsCode + '_' + tradeDate;
+    const saved = loadChatHistory(stockKey);
+    if (saved && saved.length > 0) { chatState.messages = saved; renderAllChatMessages(); }
+    else { chatState.messages = []; showChatEmpty(); }
+    scrollChatToBottom();
+    document.getElementById('chatInput').focus();
+}
+
+function showChatEmpty() {
+    document.getElementById('chatMessages').innerHTML =
+        '<div class="chat-empty-state"><p class="mb-1">AI 已就绪，输入问题开始分析</p><p class="text-xs text-slate-600">基于三维打分、AI概念、小作文等管线数据</p></div>';
+}
+
+async function sendChatMessage() {
+    if (chatState.isStreaming) return;
+    const input = document.getElementById('chatInput');
+    const text = input.value.trim();
+    if (!text) return;
+    if (!chatState.signalData) { renderChatMsg('error', '请先从信号池选择一只股票'); return; }
+
+    const userMsg = { role: 'user', content: text, timestamp: Date.now() };
+    chatState.messages.push(userMsg);
+    renderChatMsg('user', text);
+    input.value = ''; input.style.height = 'auto';
+    scrollChatToBottom();
+
+    const aiMsg = { role: 'assistant', content: '', timestamp: Date.now(), streaming: true };
+    chatState.messages.push(aiMsg);
+    const aiEl = renderChatMsg('assistant', '');
+    aiEl.classList.add('chat-streaming');
+
+    chatState.isStreaming = true;
+    document.getElementById('chatSendBtn').disabled = true;
+
+    try {
+        const resp = await fetch(CHAT_API, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                signal_data: chatState.signalData,
+                messages: chatState.messages.filter(m => m.role !== 'error' && !m.streaming)
+                    .map(m => ({ role: m.role, content: m.content })),
+            }),
+        });
+        if (!resp.ok) throw new Error('API ' + resp.status);
+
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let buf = '', full = '';
+
+        while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buf += decoder.decode(value, { stream: true });
+            const lines = buf.split('\n');
+            buf = lines.pop() || '';
+            for (const line of lines) {
+                if (!line.startsWith('data: ')) continue;
+                try {
+                    const d = JSON.parse(line.slice(6));
+                    if (d.token) { full += d.token; aiMsg.content = full; aiEl.textContent = full; scrollChatToBottom(); }
+                    else if (d.done) {}
+                    else if (d.error) {
+                        full = full || d.error;
+                        aiEl.className = 'chat-msg error';
+                        aiEl.textContent = full;
+                        aiMsg.role = 'error';
+                    }
+                } catch(e) {}
+            }
+        }
+        if (!full && aiMsg.role !== 'error') {
+            aiMsg.content = 'AI 未返回有效回复';
+            aiEl.className = 'chat-msg error';
+            aiEl.textContent = aiMsg.content;
+            aiMsg.role = 'error';
+        }
+        aiMsg.streaming = false;
+        aiEl.classList.remove('chat-streaming');
+    } catch (err) {
+        aiMsg.content = '连接失败: ' + (err.message || '');
+        aiEl.className = 'chat-msg error';
+        aiEl.textContent = aiMsg.content;
+        aiMsg.role = 'error';
+        aiMsg.streaming = false;
+        aiEl.classList.remove('chat-streaming');
+    }
+
+    chatState.isStreaming = false;
+    document.getElementById('chatSendBtn').disabled = false;
+    const key = 'ar_chat_' + chatState.ts_code + '_' + chatState.trade_date;
+    saveChatHistory(key, chatState.messages.filter(m => !m.streaming && m.role !== 'error'));
+}
+
+function renderChatMsg(role, content) {
+    const c = document.getElementById('chatMessages');
+    const empty = c.querySelector('.chat-empty-state');
+    if (empty) empty.remove();
+    const div = document.createElement('div');
+    div.className = 'chat-msg ' + role;
+    div.textContent = content;
+    c.appendChild(div);
+    return div;
+}
+
+function renderAllChatMessages() {
+    document.getElementById('chatMessages').innerHTML = '';
+    if (!chatState.messages || chatState.messages.length === 0) { showChatEmpty(); return; }
+    chatState.messages.forEach(m => renderChatMsg(m.role, m.content));
+}
+
+function scrollChatToBottom() {
+    const c = document.getElementById('chatMessages');
+    setTimeout(() => { c.scrollTop = c.scrollHeight; }, 50);
+}
+
+function handleChatKeydown(e) {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChatMessage(); }
+}
+
+function saveChatHistory(key, msgs) {
+    try {
+        const clean = msgs.filter(m => m.role === 'user' || m.role === 'assistant')
+            .map(m => ({ role: m.role, content: m.content, timestamp: m.timestamp }));
+        if (clean.length > 0) localStorage.setItem(key, JSON.stringify(clean));
+    } catch(e) {}
+}
+
+function loadChatHistory(key) {
+    try { const raw = localStorage.getItem(key); return raw ? JSON.parse(raw) : null; }
+    catch(e) { return null; }
+}
+
+(function() {
+    const ta = document.getElementById('chatInput');
+    if (ta) ta.addEventListener('input', function() {
+        this.style.height = 'auto';
+        this.style.height = Math.min(this.scrollHeight, 120) + 'px';
+    });
+})();
+
 </script>
 
 </body>

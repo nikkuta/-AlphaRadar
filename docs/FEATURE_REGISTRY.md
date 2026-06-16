@@ -242,7 +242,44 @@ python scripts/scoring_engine.py 20260610            # 完整打分
 python scripts/scoring_engine.py 20260610 --dry      # 干跑模式
 ```
 
-### 2.7 旧版 Master Agent — ❌ 已删除
+### 2.7 股票 AI 深度对话 🆕 V3.7
+**文件**: `app.py`（FastAPI SSE 代理） + `frontend/index.html`（对话 UI）
+
+**功能**: 从信号池点击 💬 按钮，开启基于管线数据的多轮 AI 对话分析。
+
+**数据流**:
+```
+信号表 💬 点击 → 前端提取 signal 原始字段
+     → POST /api/chat { signal_data, messages }
+     → app.py: Prompt 构造（分层注入 + 语义翻译 + 约束管理）
+     → DeepSeek API (stream=true, temperature=0.6)
+     → SSE 逐 token 返回 → 前端流式渲染
+```
+
+**后端 `app.py` 核心设计**:
+- 复用 `config/settings.py` 的 DeepSeek 配置
+- `POST /api/chat` 端点接收 `{signal_data, messages}`，构造分层 System Prompt + 数据注入模板
+- 语义翻译函数（MA偏离→盘面语言、VCP→结构解读、追高风险等级）直接复用 `scoring_engine.py` L415-588 规则
+- System Prompt 含知识边界声明、内化反思机制、反模式禁止列表、分析/讨论双模式切换
+- 多轮对话超过 15 条时自动追加防遗忘提醒
+- 启动: `python app.py` → `http://localhost:8000`
+
+**前端设计**:
+- 浮动对话面板：桌面端 420px 右侧滑入，移动端全屏覆盖
+- 信号表行 💬 按钮独立于 K 线点击（`event.stopPropagation()`）
+- 对话历史按 `ar_chat_{ts_code}_{trade_date}` 存 localStorage
+- 日期标签显示当前数据日期，可切换历史
+
+**启动方式**:
+```powershell
+# 终端1: 前端
+cd frontend; python -m http.server 8080
+
+# 终端2: 对话后端
+python app.py
+```
+
+### 2.8 旧版 Master Agent — ❌ 已删除
 **文件**: ~~`src/ai/master_agent.py`~~ — V3.0 已删除，由 `scoring_engine.py` 完全替代。
 
 ---
@@ -634,6 +671,7 @@ INDEX_LIST = {
 | `feishu_spider/` | 飞书消息拉取服务（独立模块） | ✅ |
 | `config/settings.py` | 全局配置 | ✅ |
 | `config/.env` | 环境变量 | ✅ |
+| `app.py` | 对话代理 API（FastAPI + SSE）🆕 V3.7 | ✅ |
 | ~~`ai_scorer.py`~~ | ~~简化版AI打分~~ | ❌ 已移除 |
 | ~~`src/patterns.py`~~ | ~~青山五阶段~~ | ❌ 已移除 |
 | ~~`alpha_radar_backend/`~~ | ~~旧后端目录~~ | ❌ 已重构 |
