@@ -1678,11 +1678,11 @@ window.addEventListener('resize', () => {
 //  对话模块 — AI 深度对话
 // ═══════════════════════════════════════════════════════════
 
-// 本地开发用 localhost:8000，线上用 ECS HTTPS
+// 本地开发直连 localhost:8000，线上用 Vercel Rewrite 同源代理（免 CORS + 免子域名 DNS）
 const _isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
 const CHAT_API = _isLocal
     ? 'http://localhost:8000/api/chat'
-    : 'https://chat.fanyucai.top/api/chat';
+    : '/api/chat';
 const CHAT_TOKEN = 'ar_84eb01ae';
 let _chatFallbackMode = false; // 降级模式：不发自定义 Header，避免 CORS preflight
 

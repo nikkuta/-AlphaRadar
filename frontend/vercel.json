@@ -1,0 +1,6 @@
+{
+  "rewrites": [
+    { "source": "/api/chat", "destination": "https://chat.fanyucai.top/api/chat" },
+    { "source": "/api/health", "destination": "https://chat.fanyucai.top/api/health" }
+  ]
+}
