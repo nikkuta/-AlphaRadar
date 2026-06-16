@@ -432,6 +432,7 @@ def _keyword_match_stock_to_theme(
             "similarity": 0,
             "matched_theme": None,
             "method": "keyword",
+            "ai_concept": ai_concept or None,
             "reason": "无主线数据（ai_radar_reports 表为空）",
         }
 
@@ -471,6 +472,7 @@ def _keyword_match_stock_to_theme(
             "similarity": round(best_similarity, 2),
             "matched_theme": theme_name,
             "method": "keyword",
+            "ai_concept": ai_concept or None,
             "reason": f"关键词匹配主线'{theme_name}'(相似度={best_similarity:.2f})，得30分",
         }
     else:
@@ -479,6 +481,7 @@ def _keyword_match_stock_to_theme(
             "similarity": round(best_similarity, 2),
             "matched_theme": None,
             "method": "keyword",
+            "ai_concept": ai_concept or None,
             "reason": "未匹配到任何主线（关键词相似度不足），得0分",
         }
 
