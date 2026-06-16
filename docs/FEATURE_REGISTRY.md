@@ -250,11 +250,29 @@ python scripts/scoring_engine.py 20260610 --dry      # 干跑模式
 **数据流**:
 ```
 信号表 💬 点击 → 前端提取 signal 原始字段
-     → POST /api/chat { signal_data, messages }
+     → POST /api/chat { signal_data, messages, chat_token }
+     → [生产] Vercel Rewrite 同源代理 → ECS Caddy → 127.0.0.1:8000
+     → [本地] 直连 http://localhost:8000
      → app.py: Prompt 构造（分层注入 + 语义翻译 + 约束管理）
      → DeepSeek API (stream=true, temperature=0.6)
      → SSE 逐 token 返回 → 前端流式渲染
 ```
+
+**请求链路（生产环境）**:
+```
+手机/浏览器
+  ↓ fetch('/api/chat')  ← 同源请求，无 CORS preflight！
+https://fanyucai.top (Vercel)
+  ↓ vercel.json rewrite: /api/chat → https://chat.fanyucai.top/api/chat
+Chat API (Vercel 服务器解析 DNS → ECS)
+  ↓ Caddy 反代
+127.0.0.1:8000 (app.py)
+  ↓ httpx async stream
+DeepSeek API
+```
+
+> 设计要点：前端使用相对路径 `/api/chat` 发起同源请求，Vercel 通过 `vercel.json` 配置 Rewrite 代理到 ECS。
+> 这彻底消除了跨域（CORS preflight）和手机运营商 DNS 不解析子域名的双重问题。
 
 **后端 `app.py` 核心设计**:
 - 复用 `config/settings.py` 的 DeepSeek 配置
@@ -262,7 +280,9 @@ python scripts/scoring_engine.py 20260610 --dry      # 干跑模式
 - 语义翻译函数（MA偏离→盘面语言、VCP→结构解读、追高风险等级）直接复用 `scoring_engine.py` L415-588 规则
 - System Prompt 含知识边界声明、内化反思机制、反模式禁止列表、分析/讨论双模式切换
 - 多轮对话超过 15 条时自动追加防遗忘提醒
-- **安全**: Token 校验（`X-Chat-Token` 头部）+ 每 IP 每分钟 10 次速率限制
+- **安全**: Token 校验（Header `X-Chat-Token` 或 Body `chat_token`）+ 每 IP 每分钟 10 次速率限制
+- CORS 兜底中间件：手动处理 OPTIONS 预检返回 204 + 正则域名白名单
+- 前端三级降级策略：normal → no-header → text-plain（自动适配 CORS 受限环境）
 - 本地启动: `python app.py` → `http://localhost:8000`
 - **生产部署**: 阿里云 ECS（2C2G Ubuntu 24.04）+ Caddy 反向代理（`chat.fanyucai.top` → `127.0.0.1:8000`）+ 自动 Let's Encrypt HTTPS + systemd 保活
 
@@ -283,14 +303,21 @@ cd frontend; python -m http.server 8080
 python app.py
 ```
 
-**生产部署（ECS + Caddy + systemd）**:
+**生产部署（ECS + Caddy + Vercel Rewrite）**:
 ```
-架构: Vercel(frontend) → HTTPS → Caddy(chat.fanyucai.top) → 127.0.0.1:8000(app.py)
-- app.py 监听 127.0.0.1:8000，仅允许本地 Caddy 反代
-- Caddy 自动申请 Let's Encrypt 证书，80/443 端口对外
-- systemd 服务 alpharadar-chat.service 守护进程，崩溃自动重启
-- 一键部署: bash scripts/deploy_ecs.sh
-- DNS: chat.fanyucai.top A → ECS公网IP
+ECS: 47.95.194.238 (阿里云 2C2G Ubuntu 24.04)
+├── app.py → 127.0.0.1:8000 (uvicorn, systemd 保活)
+├── Caddy → 80/443, 自动 Let's Encrypt, 反代 chat.fanyucai.top → 127.0.0.1:8000
+└── 一键部署: bash scripts/deploy_ecs.sh
+
+Vercel: fanyucai.top
+├── 静态前端 (index.html)
+├── vercel.json: rewrite /api/* → https://chat.fanyucai.top/api/*
+└── 收益: 同源无 CORS + 免子域名 DNS 依赖
+
+DNS:
+├── fanyucai.top → Vercel
+└── chat.fanyucai.top → 47.95.194.238 (仅 Vercel 服务器使用，用户终端无需解析)
 ```
 
 ### 2.8 旧版 Master Agent — ❌ 已删除
