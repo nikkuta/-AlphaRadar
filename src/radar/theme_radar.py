@@ -55,8 +55,14 @@ MAX_RETRIES = 2
 #  4a: TOP 100 提取
 # ═══════════════════════════════════════════════════════════════════════════════
 
-def get_top100_by_amount(snapshot_file: Path = None) -> pd.DataFrame:
-    """从全市场实时快照中取成交额 TOP 100。"""
+def get_top100_by_amount(snapshot_file: Path = None, trade_date: str = "") -> pd.DataFrame:
+    """从全市场实时快照中取成交额 TOP 100。
+    
+    标脏降权策略（防止 Tushare 数据延迟导致前端显示过期数据）:
+      - data_date == trade_date: 正常参与
+      - data_date == 前1日: ⚠️ 标脏, 成交额 × 0.7 降权（惩罚性）, 不参与 TOP10
+      - data_date ≤ 前2日: 🚫 直接踢出
+    """
     fpath = snapshot_file or SNAPSHOT_FILE
     if not fpath.exists():
         print(f"[THEME] 错误: 快照文件不存在: {fpath}")
@@ -67,6 +73,38 @@ def get_top100_by_amount(snapshot_file: Path = None) -> pd.DataFrame:
     if df.empty:
         print("[THEME] 错误: 快照文件为空")
         return pd.DataFrame()
+
+    # ── 标脏降权 ──────────────────────────────────────────────────
+    if trade_date and "data_date" in df.columns and "is_stale" in df.columns:
+        stale_count = df["is_stale"].sum()
+        if stale_count > 0:
+            from datetime import datetime
+            try:
+                target_dt = datetime.strptime(trade_date, "%Y%m%d")
+                for idx in df[df["is_stale"]].index:
+                    try:
+                        data_dt = datetime.strptime(str(df.at[idx, "data_date"]), "%Y%m%d")
+                        diff = (target_dt - data_dt).days
+                        if diff >= 2:
+                            df.at[idx, "_drop"] = True
+                        elif diff == 1:
+                            df.at[idx, "_penalty"] = True
+                    except:
+                        pass
+            except:
+                pass
+            
+            if "_drop" in df.columns:
+                drop_n = df["_drop"].sum()
+                if drop_n > 0:
+                    print(f"[THEME] 🚫 {drop_n} 只数据过期≥2天, 直接剔除")
+                df = df[~df["_drop"]]
+            if "_penalty" in df.columns:
+                penalty_n = df["_penalty"].sum()
+                if penalty_n > 0:
+                    df.loc[df["_penalty"], "amount"] *= 0.7
+                    names = df[df["_penalty"]]["name"].tolist()
+                    print(f"[THEME] ⚠️ {penalty_n} 只数据延迟1天, 成交额×0.7: {', '.join(names[:5])}")
 
     # 按成交额降序, 取 TOP 100
     df = df.sort_values("amount", ascending=False).head(100).reset_index(drop=True)
@@ -441,7 +479,7 @@ def run_theme_radar(trade_date: str = None, dry_run: bool = False):
     try:
         # 1. TOP 100 提取
         print("\n[THEME] Step 1: TOP 100 提取...")
-        top100 = get_top100_by_amount()
+        top100 = get_top100_by_amount(trade_date=TRADE_DATE)
         if top100.empty:
             print("[THEME] 无数据, 退出")
             return None
@@ -483,11 +521,17 @@ def run_theme_radar(trade_date: str = None, dry_run: bool = False):
 
             # ── 用 labeled 数据补全每只股票的 pct_chg / close ──
             price_map = {s["ts_code"]: {"pct_chg": s["pct_chg"], "close": s["close"]} for s in labeled}
+            # 构建快照回退表（AI 聚类可能包含不在 TOP100 的关联票）
+            _snap = pd.read_csv(SNAPSHOT_FILE, dtype={"ts_code": str})
+            _snap_map = {r["ts_code"]: {"pct_chg": r["pct_chg"], "close": r["close"]} for _, r in _snap.iterrows()}
             for c in cluster_list:
                 for s in (c.get("stocks") or []):
                     code = s.get("code", "")
-                    # AI 可能返回带/不带后缀的 code，做兼容匹配
+                    # 1) 精确匹配 + 后缀兼容
                     pm = price_map.get(code) or price_map.get(code + ".SZ") or price_map.get(code + ".SH")
+                    # 2) 快照回退（AI 可能纳入非 TOP100 的关联股票）
+                    if not pm:
+                        pm = _snap_map.get(code) or _snap_map.get(code + ".SZ") or _snap_map.get(code + ".SH")
                     if pm:
                         s["pct_chg"] = pm["pct_chg"]
                         s["close"] = pm["close"]

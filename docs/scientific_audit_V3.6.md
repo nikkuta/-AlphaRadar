@@ -930,7 +930,7 @@ def get_yesterday_count_250y(conn):
 | `is_doji, is_yang_doji` | indicators.py | AI Prompt 中可能有展示但打分不依赖 |
 | `is_big_yang` | indicators.py | 打分用 closing_range_pct，不用此标记 |
 | `volatility_contraction` | indicators.py | VCP 的 compression_ratio 替代 |
-| `base_high_resistance` | feature_extractor.py | tech_scorer 完全不读 |
+| `base_high_resistance` | feature_extractor.py | tech_scorer 不读，但 scoring_engine.py L436 用于 AI evaluation 突破状态描述 |
 | `atr_5, atr_60` | feature_extractor.py | tech_scorer 只用 atr_20 |
 
 **🟡 问题48: 全市场5200+只股票，每只都计算这些字段 → 每只浪费约 2-3ms CPU 时间，全市场累计浪费约 10-15 秒/天**

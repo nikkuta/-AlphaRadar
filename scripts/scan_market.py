@@ -226,8 +226,14 @@ def main():
     # ── 保存 TOP100 成交额快照 (供 theme_radar 读取) ────────────────────
     if all_stock_data:
         snapshot_rows = []
+        stale_count = 0
         for ts_code, df in all_stock_data:
             last = df.iloc[-1]
+            last_date = str(last.get("trade_date", ""))
+            # 标脏：实际数据日期不是目标日期（Tushare 延迟/缺失）
+            is_stale = (last_date != END_DATE)
+            if is_stale:
+                stale_count += 1
             snapshot_rows.append({
                 "ts_code": ts_code,
                 "name": stock_name.get(ts_code, ""),
@@ -238,10 +244,18 @@ def main():
                 "amount": float(last.get("amount", 0)),
                 "vol": float(last.get("vol", 0)),
                 "pct_chg": float(last.get("pct_chg", 0)),
+                "data_date": last_date,
+                "is_stale": is_stale,
             })
         snap_df = pd.DataFrame(snapshot_rows).nlargest(100, "amount")
         snap_df.to_csv(SNAPSHOT_FILE, index=False, encoding="utf-8-sig")
+        stale_in_top = snap_df["is_stale"].sum()
         print(f"[SNAP] TOP100 快照已保存: {SNAPSHOT_FILE} ({snap_df['amount'].iloc[-1]:.0f} 千元门槛)")
+        if stale_in_top > 0:
+            print(f"[SNAP] ⚠️ 其中 {stale_in_top} 只数据延迟（非今日），已标脏")
+            # 打印延迟详情
+            for _, r in snap_df[snap_df["is_stale"]].iterrows():
+                print(f"       {r['ts_code']} {r['name']}: 数据日期={r['data_date']}, 涨幅={r['pct_chg']:.1f}%")
 
     # ── Step 3: 写入 SQLite ──────────────────────────────────────────────
     print("\n[DB] 正在写入 SQLite...")
