@@ -98,6 +98,15 @@
         .chat-msg.system { align-self: center; color: #64748b; font-size: 0.7rem; }
         .chat-streaming::after { content: '|'; animation: chatBlink 0.8s infinite; color: #38bdf8; }
         @keyframes chatBlink { 0%,100% { opacity: 1; } 50% { opacity: 0; } }
+        .chat-thinking { color: #64748b; font-style: italic; font-size: 0.78rem; }
+        .chat-rendered { word-break: break-word; }
+        .chat-rendered br { display: block; content: ''; margin-top: 0.25rem; }
+        .chat-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 0.5rem 0; border-radius: 0.4rem; }
+        .chat-table-wrap table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 0.7rem; }
+        .chat-table-wrap th, .chat-table-wrap td { padding: 0.3rem 0.5rem; border: 1px solid rgba(148,163,184,0.15); text-align: left; white-space: nowrap; }
+        .chat-table-wrap th { background: rgba(56,189,248,0.08); color: #38bdf8; font-weight: 500; }
+        .chat-table-wrap td { color: #94a3b8; }
+        .chat-table-wrap td:last-child, .chat-table-wrap th:last-child { white-space: normal; min-width: 100px; }
         .chat-input-area { padding: 0.75rem 1rem; border-top: 1px solid #334155;
             display: flex; gap: 0.5rem; align-items: flex-end; flex-shrink: 0; }
         .chat-input-area textarea { flex: 1; background: #1e293b; border: 1px solid #334155;
@@ -1768,7 +1777,8 @@ async function sendModalChatMessage() {
     const aiMsg = { role: 'assistant', content: '', timestamp: Date.now(), streaming: true };
     chatState.messages.push(aiMsg);
     const aiEl = renderChatMsg('assistant', '');
-    aiEl.classList.add('chat-streaming');
+    aiEl.classList.add('chat-streaming', 'chat-thinking');
+    aiEl.textContent = '正在思考…';
 
     chatState.isStreaming = true;
     document.getElementById('modalChatSendBtn').disabled = true;
@@ -1843,7 +1853,10 @@ async function sendModalChatMessage() {
                 if (!line.startsWith('data: ')) continue;
                 try {
                     const d = JSON.parse(line.slice(6));
-                    if (d.token) { full += d.token; aiMsg.content = full; aiEl.textContent = full; scrollChatToBottom(); }
+                    if (d.token) {
+                        if (!full) { aiEl.classList.remove('chat-thinking'); aiEl.textContent = ''; }
+                        full += d.token; aiMsg.content = full; aiEl.textContent = full; scrollChatToBottom();
+                    }
                     else if (d.done) {}
                     else if (d.error) {
                         full = full || d.error;
@@ -1862,6 +1875,7 @@ async function sendModalChatMessage() {
         }
         aiMsg.streaming = false;
         aiEl.classList.remove('chat-streaming');
+        if (full && aiMsg.role !== 'error') renderChatMarkdown(aiEl, full);
     } catch (err) {
         let errMsg = err.message || '';
         if (errMsg.includes('Failed to fetch') || errMsg.includes('NetworkError') || errMsg.includes('无法连接')) {
@@ -1887,6 +1901,49 @@ async function sendModalChatMessage() {
     saveChatHistory(key, chatState.messages.filter(m => !m.streaming && m.role !== 'error'));
 }
 
+function renderChatMarkdown(el, raw) {
+    // 粗体 **text** → <strong>text</strong>
+    let html = raw.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+
+    // Markdown 表格 → HTML 表格（含水平滚动容器）
+    const lines = html.split('\n');
+    const out = [];
+    let i = 0;
+    while (i < lines.length) {
+        const line = lines[i];
+        // 检测表格起始：当前行含 | 且下一行是分隔行 |---|
+        if (line.includes('|') && i + 1 < lines.length && /^\|?[\s:|-]+\|[\s|:-]+\|?$/.test(lines[i + 1])) {
+            const rows = [];
+            while (i < lines.length && lines[i].includes('|')) {
+                rows.push(lines[i]);
+                i++;
+            }
+            // 行0=表头, 行1=分隔行(跳过), 行2+=数据行
+            let tableHtml = '<div class="chat-table-wrap"><table>';
+            rows.forEach((row, idx) => {
+                if (idx === 1) return;
+                const cells = row.split('|').filter(c => c.trim() !== '');
+                const tag = idx === 0 ? 'th' : 'td';
+                tableHtml += '<tr>';
+                cells.forEach(cell => { tableHtml += '<' + tag + '>' + cell.trim() + '</' + tag + '>'; });
+                tableHtml += '</tr>';
+            });
+            tableHtml += '</table></div>';
+            out.push(tableHtml);
+        } else {
+            out.push(lines[i]);
+            i++;
+        }
+    }
+    html = out.join('\n');
+
+    // 换行 → <br>
+    html = html.replace(/\n/g, '<br>');
+
+    el.innerHTML = html;
+    el.classList.add('chat-rendered');
+}
+
 function renderChatMsg(role, content) {
     const c = document.getElementById('modalChatMessages');
     const empty = c.querySelector('.chat-empty-state');
@@ -1901,7 +1958,10 @@ function renderChatMsg(role, content) {
 function renderAllChatMessages() {
     document.getElementById('modalChatMessages').innerHTML = '';
     if (!chatState.messages || chatState.messages.length === 0) { showChatEmpty(); return; }
-    chatState.messages.forEach(m => renderChatMsg(m.role, m.content));
+    chatState.messages.forEach(m => {
+        const el = renderChatMsg(m.role, m.content);
+        if (m.role === 'assistant' && m.content && !m.streaming) renderChatMarkdown(el, m.content);
+    });
 }
 
 function scrollChatToBottom() {
