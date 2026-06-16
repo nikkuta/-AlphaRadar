@@ -10,7 +10,7 @@ AlphaRadar V1 — 全自动管线 (Pipeline)
   Step 4/7: theme_radar.py         (主线雷达 TOP100+AI聚类 — V3.0 新接入)
   Step 5/7: scoring_engine.py      (V3.0 三维融合打分 — 替代旧 master_agent)
   Step 6/7: sync_to_supabase.py    (Supabase 数据同步)
-  Step 7/7: app.py                 (启动对话代理 FastAPI 服务，后台运行)
+  Step 7/7: app.py                 (启动对话代理 FastAPI 服务，默认跳过—ECS 已接管；用 --start-chat 启用)
 
 用法:
     python pipeline.py                          # 盘后全面板
@@ -19,7 +19,7 @@ AlphaRadar V1 — 全自动管线 (Pipeline)
     python pipeline.py --skip-theme              # 跳过主线雷达
     python pipeline.py --skip-scoring            # 跳过打分（兼容 --skip-master）
     python pipeline.py --skip-sync               # 跳过 Supabase 同步
-    python pipeline.py --skip-chat               # 跳过对话代理启动
+    python pipeline.py --start-chat               # 本地启动对话代理（ECS 已接管，通常无需此步）
     python pipeline.py --scan-limit 100          # 调试: 只扫前100只
 """
 
@@ -462,7 +462,7 @@ def run_pipeline(
     skip_sync: bool = False,
     scan_limit: int = 0,
     since_hours: int = None,
-    skip_chat: bool = False,
+    skip_chat: bool = True,
     _is_gap_fill: bool = False,  # 内部标记：缺口补跑时不递归检测缺口
 ):
     """执行完整的盘后全自动管线: gap-fill → scan → feishu → radar → theme → scoring → sync → chat。"""
@@ -557,10 +557,10 @@ def run_pipeline(
         sync_cmd = [sys.executable, "scripts/sync_to_supabase.py", date]
         results["sync"] = _run_step("Step 6/7: Supabase 数据同步", sync_cmd, timeout=600)
 
-    # ── Step 7: 对话代理服务（后台启动） ──────────────────────────────────
+    # ── Step 7: 对话代理服务（默认跳过，ECS 已接管；--start-chat 启用本地服务）──
     if skip_chat:
-        print(f"\n[SKIP] Step 7/7: 对话代理服务 (--skip-chat)")
-        results["chat"] = {"success": True, "duration": 0, "message": "Skipped"}
+        print(f"\n[SKIP] Step 7/7: 对话代理服务 (ECS 已接管，跳过本地启动)")
+        results["chat"] = {"success": True, "duration": 0, "message": "Skipped (ECS running)"}
     else:
         results["chat"] = _start_chat_service()
         status = "OK" if results["chat"]["success"] else "WARN"
@@ -610,7 +610,10 @@ if __name__ == "__main__":
     skip_theme = "--skip-theme" in args
     skip_scoring = "--skip-scoring" in args or "--skip-master" in args  # --skip-master 为别名
     skip_sync = "--skip-sync" in args
-    skip_chat = "--skip-chat" in args
+    skip_chat = "--start-chat" not in args  # 默认跳过，ECS 已接管；显式 --start-chat 才启动本地服务
+    # 兼容旧参数 --skip-chat（效果同默认）
+    if "--skip-chat" in args:
+        skip_chat = True
     scan_limit = 0
     since_hours = None
 
