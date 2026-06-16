@@ -482,22 +482,29 @@ async def stream_deepseek(
                     yield f"data: {json.dumps({'error': f'DeepSeek API 错误 ({resp.status_code}): {body[:200]}'})}\n\n"
                     return
 
-                async for line_bytes in resp.aiter_lines():
-                    line = line_bytes.strip()
-                    if not line or not line.startswith("data: "):
-                        continue
-                    data_str = line[6:]  # 去掉 "data: " 前缀
-                    if data_str == "[DONE]":
-                        yield f"data: {json.dumps({'done': True})}\n\n"
-                        break
-                    try:
-                        chunk = json.loads(data_str)
-                        delta = chunk.get("choices", [{}])[0].get("delta", {})
-                        content = delta.get("content", "")
-                        if content:
-                            yield f"data: {json.dumps({'token': content})}\n\n"
-                    except json.JSONDecodeError:
-                        continue
+                # 逐字节流式读取 DeepSeek SSE，手动解析避免任何缓冲
+                buf = b""
+                async for chunk in resp.aiter_bytes():
+                    buf += chunk
+                    # 按 SSE 双换行分割完整消息
+                    while b"\n\n" in buf:
+                        msg_bytes, buf = buf.split(b"\n\n", 1)
+                        for line_bytes in msg_bytes.split(b"\n"):
+                            line = line_bytes.decode("utf-8", errors="replace").strip()
+                            if not line or not line.startswith("data: "):
+                                continue
+                            data_str = line[6:]
+                            if data_str == "[DONE]":
+                                yield f"data: {json.dumps({'done': True})}\n\n"
+                                return
+                            try:
+                                chunk_data = json.loads(data_str)
+                                delta = chunk_data.get("choices", [{}])[0].get("delta", {})
+                                content = delta.get("content", "")
+                                if content:
+                                    yield f"data: {json.dumps({'token': content})}\n\n"
+                            except json.JSONDecodeError:
+                                continue
     except httpx.TimeoutException:
         yield f"data: {json.dumps({'error': 'DeepSeek API 请求超时 (60s)'})}\n\n"
     except Exception as e:
