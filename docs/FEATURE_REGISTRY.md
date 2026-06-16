@@ -262,7 +262,9 @@ python scripts/scoring_engine.py 20260610 --dry      # 干跑模式
 - 语义翻译函数（MA偏离→盘面语言、VCP→结构解读、追高风险等级）直接复用 `scoring_engine.py` L415-588 规则
 - System Prompt 含知识边界声明、内化反思机制、反模式禁止列表、分析/讨论双模式切换
 - 多轮对话超过 15 条时自动追加防遗忘提醒
-- 启动: `python app.py` → `http://localhost:8000`
+- **安全**: Token 校验（`X-Chat-Token` 头部）+ 每 IP 每分钟 10 次速率限制
+- 本地启动: `python app.py` → `http://localhost:8000`
+- **生产部署**: 阿里云 ECS（2C2G Ubuntu 24.04）+ Caddy 反向代理（`chat.fanyucai.top` → `127.0.0.1:8000`）+ 自动 Let's Encrypt HTTPS + systemd 保活
 
 **前端设计**:
 - 浮动对话面板：桌面端 420px 右侧滑入，移动端全屏覆盖
@@ -271,12 +273,24 @@ python scripts/scoring_engine.py 20260610 --dry      # 干跑模式
 - 日期标签显示当前数据日期，可切换历史
 
 **启动方式**:
+
+**本地开发**:
 ```powershell
 # 终端1: 前端
 cd frontend; python -m http.server 8080
 
 # 终端2: 对话后端
 python app.py
+```
+
+**生产部署（ECS + Caddy + systemd）**:
+```
+架构: Vercel(frontend) → HTTPS → Caddy(chat.fanyucai.top) → 127.0.0.1:8000(app.py)
+- app.py 监听 127.0.0.1:8000，仅允许本地 Caddy 反代
+- Caddy 自动申请 Let's Encrypt 证书，80/443 端口对外
+- systemd 服务 alpharadar-chat.service 守护进程，崩溃自动重启
+- 一键部署: bash scripts/deploy_ecs.sh
+- DNS: chat.fanyucai.top A → ECS公网IP
 ```
 
 ### 2.8 旧版 Master Agent — ❌ 已删除
