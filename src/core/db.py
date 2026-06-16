@@ -85,6 +85,7 @@ CREATE TABLE IF NOT EXISTS signals (
     atr_60                  REAL DEFAULT 0,
     closing_range_pct       REAL DEFAULT 0,
     trade_plan              TEXT DEFAULT '{}',
+    matched_essays          TEXT DEFAULT '[]',
     technical_commentary    TEXT DEFAULT '',
     -- V3.0 三维打分
     scoring_json            TEXT DEFAULT '{}',
