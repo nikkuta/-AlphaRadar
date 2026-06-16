@@ -120,6 +120,10 @@
             white-space: nowrap; transition: opacity 0.15s; flex-shrink: 0; }
         .chat-send-btn:disabled { opacity: 0.4; cursor: not-allowed; }
         .chat-empty-state { text-align: center; color: #64748b; padding: 3rem 1rem; font-size: 0.85rem; }
+        /* Cluster card collapse */
+        .cluster-toggle { cursor: pointer; color: #475569; transition: color 0.15s; user-select: none; font-size: 1rem; line-height: 1; }
+        .cluster-toggle:hover { color: #94a3b8; }
+        .cluster-stocks.collapsed { display: none; }
     </style>
 </head>
 <body class="bg-[#0b1120] text-slate-200 min-h-screen">
@@ -249,7 +253,7 @@
                         <th class="text-left px-2 sm:px-3 py-2 font-medium w-14">代码</th>
                         <th class="text-left px-2 sm:px-3 py-2 font-medium">名称</th>
                         <th class="text-right px-2 sm:px-3 py-2 font-medium">涨幅</th>
-                        <th class="text-center px-2 sm:px-3 py-2 font-medium">总分</th>
+                        <th class="text-center px-2 sm:px-3 py-2 font-medium whitespace-nowrap">总分</th>
                         <th class="text-center px-1 py-2 font-medium text-[10px] sm:text-xs whitespace-nowrap">技术</th>
                         <th class="text-center px-1 py-2 font-medium text-[10px] sm:text-xs whitespace-nowrap">宏观</th>
                         <th class="text-center px-1 py-2 font-medium text-[10px] sm:text-xs whitespace-nowrap">情绪</th>
@@ -931,22 +935,31 @@ function renderClusterCards(clusters, container) {
                 chgHtml = `<span class="font-mono text-[11px] ${clr} shrink-0">${sgn}${amt.toFixed(2)} ${sgn}${pct.toFixed(1)}%</span>`;
             }
             return `<div class="flex items-center gap-1.5 text-xs">
-                <span class="text-slate-300 whitespace-nowrap inline-block w-12">${s.name}</span>
+                <span class="text-slate-300 whitespace-nowrap w-12 shrink-0">${s.name}</span>
                 ${chgHtml}
-                <span class="flex-1 hidden sm:block"></span>
-                <span class="flex gap-1 overflow-x-auto whitespace-nowrap max-w-[130px] sm:max-w-none" style="scrollbar-width:none">${tagsHtml}</span>
+                <span class="flex-1 min-w-[4px]"></span>
+                <span class="flex gap-1 overflow-x-auto whitespace-nowrap max-w-[9em] sm:max-w-[13em] shrink-0 justify-end" style="scrollbar-width:none">${tagsHtml}</span>
             </div>`;
         }).join('');
 
         return `<div class="glass-card rounded-lg p-3 ${borderCls}">
             <div class="flex items-center gap-2 mb-1.5">
                 <span class="text-xs font-bold px-2 py-0.5 rounded ${typeCls}">${c.cluster_type}</span>
-                <span class="text-sm font-semibold text-slate-200">${c.cluster_name}</span>
+                <span class="text-sm font-semibold text-slate-200 flex-1">${c.cluster_name}</span>
+                <span class="cluster-toggle" onclick="toggleClusterStocks(this)" title="折叠/展开">▾</span>
             </div>
             <p class="text-xs text-slate-400 mb-2 leading-relaxed">${c.core_logic}</p>
-            <div class="space-y-1 mt-2 pt-2 border-t border-slate-700/40">${stocksHtml}</div>
+            <div class="cluster-stocks space-y-1 mt-2 pt-2 border-t border-slate-700/40">${stocksHtml}</div>
         </div>`;
     }).join('');
+}
+
+function toggleClusterStocks(el) {
+    const card = el.closest('.glass-card');
+    const stocks = card.querySelector('.cluster-stocks');
+    if (!stocks) return;
+    stocks.classList.toggle('collapsed');
+    el.textContent = stocks.classList.contains('collapsed') ? '▸' : '▾';
 }
 
 // ── 3. 底部信号池：筛选 + 表格 + 展开（AI总评+Agent D）──
