@@ -1,16 +1,20 @@
 """
-AlphaRadar V3.6 — 股票对话 AI 代理服务
+AlphaRadar V3.7 — 股票对话 AI 代理服务
 ========================================
 为前端对话面板提供 DeepSeek API 流式代理。
 负责全部 Prompt 工程（语义翻译、分层注入、约束管理）。
 
-启动: python app.py  →  http://localhost:8000
+启动: python app.py  →  http://127.0.0.1:8000
+
+安全: Token 校验 + IP 速率限制，部署时设 CHAT_TOKEN 环境变量
 """
 
 import sys
 import json
+import os
 import time
 import re
+from collections import defaultdict
 from pathlib import Path
 from typing import Optional, Dict, Any, List, AsyncGenerator
 
@@ -35,14 +39,37 @@ from fastapi.responses import StreamingResponse, JSONResponse
 
 app = FastAPI(title="AlphaRadar Chat Agent", version="1.0.0")
 
-# CORS — MVP 阶段允许所有来源
+# CORS — 仅允许已知前端来源
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[
+        "https://fanyucai.top",
+        "http://localhost:8080",
+        "http://127.0.0.1:8080",
+    ],
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["POST", "GET", "OPTIONS"],
+    allow_headers=["Content-Type", "X-Chat-Token"],
 )
+
+# ── 安全: Token & 速率限制 ─────────────────────────────────────────────────
+CHAT_TOKEN = os.getenv("CHAT_TOKEN", "").strip()
+RATE_LIMIT = 10          # 每 IP 每分钟最大请求数
+RATE_WINDOW = 60          # 时间窗口（秒）
+_rate_store: Dict[str, List[float]] = defaultdict(list)
+
+
+def _clean_rate_store():
+    """清理过期的速率记录（每次请求时调用）"""
+    now = time.time()
+    cutoff = now - RATE_WINDOW
+    expired_ips = []
+    for ip, times in _rate_store.items():
+        _rate_store[ip] = [t for t in times if t > cutoff]
+        if not _rate_store[ip]:
+            expired_ips.append(ip)
+    for ip in expired_ips:
+        del _rate_store[ip]
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -519,12 +546,29 @@ async def stream_deepseek(
 async def chat(request: Request):
     """接收前端对话请求，构造 Prompt，流式返回 AI 回复。
 
+    Headers: X-Chat-Token（Token 校验）
     Request Body:
         {
             "signal_data": {...},    # 股票完整信号数据 (首次对话必传)
             "messages": [...]        # 对话历史 [{role, content}, ...]
         }
     """
+    # ── Token 校验 ──
+    if CHAT_TOKEN:
+        client_token = request.headers.get("X-Chat-Token", "")
+        if client_token != CHAT_TOKEN:
+            return JSONResponse({"error": "未授权访问"}, status_code=401)
+
+    # ── 速率限制 ──
+    client_ip = request.client.host if request.client else "unknown"
+    _clean_rate_store()
+    now = time.time()
+    if len(_rate_store[client_ip]) >= RATE_LIMIT:
+        return JSONResponse(
+            {"error": f"请求过于频繁，每分钟最多 {RATE_LIMIT} 次"},
+            status_code=429
+        )
+    _rate_store[client_ip].append(now)
     try:
         body = await request.json()
     except Exception:
@@ -587,4 +631,4 @@ if __name__ == "__main__":
     print(f"DeepSeek: {DEEPSEEK_MODEL} @ {DEEPSEEK_BASE_URL}")
     print(f"API Key 已配置: {'是' if DEEPSEEK_API_KEY else '否'}")
     print("=" * 60)
-    uvicorn.run(app, host="0.0.0.0", port=8000, log_level="info")
+    uvicorn.run(app, host="127.0.0.1", port=8000, log_level="info")

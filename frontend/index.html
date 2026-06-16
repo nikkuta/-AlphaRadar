@@ -1678,9 +1678,11 @@ window.addEventListener('resize', () => {
 //  对话模块 — AI 深度对话
 // ═══════════════════════════════════════════════════════════
 
-const CHAT_API = 'http://localhost:8000/api/chat';
-// HTTPS 页面请求 HTTP API 会被浏览器 Mixed Content 策略拦截
-const CHAT_AVAILABLE = !(window.location.protocol === 'https:' && CHAT_API.startsWith('http:'));
+// 本地开发用 localhost:8000，线上用 ECS HTTPS
+const CHAT_API = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+    ? 'http://localhost:8000/api/chat'
+    : 'https://chat.fanyucai.top/api/chat';
+const CHAT_TOKEN = 'ar_84eb01ae';
 
 let chatState = {
     ts_code: null,
@@ -1744,11 +1746,6 @@ function clearModalChat() {
 }
 
 function showChatEmpty() {
-    if (!CHAT_AVAILABLE) {
-        document.getElementById('modalChatMessages').innerHTML =
-            '<div class="chat-empty-state"><p class="mb-1 text-amber-400">⚠️ 对话功能不可用（HTTPS → HTTP 被浏览器拦截）</p><p class="text-xs text-slate-600">请改用 <a href="http://localhost:8080/" class="text-cyan-400 underline font-bold">http://localhost:8080</a> 访问本页面以启用 AI 对话</p></div>';
-        return;
-    }
     document.getElementById('modalChatMessages').innerHTML =
         '<div class="chat-empty-state"><p class="mb-1">AI 已就绪，输入问题开始分析</p><p class="text-xs text-slate-600">基于三维打分、AI概念、研报等管线数据多轮分析</p></div>';
 }
@@ -1759,7 +1756,6 @@ async function sendModalChatMessage() {
     const text = input.value.trim();
     if (!text) return;
     if (!chatState.signalData) { renderChatMsg('error', '请先从信号池打开一只股票'); return; }
-    if (!CHAT_AVAILABLE) { renderChatMsg('error', '请使用 http://localhost:8080 访问以启用 AI 对话'); return; }
 
     const userMsg = { role: 'user', content: text, timestamp: Date.now() };
     chatState.messages.push(userMsg);
@@ -1777,7 +1773,10 @@ async function sendModalChatMessage() {
 
     try {
         const resp = await fetch(CHAT_API, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            method: 'POST', headers: {
+                'Content-Type': 'application/json',
+                'X-Chat-Token': CHAT_TOKEN,
+            },
             body: JSON.stringify({
                 signal_data: chatState.signalData,
                 messages: chatState.messages.filter(m => m.role !== 'error' && !m.streaming)
