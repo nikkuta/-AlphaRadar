@@ -419,6 +419,11 @@ python src/radar/market_radar.py 20260610
 
 **V3.0 JSON 格式**: `clusters[]` 替代旧版 `absolute_mainlines[] + emerging_themes[]`，股票用对象 `{"code","name","tags"}` 替代纯字符串
 
+**前端 UI (V3.7)**:
+- 卡片流 grid 布局，左右分栏：左列固定（名称+涨跌幅），右列统一滑动（标签 `max-w-[9em]`）
+- 折叠按钮：主线类默认展开，防守/噪音默认折叠
+- 信号池表格 `overflow-x:auto` 水平滑动，行业列移至最右，表头 `whitespace-nowrap` 防换行
+
 **霸榜值逻辑**:
 - 查近 5 天 `top_100_history` 表出现次数
 - ≥ 3 次：常驻中军
