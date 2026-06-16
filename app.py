@@ -14,6 +14,8 @@ import re
 from pathlib import Path
 from typing import Optional, Dict, Any, List, AsyncGenerator
 
+import httpx
+
 # ── 路径设置 ──────────────────────────────────────────────────────────────────
 _PROJECT_ROOT = Path(__file__).resolve().parent
 _SRC_DIR = str(_PROJECT_ROOT / "src")
@@ -30,8 +32,6 @@ from config.settings import (
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse, JSONResponse
-import urllib.request
-import urllib.error
 
 app = FastAPI(title="AlphaRadar Chat Agent", version="1.0.0")
 
@@ -436,7 +436,7 @@ AI总评（管线自动生成，可引用但不要复述）:
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-#  DeepSeek 流式调用
+#  DeepSeek 流式调用 (httpx 异步)
 # ═══════════════════════════════════════════════════════════════════════════════
 
 async def stream_deepseek(
@@ -475,37 +475,31 @@ async def stream_deepseek(
     }
 
     try:
-        req = urllib.request.Request(
-            url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers=headers,
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            # 逐行读取 SSE 流
-            for line_bytes in resp:
-                line = line_bytes.decode("utf-8").strip()
-                if not line or not line.startswith("data: "):
-                    continue
-                data_str = line[6:]  # 去掉 "data: " 前缀
-                if data_str == "[DONE]":
-                    yield f"data: {json.dumps({'done': True})}\n\n"
-                    break
-                try:
-                    chunk = json.loads(data_str)
-                    delta = chunk.get("choices", [{}])[0].get("delta", {})
-                    content = delta.get("content", "")
-                    if content:
-                        yield f"data: {json.dumps({'token': content})}\n\n"
-                except json.JSONDecodeError:
-                    continue
-    except urllib.error.HTTPError as e:
-        error_body = ""
-        try:
-            error_body = e.read().decode("utf-8")[:200]
-        except Exception:
-            pass
-        yield f"data: {json.dumps({'error': f'DeepSeek API 错误 ({e.code}): {error_body}'})}\n\n"
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            async with client.stream("POST", url, json=payload, headers=headers) as resp:
+                if resp.status_code != 200:
+                    body = await resp.aread()
+                    yield f"data: {json.dumps({'error': f'DeepSeek API 错误 ({resp.status_code}): {body[:200]}'})}\n\n"
+                    return
+
+                async for line_bytes in resp.aiter_lines():
+                    line = line_bytes.strip()
+                    if not line or not line.startswith("data: "):
+                        continue
+                    data_str = line[6:]  # 去掉 "data: " 前缀
+                    if data_str == "[DONE]":
+                        yield f"data: {json.dumps({'done': True})}\n\n"
+                        break
+                    try:
+                        chunk = json.loads(data_str)
+                        delta = chunk.get("choices", [{}])[0].get("delta", {})
+                        content = delta.get("content", "")
+                        if content:
+                            yield f"data: {json.dumps({'token': content})}\n\n"
+                    except json.JSONDecodeError:
+                        continue
+    except httpx.TimeoutException:
+        yield f"data: {json.dumps({'error': 'DeepSeek API 请求超时 (60s)'})}\n\n"
     except Exception as e:
         yield f"data: {json.dumps({'error': f'AI服务暂时不可用: {str(e)[:100]}'})}\n\n"
 
@@ -538,18 +532,22 @@ async def chat(request: Request):
     # ── 构造 API 消息列表 ──
     api_messages = []
 
-    # 如果是新对话（messages 为空），注入数据模板作为第一条 User Message
-    if not messages and signal_data:
+    # 判断是否需要注入数据：没有已注入标记 且 对话中没有 assistant 回复
+    has_data_marker = any("══ 第〇层：身份锚点 ══" in (m.get("content", "") or "") for m in messages)
+    has_assistant = any(m.get("role") == "assistant" for m in messages)
+
+    # 首次对话：注入结构化股票数据作为第一条 User Message
+    if signal_data and not has_data_marker and not has_assistant:
         data_text = build_data_message(signal_data)
         api_messages.append({"role": "user", "content": data_text})
-    else:
-        # 已有对话历史，直接使用
-        for msg in messages:
-            role = msg.get("role", "user")
-            content = msg.get("content", "")
-            # 只允许 user / assistant 角色
-            if role in ("user", "assistant") and content:
-                api_messages.append({"role": role, "content": content})
+
+    # 追加对话历史
+    for msg in messages:
+        role = msg.get("role", "user")
+        content = msg.get("content", "")
+        # 只允许 user / assistant 角色
+        if role in ("user", "assistant") and content:
+            api_messages.append({"role": role, "content": content})
 
     if not api_messages:
         return JSONResponse({"error": "没有可发送的消息"}, status_code=400)
