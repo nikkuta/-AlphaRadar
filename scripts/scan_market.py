@@ -19,6 +19,7 @@ AlphaRadar V1 — 全市场扫描主引擎
 
 import sys
 import time
+import json
 import pandas as pd
 from datetime import datetime
 from pathlib import Path
@@ -42,6 +43,9 @@ START_DATE = "20220101"  # 拉取 K 线起始日期
 
 # 快照文件路径 (供 theme_radar 读取)
 SNAPSHOT_FILE = Path(__file__).resolve().parent.parent / "cache" / "snapshot_today.csv"
+
+# pending 目录 (记录当日无 Tushare 数据的股票, 供次日回填)
+PENDING_DIR = Path(__file__).resolve().parent.parent / "cache" / "pending"
 
 # 回溯模式 / --scan-limit：命令行参数解析
 _date_arg = None
@@ -98,6 +102,7 @@ def main():
     layer_fail_count = Counter()
     no_data_count = 0
     scanned_count = 0
+    pending_stocks = []     # 当日无数据的股票, 记录到 cache/pending/ 供次日回填
 
     # 收集全量数据用于温度计/板块计算
     all_stock_data = []       # list of (ts_code, df) — 所有有效股票
@@ -119,6 +124,12 @@ def main():
         df = get_daily_data(ts_code, start_date=START_DATE, end_date=END_DATE)
 
         if df.empty:
+            no_data_count += 1
+            continue
+
+        # 校验最新数据日期是否匹配 END_DATE，防止 Tushare 未更新时用旧数据冒充
+        if df.iloc[-1]["trade_date"] != END_DATE:
+            pending_stocks.append(ts_code)
             no_data_count += 1
             continue
 
@@ -323,6 +334,15 @@ def main():
         pct = round(count / scanned_count * 100, 1) if scanned_count > 0 else 0
         bar = "#" * int(pct / 2)
         print(f"  {label}: {count} 只 ({pct}%) {bar}")
+
+    # ── 记录无数据股票到 pending 文件，供次日自动回填 ──────────────────────
+    if pending_stocks:
+        PENDING_DIR.mkdir(parents=True, exist_ok=True)
+        pending_file = PENDING_DIR / f"{END_DATE}.json"
+        with open(pending_file, "w", encoding="utf-8") as f:
+            json.dump(pending_stocks, f, ensure_ascii=False)
+        print(f"\n[PENDING] {len(pending_stocks)} 只股票无 {END_DATE} 数据, 已记录到 {pending_file}")
+        print(f"  (次日管线运行时会自动回填)")
     print()
 
 

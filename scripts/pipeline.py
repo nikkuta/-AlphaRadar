@@ -104,6 +104,127 @@ def _fill_pipeline_gaps(target_date: str, **skip_flags):
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
+#  待补数据自动回填 (pending 机制)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def _backfill_pending_indicators(target_date: str):
+    """回填历史交易日缺失的 daily_indicators 和 rs_daily 数据。
+
+    检查 cache/pending/ 目录下早于 target_date 的待补文件，
+    对其中每只股票尝试从 Tushare 拉取当日数据并写入 SQLite。
+    全部补齐则删除 pending 文件，部分补齐则更新为剩余清单。
+    """
+    import json
+    from pathlib import Path
+
+    pending_dir = PROJECT_ROOT / "cache" / "pending"
+    if not pending_dir.exists():
+        return
+
+    pending_files = sorted(pending_dir.glob("*.json"))
+    # 只处理早于 target_date 的文件（当日的留给本次扫描处理）
+    old_files = [f for f in pending_files if f.stem < target_date]
+
+    if not old_files:
+        return
+
+    print(f"\n[PENDING-BACKFILL] ========================================")
+    print(f"[PENDING-BACKFILL] 发现 {len(old_files)} 个历史待补文件")
+
+    from core.data_fetcher import get_daily_data
+    from engine.indicators import calculate_original_rs
+    from core.db import get_connection, upsert_daily_indicators, upsert_rs_daily
+
+    conn = get_connection()
+
+    try:
+        for pf in old_files:
+            pending_date = pf.stem
+            with open(pf, "r", encoding="utf-8") as f:
+                stocks = json.load(f)
+
+            print(f"\n[PENDING-BACKFILL] {pending_date}: {len(stocks)} 只待补")
+
+            daily_rows = []
+            rs_rows = []
+            still_pending = []
+
+            # 拉取上证指数用于 RS 计算
+            from core.data_fetcher import get_index_data
+            sh_idx = get_index_data("000001.SH", "20220101", pending_date)
+
+            for ts_code in stocks:
+                df = get_daily_data(ts_code, "20220101", pending_date)
+                if df.empty or df.iloc[-1]["trade_date"] != pending_date:
+                    still_pending.append(ts_code)
+                    continue
+
+                # 只取 pending_date 这一行
+                df = df[df["trade_date"] <= pending_date]
+                if len(df) < 5:
+                    still_pending.append(ts_code)
+                    continue
+
+                last = df.iloc[-1]
+                close_s = df["close"]
+                vol_s = df["vol"]
+
+                daily_rows.append({
+                    "date": pending_date,
+                    "ts_code": ts_code,
+                    "open": round(float(last.get("open", 0)), 2),
+                    "high": round(float(last.get("high", 0)), 2),
+                    "low": round(float(last.get("low", 0)), 2),
+                    "close": round(float(last.get("close", 0)), 2),
+                    "vol": round(float(last.get("vol", 0)), 2),
+                    "vol_ma5": round(float(vol_s.rolling(5, min_periods=5).mean().iloc[-1]), 2)
+                        if len(close_s) >= 5 else None,
+                    "ma5": round(float(close_s.rolling(5, min_periods=5).mean().iloc[-1]), 2)
+                        if len(close_s) >= 5 else None,
+                    "ma10": round(float(close_s.rolling(10, min_periods=10).mean().iloc[-1]), 2)
+                        if len(close_s) >= 10 else None,
+                    "ma20": round(float(close_s.rolling(20, min_periods=20).mean().iloc[-1]), 2)
+                        if len(close_s) >= 20 else None,
+                })
+
+                # RS 回填
+                if not sh_idx.empty and len(df) >= 21:
+                    rs_result = calculate_original_rs(df, sh_idx)
+                    if not rs_result.empty:
+                        latest = rs_result[rs_result["date"] == pending_date]
+                        if not latest.empty and pd.notna(latest["rs"].iloc[0]):
+                            rs_rows.append({
+                                "date": pending_date,
+                                "ts_code": ts_code,
+                                "rs": round(float(latest["rs"].iloc[0]), 2),
+                            })
+
+            # 写入 SQLite
+            if daily_rows:
+                upsert_daily_indicators(conn, daily_rows)
+                print(f"  daily_indicators: 回填 {len(daily_rows)} 行")
+            if rs_rows:
+                upsert_rs_daily(conn, rs_rows)
+                print(f"  rs_daily: 回填 {len(rs_rows)} 行")
+
+            conn.commit()
+
+            # 更新或删除 pending 文件
+            if still_pending:
+                with open(pf, "w", encoding="utf-8") as f:
+                    json.dump(still_pending, f, ensure_ascii=False)
+                print(f"  ⚠ 仍有 {len(still_pending)} 只未补齐, 已更新 {pf.name}")
+            else:
+                pf.unlink()
+                print(f"  ✅ {pending_date} 全部补齐, 已删除 {pf.name}")
+
+    finally:
+        conn.close()
+
+    print(f"[PENDING-BACKFILL] ========================================\n")
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
 #  Tushare 数据就绪检查（盘后 17:00-17:30 窗口）
 # ═══════════════════════════════════════════════════════════════════════════════
 
@@ -236,6 +357,10 @@ def run_pipeline(
         since_hours = 24
     elif _is_gap_fill:
         since_hours = 0  # 缺口补跑不等待 Tushare 数据就绪
+
+    # ── 待补数据回填：补齐历史交易日缺失的 daily_indicators / rs_daily ──
+    if not _is_gap_fill:
+        _backfill_pending_indicators(date)
 
     total_start = time.time()
     results = {}
