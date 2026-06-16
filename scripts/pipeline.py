@@ -28,6 +28,7 @@ import os
 import signal
 import time
 import subprocess
+import platform
 from datetime import datetime
 from pathlib import Path
 
@@ -335,6 +336,42 @@ def _run_step(step_name: str, cmd: list, timeout: int = 3600) -> dict:
 #  主管线
 # ═══════════════════════════════════════════════════════════════════════════════
 
+def _kill_port_8000():
+    """跨平台释放 8000 端口（停止旧对话代理）。
+
+    - Windows: netstat 找 PID → taskkill
+    - Linux:   fuser -k
+    """
+    try:
+        if platform.system() == "Windows":
+            # netstat -ano | findstr :8000 → 提取 LISTENING 行的 PID
+            result = subprocess.run(
+                ["cmd", "/c", 'netstat -ano | findstr :8000 | findstr LISTENING'],
+                capture_output=True, text=True, timeout=5
+            )
+            for line in result.stdout.strip().split("\n"):
+                parts = line.strip().split()
+                if len(parts) >= 5 and parts[1].endswith(":8000"):
+                    pid = parts[-1]
+                    subprocess.run(
+                        ["taskkill", "/PID", pid, "/F"],
+                        capture_output=True, timeout=5
+                    )
+                    print(f"[CHAT] taskkill 已释放端口 8000 (PID={pid})")
+                    time.sleep(1)
+                    break
+        else:
+            result = subprocess.run(
+                ["fuser", "-k", "8000/tcp"],
+                capture_output=True, text=True, timeout=5
+            )
+            if "8000" in (result.stdout + result.stderr):
+                print("[CHAT] fuser 已释放端口 8000")
+                time.sleep(1)
+    except Exception:
+        pass
+
+
 def _start_chat_service() -> dict:
     """后台启动/重启对话代理服务 (app.py FastAPI)。
 
@@ -366,31 +403,31 @@ def _start_chat_service() -> dict:
             pass
         pid_file.unlink(missing_ok=True)
 
-    # 1b. 端口检查兜底（Linux fuser）
-    try:
-        result = subprocess.run(
-            ["fuser", "-k", "8000/tcp"],
-            capture_output=True, timeout=5
-        )
-        if "8000" in (result.stdout.decode() + result.stderr.decode()):
-            print("[CHAT] fuser 已释放端口 8000")
-            time.sleep(1)
-    except Exception:
-        pass
+    # 1b. 端口检查兜底（跨平台）
+    _kill_port_8000()
 
     # ── 2. 后台启动新进程 ──
     try:
-        with open(log_file, "a") as lf:
+        with open(log_file, "a", encoding="utf-8") as lf:
             lf.write(f"\n{'='*40}\n")
             lf.write(f"启动时间: {datetime.now().isoformat()}\n")
+            lf.write(f"平台: {platform.system()}\n")
             lf.write(f"{'='*40}\n")
+
+        # Windows 不支持 start_new_session, 使用 CREATE_NEW_PROCESS_GROUP
+        popen_kwargs = dict(
+            cwd=str(PROJECT_ROOT),
+            stdout=open(log_file, "a", encoding="utf-8"),
+            stderr=subprocess.STDOUT,
+        )
+        if platform.system() == "Windows":
+            popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+        else:
+            popen_kwargs["start_new_session"] = True
 
         proc = subprocess.Popen(
             [sys.executable, str(PROJECT_ROOT / "app.py")],
-            cwd=str(PROJECT_ROOT),
-            stdout=open(log_file, "a"),
-            stderr=subprocess.STDOUT,
-            start_new_session=True,  # 脱离父进程，后台存活
+            **popen_kwargs,
         )
 
         # 写入新 PID
