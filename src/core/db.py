@@ -254,6 +254,7 @@ def init_db():
             # V3.0 三维打分字段
             ("scoring_json", "'{}'"),
             ("total_score", "0"),
+            ("matched_essays", "'[]'"),
             # V3.0 rs_strength 替换旧 rs_rating
             ("rs_strength", "0"),
         ]:

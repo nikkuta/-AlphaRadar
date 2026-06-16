@@ -100,13 +100,47 @@
 
 ---
 
-## 模板（新对话追加格式）
-
-```
-## YYYY-MM-DD — 简短主题
+## 2026-06-15 — DB迁移缺陷修复 + 管线审计与补跑
 
 ### 背景
-### 诊断/分析
+用户发现 0615 打分引擎报错 `no such column: matched_essays`，且前端显示所有股票情绪分为 0。用户要求全链路排查。
+
+### 诊断
+
+#### 1. `matched_essays` 列缺失根因
+- 家里提交 `44320fc` 在 `scoring_engine.py` UPDATE 中引用了 `matched_essays` 列，但从未在 `db.py` 的迁移代码（`init_db()` 中 ALTER TABLE 段）添加该列
+- CREATE TABLE 语句在上次会话已补，但**迁移块遗漏**——旧 DB 调用 `init_db()` 不会自动补齐
+- 家里能跑是因为 DB 早已手动 ALTER 过或从含该列的新建表脚本重建
+
+#### 2. 管线审计结果（20260615）
+| 步骤 | 状态 | 问题 |
+|------|:--:|------|
+| Step 1 scan_market | ✅ | 17 只信号 |
+| Step 2 feishu_adapter | ❌ 未跑 | `cache/news/` 无 0615 缓存 |
+| Step 3 market_radar | ❌ 未跑 | `market_macro_daily` 缺 0615 行 |
+| Step 4 theme_radar | ✅ | AI报告+Top100 已有 |
+| Step 5 scoring_engine | ⚠️ 残废 | 17 只已打分但情绪全为 0 |
+| Step 6 sync_to_supabase | ✅ | 但数据不完整 |
+
 ### 改动清单
+- `src/core/db.py`：迁移块补上 `("matched_essays", "'[]'")`，确保旧 DB 调用 `init_db()` 自动补齐该列
+
+### 补跑操作
+- 飞书爬虫：`python src/crawlers/feishu_adapter.py 20260615` → 拉取 409 条小作文，缓存至 `feishu_essays_20260615.json`
+- 大盘红绿灯：`python src/radar/market_radar.py 20260615` → 🟡黄灯·局部抱团·冰点试错(33%仓位)
+- 打分引擎重跑：`python src/engine/scoring_engine.py 20260615` → 17/17 成功，7/17 有情绪命中
+- Supabase 同步：`python scripts/sync_to_supabase.py 20260615` → 11133 行，0 失败
+
+### 打分结果对比
+| 指标 | 补跑前（缺飞书） | 补跑后（完整） |
+|------|:---:|:---:|
+| 均分 | 33.5 | **44.6** |
+| 最高 | 42 | **65** (巨化股份) |
+| 情绪命中 | 0/17 | **7/17** |
+| 情绪满分 | 0 | **4只** (唯科/凌玮/巨化/有研硅) |
+| AI评价+交易计划 | 无 | **17/17 全部生成** |
+
 ### 关键决策
-```
+- `matched_essays` 需同时出现在 CREATE TABLE、迁移块、upsert_signals INSERT 三处，缺一不可
+- 管线各步骤之间无强依赖检测——漏跑某个步骤不会阻止后续步骤执行，导致"跑完了但数据不全"的假象
+- 长期建议：pipeline.py 增加每步完成后的数据完整性校验（检查对应表是否有当日行）
