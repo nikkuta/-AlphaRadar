@@ -114,6 +114,7 @@ def sync_table(client, table_name: str, df: pd.DataFrame, mode: str = "upsert") 
     # 移除本地独有、Supabase 不存在的旧列（schema 演化兼容）
     _LEGACY_DROP = {
         "signals": ["rs_rating"],
+        "market_macro_daily": ["amount_ratio", "total_amount"],
     }
     for col in _LEGACY_DROP.get(table_name, []):
         if col in df.columns:

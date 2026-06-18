@@ -3,7 +3,7 @@ AlphaRadar V3.0 — 宏观三维打分模块
 ====================================
 
 三维宏观分解:
-  1. 大盘红绿灯 (40分): GREEN→40, YELLOW→20, RED→0
+  1. 大盘趋势 (40分): 多头→40, 震荡→20, 空头→0
   2. 风格偏好匹配 (30分): 市值百分位 × 当前市场风格方向
   3. 主线匹配 (30分): Embedding 余弦相似度 / 关键词降级
 
@@ -50,11 +50,11 @@ MARKET_CAP_CACHE_FILE = CACHE_DIR / "market_cap_cache.csv"
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-#  4a: 大盘红绿灯分 (40分)
+#  4a: 大盘趋势分 (40分)
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def _get_traffic_light_score(date: str) -> Dict[str, Any]:
-    """从 market_macro_daily 读取当日红绿灯状态，返回分数。"""
+    """从 market_macro_daily 读取当日趋势状态，返回分数。"""
     conn = get_connection()
     try:
         row = conn.execute(
@@ -70,7 +70,7 @@ def _get_traffic_light_score(date: str) -> Dict[str, Any]:
             "score": 10,  # 无数据兜底：给 10 分（中性偏保守）
             "climate": "unknown",
             "momentum": "无数据",
-            "reason": "大盘红绿灯数据缺失（market_macro_daily 表无当日记录），兜底10分",
+            "reason": "大盘趋势数据缺失（market_macro_daily 表无当日记录），兜底10分",
         }
 
     climate = row[0] or "yellow"
@@ -81,9 +81,9 @@ def _get_traffic_light_score(date: str) -> Dict[str, Any]:
     score = score_map.get(climate, 10)
 
     reason_map = {
-        "green": f"大盘绿灯({momentum})，安全做多环境，得40分",
-        "yellow": f"大盘黄灯({momentum})，震荡试探环境，得20分",
-        "red": f"大盘红灯({momentum})，暴跌危险环境，得0分",
+        "green": f"大盘多头趋势({momentum})，安全做多环境，得40分",
+        "yellow": f"大盘震荡趋势({momentum})，震荡试探环境，得20分",
+        "red": f"大盘空头趋势({momentum})，暴跌危险环境，得0分",
     }
     reason = reason_map.get(climate, f"大盘状态未知({climate})，兜底10分")
 

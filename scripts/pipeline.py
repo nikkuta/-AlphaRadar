@@ -6,7 +6,7 @@ AlphaRadar V1 — 全自动管线 (Pipeline)
 流程:
   Step 1/7: scan_market.py         (全市场 Tushare 扫描 + 策略筛选)
   Step 2/7: feishu_adapter.py      (飞书私域小作文拉取)
-  Step 3/7: market_radar.py        (大盘红绿灯 — V3.0 新接入)
+  Step 3/7: market_radar.py        (大盘趋势 — V3.0 新接入)
   Step 4/7: theme_radar.py         (主线雷达 TOP100+AI聚类 — V3.0 新接入)
   Step 5/7: scoring_engine.py      (V3.0 三维融合打分 — 替代旧 master_agent)
   Step 6/7: sync_to_supabase.py    (Supabase 数据同步)
@@ -15,7 +15,7 @@ AlphaRadar V1 — 全自动管线 (Pipeline)
 用法:
     python pipeline.py                          # 盘后全面板
     python pipeline.py --skip-feishu              # 跳过私域情绪拉取
-    python pipeline.py --skip-radar              # 跳过红绿灯
+    python pipeline.py --skip-radar              # 跳过趋势判定
     python pipeline.py --skip-theme              # 跳过主线雷达
     python pipeline.py --skip-scoring            # 跳过打分（兼容 --skip-master）
     python pipeline.py --skip-sync               # 跳过 Supabase 同步
@@ -524,13 +524,13 @@ def run_pipeline(
         feishu_cmd = [sys.executable, feishu_script, date]
         results["feishu"] = _run_step("Step 2/7: 飞书私域小作文拉取", feishu_cmd, timeout=120)
 
-    # ── Step 3: 大盘红绿灯 ──────────────────────────────────────────────────
+    # ── Step 3: 大盘趋势 ──────────────────────────────────────────────────
     if skip_radar:
-        print(f"\n[SKIP] Step 3/7: 大盘红绿灯 (--skip-radar)")
+        print(f"\n[SKIP] Step 3/7: 大盘趋势 (--skip-radar)")
         results["radar"] = {"success": True, "duration": 0, "message": "Skipped"}
     else:
         radar_cmd = [sys.executable, "src/radar/market_radar.py", date]
-        results["radar"] = _run_step("Step 3/7: 大盘红绿灯", radar_cmd, timeout=300)
+        results["radar"] = _run_step("Step 3/7: 大盘趋势", radar_cmd, timeout=300)
 
     # ── Step 4: 主线雷达 ────────────────────────────────────────────────────
     if skip_theme:

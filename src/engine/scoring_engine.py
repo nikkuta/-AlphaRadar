@@ -1,5 +1,5 @@
 """
-AlphaRadar V3.0 — 三维决策打分融合引擎
+AlphaRadar V3.8 — 三维决策打分融合引擎
 ========================================
 
 核心公式:
@@ -21,7 +21,7 @@ AlphaRadar V3.0 — 三维决策打分融合引擎
   - ai_radar_reports 表（主线聚类）
 
 输出:
-  - 严格定型的 V3.0 JSON 结构写入 signals.scoring_json
+  - 严格定型的 V3.8 JSON 结构写入 signals.scoring_json
   - 同时更新 confidence_score, master_confidence, ai_reason 等兼容字段
 """
 
@@ -46,6 +46,15 @@ from config.settings import DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, DEEPSEEK_MODEL
 W_TECH = 0.5     # 技术面权重: 地基
 W_MACRO = 0.3    # 宏观面权重: 风向
 W_SENT = 0.2     # 情绪面权重: 燃料
+
+# ── 仓位上限映射（对齐 V3.8-L 趋势状态机）──
+POSITION_MAP = {
+    ("green", "重拳出击"): 100, ("green", "高潮警报"): 0,
+    ("green", "防守主线"): 50, ("green", "持守观望"): 30,
+    ("yellow", "放量加仓"): 75,
+    ("yellow", "控仓游击"): 50, ("yellow", "冰点试错"): 30,
+    ("yellow", "全面防守"): 30,
+}
 
 # 共振触发条件
 RESONANCE_MACRO_THRESHOLD = 80   # 宏观分 ≥ 80 → 强共振
@@ -85,7 +94,7 @@ def _update_signal_score(conn, date: str, ts_code: str, result: Dict[str, Any]):
         ai_reason = ai_eval
     else:
         ai_reason = (
-            f"[V3.0] 总分{total_score}=技术{tech_score}+宏观{macro_score}+情绪{sent_score}. "
+            f"[V3.8] 总分{total_score}=技术{tech_score}+宏观{macro_score}+情绪{sent_score}. "
             f"技术:{reasons.get('tech_reason', '')[:80]}; "
             f"宏观:{reasons.get('macro_reason', '')[:80]}; "
             f"情绪:{reasons.get('sentiment_reason', '')[:80]}"
@@ -133,7 +142,7 @@ def score_single_stock(
     sent_batch: Dict[str, Dict[str, Any]] = None,
     macro_batch: Dict[str, Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """对单只股票执行 V3.0 三维融合打分。
+    """对单只股票执行 V3.8 三维融合打分。
 
     Args:
         signal_row: signals 表一行
@@ -143,7 +152,7 @@ def score_single_stock(
         macro_batch: 预加载宏观批量结果 {ts_code: result}
 
     Returns:
-        V3.0 定型 JSON dict（含 scoring_engine 嵌套结构）
+        V3.8 定型 JSON dict（含 scoring_engine 嵌套结构）
     """
     from engine.tech_scorer import compute_tech_score
     from engine.sentiment_scorer import compute_sentiment_score
@@ -209,16 +218,16 @@ def score_single_stock(
     traffic = macro_result.get("traffic_light", {})
     style_match = macro_result.get("style_match", {})
     theme_match = macro_result.get("theme_match", {})
-    climate_label = {"green": "绿", "yellow": "黄", "red": "红"}.get(traffic.get("climate", ""), traffic.get("climate", "?"))
+    climate_label = {"green": "多头", "yellow": "震荡", "red": "空头"}.get(traffic.get("climate", ""), traffic.get("climate", "?"))
     macro_reason = (
-        f"大盘{climate_label}灯({traffic.get('score',0)}分)。"
+        f"大盘{climate_label}趋势({traffic.get('score',0)}分)。"
         f"市值匹配今日{style_match.get('style','?')}风格({style_match.get('score',0)}分)。"
         f"业务与主线【{theme_match.get('matched_theme','无主线')}】相似度{theme_match.get('similarity',0):.2f}({theme_match.get('score',0)}分)。"
     )
 
     # ── 结构化打分明细 ────────────────────────────────────
     macro_breakdown = [
-        {"reason": f"大盘{climate_label}灯", "points": traffic.get("score", 0)},
+        {"reason": f"大盘{climate_label}趋势", "points": traffic.get("score", 0)},
         {"reason": f"市值匹配今日{style_match.get('style','?')}风格", "points": style_match.get("score", 0)},
     ]
     if theme_match.get("matched_theme") and theme_match["matched_theme"] != "无主线":
@@ -267,22 +276,19 @@ def score_single_stock(
             "action": traffic.get("action", ""),                # 重拳出击 / 防守主线 / 控仓游击 ...
             "market_style": style_match.get("style", ""),       # 本股市值类型: 大盘 / 小盘 / 均衡
             "style_score": style_match.get("score", 0),
-            "climate_label": climate_label,                      # 红 / 黄 / 绿
+            "climate_label": climate_label,                      # 多头 / 震荡 / 空头
             # 主线雷达
             "ai_concept": theme_match.get("ai_concept", ""),
             "theme_name": theme_match.get("matched_theme", ""),
             "theme_similarity": theme_match.get("similarity", 0),
             "theme_score": theme_match.get("score", 0),
-            # 仓位上限 (V3.6: 注入 market_context 供前端消费)
-            "position_limit": (lambda c, a: 0 if c == "red" else {
-                ("green", "重拳出击"): 100, ("green", "高潮警报"): 0,
-                ("green", "防守主线"): 50, ("green", "持股防守"): 0,
-                ("yellow", "控仓游击"): 50, ("yellow", "冰点试错"): 33,
-                ("yellow", "全面防守"): 30,
-            }.get((c, a), 33))(traffic.get("climate", ""), traffic.get("action", "")),
+            # 仓位上限 (V3.8-L: 对齐趋势状态机 POSITION_MAP)
+            "position_limit": 0 if traffic.get("climate", "") == "red" else (
+                POSITION_MAP.get((traffic.get("climate", ""), traffic.get("action", "")), 33)
+            ),
         },
         "scoring_engine": {
-            "version": "3.6",
+            "version": "3.8",
             "weights": {
                 "w_tech": W_TECH,
                 "w_macro": W_MACRO,
@@ -305,10 +311,11 @@ def score_single_stock(
                 "macro_reason": macro_reason,
                 "sentiment_reason": sent_reason,
             },
-            "tech_breakdown": {                        # A/B/C 分类加减分
+            "tech_breakdown": {                        # A/B/C/D 分类加减分
                 "A_筹码与结构": {},
                 "B_爆发与表态": {},
                 "C_风险与阻尼": {},
+                "D_趋势与动量": {},
                 "_bonus_items": tech_result.get("bonus_items", []),
                 "_penalty_items": tech_result.get("penalty_items", []),
             },
@@ -372,20 +379,14 @@ def generate_ai_evaluation(
     base_depth = signal_row.get("base_max_depth_pct", 0) or 0
     pct_chg = signal_row.get("pct_chg", 0) or 0
 
-    # ── 仓位上限 (严格对齐 V3.0 二级嵌套状态机) ──
+    # ── 仓位上限 (严格对齐 V3.8-L 趋势状态机 POSITION_MAP) ──
     market_ctx = result.get("market_context", {})
     climate = market_ctx.get("traffic_light", "")
     action = market_ctx.get("action", "")
-    _position_map = {
-        ("green", "重拳出击"): 100, ("green", "高潮警报"): 0,
-        ("green", "防守主线"): 50, ("green", "持股防守"): 0,
-        ("yellow", "控仓游击"): 50, ("yellow", "冰点试错"): 33,
-        ("yellow", "全面防守"): 30,
-    }
     if climate == "red":
         max_position = 0
     else:
-        max_position = _position_map.get((climate, action), 33)
+        max_position = POSITION_MAP.get((climate, action), 33)
 
     # ── 预计算：MA 偏离度 ──
     ma_lines = []
@@ -445,7 +446,7 @@ def generate_ai_evaluation(
     # ── 打分明细保持不变 ──
     tech_breakdown = engine.get("tech_breakdown", {})
     tech_lines = []
-    for cat_key in ["A_筹码与结构", "B_爆发与表态", "C_风险与阻尼"]:
+    for cat_key in ["A_筹码与结构", "B_爆发与表态", "C_风险与阻尼", "D_趋势与动量"]:
         items = tech_breakdown.get(cat_key, {})
         if isinstance(items, dict):
             for reason_text, score_val in items.items():
@@ -469,57 +470,64 @@ def generate_ai_evaluation(
     traffic_score = market_ctx.get("traffic_score", 0)
 
     # 大盘状态锚点 — 严格对齐 V3.0 二级嵌套状态机 (market_radar.py)
-    #   绿灯-共振向上: 重拳出击(100%) 或 高潮警报(0%)
-    #   绿灯-动量转移: 防守主线(50%)
-    #   绿灯-核心破位: 持股防守(0%)
-    #   黄灯-局部抱团: 控仓游击(50%) 或 冰点试错(33%)
-    #   黄灯-全面退潮: 全面防守(30%)
-    #   红灯-绝对空头: 关停交易(0%)
+    #   多头-共振向上: 重拳出击(100%) 或 高潮警报(0%)
+    #   多头-动量转移: 防守主线(50%)
+    #   多头-核心破位: 持守观望(30%)
+    #   震荡-量价共振: 放量加仓(75%)
+    #   震荡-局部抱团: 控仓游击(50%) 或 冰点试错(30%)
+    #   震荡-全面退潮: 全面防守(30%)
+    #   空头-绝对空头: 关停交易(0%)
     market_narrative = ""
     if climate == "green":
         if action == "高潮警报":
             market_narrative = (
-                f"🟢 绿灯·{momentum} → {action}。"
+                f"🟢 多头·{momentum} → {action}。"
                 f"大盘结构健康但宽度已达高潮，已有仓位需追踪止盈，不开新仓。仓位上限 0%。"
             )
         elif action == "重拳出击":
             market_narrative = (
-                f"🟢 绿灯·{momentum} → {action}。"
+                f"🟢 多头·{momentum} → {action}。"
                 f"大盘 MA60/MA20 多头排列 + 新高数共振向上，安全做多环境。仓位可积极，上限 100%。"
             )
         elif action == "防守主线":
             market_narrative = (
-                f"🟢 绿灯·{momentum} → {action}。"
+                f"🟢 多头·{momentum} → {action}。"
                 f"大盘结构仍在但动量衰减，只做主线方向，仓位减半，上限 50%。"
             )
-        elif action == "持股防守":
+        elif action == "持守观望":
             market_narrative = (
-                f"🟢 绿灯·{momentum} → {action}。"
-                f"大盘结构尚好但核心动量已跌破均线，只持股不进攻，不开新仓。仓位上限 0%。"
+                f"🟢 多头·{momentum} → {action}。"
+                f"大盘结构尚好但核心动量已跌破均线，趋势存疑，轻仓跟踪观察，上限 30%。"
             )
         else:
-            market_narrative = f"🟢 大盘绿灯（{traffic_score}分）— 环境有利，可积极但仍需严格止损。"
+            market_narrative = f"🟢 大盘多头趋势（{traffic_score}分）— 环境有利，可积极但仍需严格止损。"
     elif climate == "yellow":
-        if action == "控仓游击":
+        if action == "放量加仓":
             market_narrative = (
-                f"🟡 黄灯·{momentum} → {action}。"
+                f"🟡 震荡·{momentum} → {action}。"
+                f"大盘方向未定但新高持续扩散且成交放量，量价共振确认，"
+                f"可加码至 75% 仓位博弈主线。止损严格执行。"
+            )
+        elif action == "控仓游击":
+            market_narrative = (
+                f"🟡 震荡·{momentum} → {action}。"
                 f"大盘偏弱但局部主线坚挺，缩到主线方向打游击，严格止损。仓位上限 50%。"
             )
         elif action == "冰点试错":
             market_narrative = (
-                f"🟡 黄灯·{momentum} → {action}。"
-                f"市场宽度冰点，只允许 1/3 仓博弈极品 VCP 结构。仓位上限 33%。"
+                f"🟡 震荡·{momentum} → {action}。"
+                f"市场宽度冰点，只允许 3 成仓博弈极品 VCP 结构。仓位上限 30%。"
             )
         elif action == "全面防守":
             market_narrative = (
-                f"🟡 黄灯·{momentum} → {action}。"
+                f"🟡 震荡·{momentum} → {action}。"
                 f"大盘方向不明且宽度持续收缩，最多 3 成仓，防守为主。仓位上限 30%。"
             )
         else:
-            market_narrative = f"🟡 大盘黄灯（{traffic_score}分）— 方向不明，收着打。"
+            market_narrative = f"🟡 大盘震荡趋势（{traffic_score}分）— 方向不明，收着打。"
     elif climate == "red":
         market_narrative = (
-            f"🔴 红灯·绝对空头 → 关停交易。"
+            f"🔴 空头·绝对空头 → 关停交易。"
             f"MA20+MA60 全面压制，市场极度危险，不开任何新仓，建议离场观望。仓位上限 0%。"
         )
     else:
@@ -681,7 +689,7 @@ def generate_ai_evaluation(
 
 
 def run_scoring_engine(date: str = None, dry_run: bool = False) -> List[Dict[str, Any]]:
-    """V3.0 打分引擎主入口。
+    """V3.8 打分引擎主入口。
 
     流程:
       1. 从 signals 表读取当日信号
@@ -703,7 +711,7 @@ def run_scoring_engine(date: str = None, dry_run: bool = False) -> List[Dict[str
     conn = get_connection()
 
     print(f"\n{'='*60}")
-    print(f"AlphaRadar V3.0 — 三维决策打分融合引擎")
+    print(f"AlphaRadar V3.8 — 三维决策打分融合引擎")
     print(f"  日期: {date}")
     print(f"  权重: W_tech={W_TECH}, W_macro={W_MACRO}, W_sent={W_SENT}")
     print(f"  共振: 强Φ={RESONANCE_MULTIPLIER} (macro≥{RESONANCE_MACRO_THRESHOLD}&sent≥{RESONANCE_SENT_THRESHOLD}), 弱Φ={WEAK_RESONANCE_MULTIPLIER} (macro≥{WEAK_RESONANCE_MACRO_THRESHOLD}&sent≥{WEAK_RESONANCE_SENT_THRESHOLD})")
@@ -795,7 +803,7 @@ def run_scoring_engine(date: str = None, dry_run: bool = False) -> List[Dict[str
 
         # ── Step 4: 汇总报告 ────────────────────────────────
         print(f"\n{'='*60}")
-        print(f"[SCORING] V3.0 打分完成")
+        print(f"[SCORING] V3.8 打分完成")
         print(f"  成功: {scored} | 失败: {errors} | 总计: {len(signals)}")
 
         if results:

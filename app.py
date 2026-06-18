@@ -191,39 +191,43 @@ def build_market_narrative(
     climate: str, momentum: str, action: str,
     market_style: str, traffic_score: int
 ) -> str:
-    """大盘红绿灯状态机 → 自然语言叙述。
+    """大盘趋势状态机 → 自然语言叙述。
 
     来源: scoring_engine.py L471-529
     """
     if climate == "green":
         if action == "高潮警报":
-            narrative = (f"🟢 绿灯·{momentum} → {action}。"
+            narrative = (f"🟢 多头·{momentum} → {action}。"
                          f"大盘结构健康但宽度已达高潮，已有仓位需追踪止盈，不开新仓。仓位上限 0%。")
         elif action == "重拳出击":
-            narrative = (f"🟢 绿灯·{momentum} → {action}。"
+            narrative = (f"🟢 多头·{momentum} → {action}。"
                          f"大盘 MA60/MA20 多头排列 + 新高数共振向上，安全做多环境。仓位可积极，上限 100%。")
         elif action == "防守主线":
-            narrative = (f"🟢 绿灯·{momentum} → {action}。"
+            narrative = (f"🟢 多头·{momentum} → {action}。"
                          f"大盘结构仍在但动量衰减，只做主线方向，仓位减半，上限 50%。")
-        elif action == "持股防守":
-            narrative = (f"🟢 绿灯·{momentum} → {action}。"
-                         f"大盘结构尚好但核心动量已跌破均线，只持股不进攻，不开新仓。仓位上限 0%。")
+        elif action == "持守观望":
+            narrative = (f"🟢 多头·{momentum} → {action}。"
+                         f"大盘结构尚好但核心动量已跌破均线，趋势存疑，轻仓跟踪观察。仓位上限 30%。")
         else:
-            narrative = f"🟢 大盘绿灯（{traffic_score}分）— 环境有利，可积极但仍需严格止损。"
+            narrative = f"🟢 大盘多头趋势（{traffic_score}分）— 环境有利，可积极但仍需严格止损。"
     elif climate == "yellow":
-        if action == "控仓游击":
-            narrative = (f"🟡 黄灯·{momentum} → {action}。"
+        if action == "放量加仓":
+            narrative = (f"🟡 震荡·{momentum} → {action}。"
+                         f"大盘方向未定但新高持续扩散且成交放量，量价共振确认，"
+                         f"可加码至 75% 仓位博弈主线。止损严格执行。")
+        elif action == "控仓游击":
+            narrative = (f"🟡 震荡·{momentum} → {action}。"
                          f"大盘偏弱但局部主线坚挺，缩到主线方向打游击，严格止损。仓位上限 50%。")
         elif action == "冰点试错":
-            narrative = (f"🟡 黄灯·{momentum} → {action}。"
-                         f"市场宽度冰点，只允许 1/3 仓博弈极品 VCP 结构。仓位上限 33%。")
+            narrative = (f"🟡 震荡·{momentum} → {action}。"
+                         f"市场宽度冰点，只允许 3 成仓博弈极品 VCP 结构。仓位上限 30%。")
         elif action == "全面防守":
-            narrative = (f"🟡 黄灯·{momentum} → {action}。"
+            narrative = (f"🟡 震荡·{momentum} → {action}。"
                          f"大盘方向不明且宽度持续收缩，最多 3 成仓，防守为主。仓位上限 30%。")
         else:
-            narrative = f"🟡 大盘黄灯（{traffic_score}分）— 方向不明，收着打。"
+            narrative = f"🟡 大盘震荡趋势（{traffic_score}分）— 方向不明，收着打。"
     elif climate == "red":
-        narrative = (f"🔴 红灯·绝对空头 → 关停交易。"
+        narrative = (f"🔴 空头·绝对空头 → 关停交易。"
                      f"MA20+MA60 全面压制，市场极度危险，不开任何新仓，建议离场观望。仓位上限 0%。")
     else:
         narrative = f"大盘状态未知（{traffic_score}分），偏保守对待。"
@@ -259,7 +263,7 @@ SYSTEM_PROMPT = """你是 AlphaRadar 量化系统的 AI 投研分析师。
   - 三维打分（技术面/宏观面/情绪面）及其加减分明细
   - 均线位置（MA5/10/20/60）与偏离度
   - VCP 基底结构参数与突破状态
-  - 大盘红绿灯、动量状态、风格方向、主线匹配
+  - 大盘趋势、动量状态、风格方向、主线匹配
   - 飞书私域情绪（小作文提及次数与摘要）
 你没有任何以下数据：
   - 基本面数据（PE/PB/ROE/财报）
@@ -446,10 +450,10 @@ def build_data_message(signal_data: Dict[str, Any]) -> str:
     elif states.get("resonance_strength") == "weak":
         resonance_line = "共振: 弱共振 Φ=1.08"
 
-    # ── 红绿灯 emoji ──
+    # ── 趋势 emoji ──
     climate_emoji_map = {"green": "🟢", "yellow": "🟡", "red": "🔴"}
     climate_emoji = climate_emoji_map.get(climate, "⚪")
-    climate_label_map = {"green": "绿灯", "yellow": "黄灯", "red": "红灯"}
+    climate_label_map = {"green": "多头", "yellow": "震荡", "red": "空头"}
     climate_label = climate_label_map.get(climate, "未知")
 
     # ── 追高风险标签（提取第一段 emoji+关键词） ──

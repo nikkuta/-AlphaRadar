@@ -126,7 +126,10 @@ CREATE TABLE IF NOT EXISTS market_macro_daily (
     count_250y          INTEGER,
     count_250y_ma10     REAL,
     width_50            REAL,
-    -- 红绿灯
+    -- 成交量
+    total_amount        REAL,
+    amount_ratio        REAL,
+    -- 趋势状态
     traffic_climate     TEXT,
     momentum_state      TEXT,
     action_instruction  TEXT,
@@ -418,12 +421,14 @@ def upsert_market_macro_daily(conn: sqlite3.Connection, row: dict):
             date, index_close, index_ma20, index_ma60,
             ma20_direction, ma60_direction,
             count_250y, count_250y_ma10, width_50,
+            total_amount, amount_ratio,
             traffic_climate, momentum_state, action_instruction, max_position_pct,
             style_delta, style_direction, style_stable, width_50_extreme
         ) VALUES (
             :date, :index_close, :index_ma20, :index_ma60,
             :ma20_direction, :ma60_direction,
             :count_250y, :count_250y_ma10, :width_50,
+            :total_amount, :amount_ratio,
             :traffic_climate, :momentum_state, :action_instruction, :max_position_pct,
             :style_delta, :style_direction, :style_stable, :width_50_extreme
         )
@@ -436,6 +441,8 @@ def upsert_market_macro_daily(conn: sqlite3.Connection, row: dict):
             count_250y       = excluded.count_250y,
             count_250y_ma10  = excluded.count_250y_ma10,
             width_50         = excluded.width_50,
+            total_amount     = excluded.total_amount,
+            amount_ratio     = excluded.amount_ratio,
             traffic_climate  = excluded.traffic_climate,
             momentum_state   = excluded.momentum_state,
             action_instruction = excluded.action_instruction,

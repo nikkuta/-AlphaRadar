@@ -1,12 +1,11 @@
 """
-AlphaRadar V3.1 — 技术面确定性打分模块
+AlphaRadar V3.8 — 技术面确定性打分模块
 ========================================
 
-V3.1 升级要点 (相对于 V3.0):
-  - 废除 BIAS_EMA5，引入 Z_ext_20 = (Close - MA20) / max(ATR20, 0.01) 动力学偏离度算子
-  - 涨停/光头阳线改为互斥逻辑 (if-else)，消除共线性双重计分
-  - 止损距离 2→2.5×ATR，长上影 <60%→<40%
-  - 涨停加分 +15 (含豁免动力学超买扣分)
+V3.8 升级要点 (相对于 V3.1):
+  - 五组连续光滑化: VCP筹码(乘法)、威科夫、基底深度、动力学超买、止损成本
+  - 新增 D 维度趋势质量: RS相对强度(+7) + MA排列确认(+3), 含超买衰减
+  - 消除悬崖效应: 旧版 if-else 硬阈值 → clamp 连续斜坡
 
 设计原则:
   - 所有规则为确定性数值计算，零 LLM 依赖
@@ -15,6 +14,11 @@ V3.1 升级要点 (相对于 V3.0):
 """
 
 from typing import Dict, Any, List, Optional
+
+
+def _clamp(value: float, lo: float, hi: float) -> float:
+    """将 value 限制在 [lo, hi] 区间。"""
+    return max(lo, min(hi, value))
 
 
 def compute_tech_score(signal_row: Dict[str, Any]) -> Dict[str, Any]:
@@ -60,8 +64,12 @@ def compute_tech_score(signal_row: Dict[str, Any]) -> Dict[str, Any]:
     base_depth = _f("base_max_depth_pct")
     close = _f("close")
     ma20 = _f("ma20")
+    ma5 = _f("ma5")
+    ma10 = _f("ma10")
+    ma60 = _f("ma60")
     pivot_low = _f("pivot_low")
     atr20 = _f("atr_20")
+    rs_strength = _f("rs_strength")
 
     # ── V3.1 动力学偏离度算子 Z_ext_20 ────────────────────────────────
     # 动态波动率底线：取 ATR20 和 (股价×2.5%) 的最大值，防止 VCP 收敛
@@ -75,21 +83,28 @@ def compute_tech_score(signal_row: Dict[str, Any]) -> Dict[str, Any]:
 
     # ── A. 筹码与结构 (最高 +30) ──────────────────────────────────
 
-    # 1. 筹码极度干净: compression_ratio < 0.6 且缩量天数 >= 3
-    if compression > 0 and compression < 0.6 and vol_dry_up >= 3:
+    # 1. VCP 筹码结构: 压缩比 × 缩量天数 连续乘法 (旧: +15 或 0)
+    if compression > 0:
+        f_comp = _clamp((1.0 - compression) / (1.0 - 0.40), 0, 1)
+        f_dry = _clamp(vol_dry_up / 5.0, 0, 1)
+        vcp_bonus = round(15 * f_comp * f_dry)
+        if vcp_bonus > 0:
+            bonus_items.append({
+                "reason": "VCP筹码收敛(压缩比{:.2f},缩量{}天,连续+{})".format(
+                    compression, vol_dry_up, vcp_bonus),
+                "points": vcp_bonus,
+            })
+
+    # 2. 威科夫资金比: 连续 (旧: +10 或 0)
+    f_wyckoff = _clamp((wyckoff - 0.8) / (1.8 - 0.8), 0, 1)
+    wyckoff_bonus = round(10 * f_wyckoff)
+    if wyckoff_bonus > 0:
         bonus_items.append({
-            "reason": "筹码极度干净(波动收敛比{:.2f}<0.6,缩量{}天)".format(compression, vol_dry_up),
-            "points": 15,
+            "reason": "威科夫资金比({:.2f},连续+{})".format(wyckoff, wyckoff_bonus),
+            "points": wyckoff_bonus,
         })
 
-    # 2. 机构吸筹: wyckoff_ratio > 1.2
-    if wyckoff > 1.2:
-        bonus_items.append({
-            "reason": "机构吸筹(威科夫资金比{:.2f}>1.2)".format(wyckoff),
-            "points": 10,
-        })
-
-    # 3. 底部抬高确认
+    # 3. 底部抬高确认 (保持硬阈值, 离散事件)
     if higher_lows:
         bonus_items.append({
             "reason": "底部抬高确认(60日左右半场低点抬高)",
@@ -117,36 +132,76 @@ def compute_tech_score(signal_row: Dict[str, Any]) -> Dict[str, Any]:
 
     # ── C. 风险与阻尼 (扣分无上限) ────────────────────────────────
 
-    # 1. 静力学防线: 止损成本过高 (close - pivot_low) > 2.5 * ATR20
+    # 1. 止损成本: 连续 (旧: -15 或 0, 阈值 2.5×ATR)
     if pivot_low > 0 and atr20 > 0:
-        stop_distance = close - pivot_low
-        if stop_distance > 2.5 * atr20:
+        stop_ratio = (close - pivot_low) / atr20
+        f_stop = _clamp((stop_ratio - 1.5) / (4.0 - 1.5), 0, 1)
+        stop_penalty = round(-15 * f_stop)
+        if stop_penalty < 0:
             penalty_items.append({
-                "reason": "止损成本过高(距枢轴低点{:.2f}>2.5×ATR20={:.2f})".format(
-                    stop_distance, 2.5 * atr20),
-                "points": -15,
+                "reason": "止损成本({:.2f}×ATR20,连续{})".format(stop_ratio, stop_penalty),
+                "points": stop_penalty,
             })
 
-    # 2. 动力学防线: Z_ext_20 > 4.0 且未涨停 → 短期赶顶风险
-    if z_ext_20 > 4.0 and not is_limit_up:
-        penalty_items.append({
-            "reason": "动力学超买(Z_ext_20={:.1f}>4.0,短期赶顶风险)".format(z_ext_20),
-            "points": -20,
-        })
+    # 2. 动力学超买: 连续 (旧: -20 或 0, 阈值 4.0), 涨停豁免
+    if not is_limit_up:
+        f_ext = _clamp((z_ext_20 - 2.5) / (6.0 - 2.5), 0, 1)
+        ext_penalty = round(-20 * f_ext)
+        if ext_penalty < 0:
+            penalty_items.append({
+                "reason": "动力学偏离(Z_ext_20={:.1f},连续{})".format(z_ext_20, ext_penalty),
+                "points": ext_penalty,
+            })
 
-    # 3. 日内抛压验证: closing_range_pct < 40% (Shooting Star)
+    # 3. 日内抛压验证: closing_range_pct < 40% (保持硬阈值, K线形态分类)
     if closing_range > 0 and closing_range < 40:
         penalty_items.append({
             "reason": "长上影抛压(收盘强度{:.1f}%<40%,Shooting Star)".format(closing_range),
             "points": -15,
         })
 
-    # 4. 套牢阻力验证: base_max_depth_pct > 35%
-    if base_depth > 35:
+    # 4. 基底套牢: 连续 (旧: -10 或 0, 阈值 35%)
+    f_depth = _clamp((base_depth - 20) / (50 - 20), 0, 1)
+    depth_penalty = round(-10 * f_depth)
+    if depth_penalty < 0:
         penalty_items.append({
-            "reason": "套牢盘太重(基底深度{:.1f}%>35%)".format(base_depth),
-            "points": -10,
+            "reason": "基底宽幅(深度{:.1f}%,连续{})".format(base_depth, depth_penalty),
+            "points": depth_penalty,
         })
+
+    # ── D. 趋势与动量 (最高 +10, 含超买衰减) ────────────────────
+
+    # D1: RS 相对强度 (连续, 最高 +7)
+    f_rs = _clamp((rs_strength + 2.0) / 8.0, 0, 1)
+    rs_bonus = round(7 * f_rs)
+
+    # D2: MA 排列确认 (离散, 最高 +3, 加 0.5% 间距防走平误触发)
+    align_pairs = sum([
+        1 if ma5 > ma10 * 1.005 and ma5 > 0 and ma10 > 0 else 0,
+        1 if ma10 > ma20 * 1.005 and ma10 > 0 and ma20 > 0 else 0,
+        1 if ma20 > ma60 * 1.005 and ma20 > 0 and ma60 > 0 else 0,
+    ])
+    align_bonus = align_pairs
+
+    # 超买衰减: Z_ext_20 > 3.0 时 D 维度按比例衰减, 涨停豁免
+    d_raw = rs_bonus + align_bonus
+    if z_ext_20 > 3.0 and not is_limit_up:
+        decay = _clamp(1.0 - (z_ext_20 - 3.0) / 3.0, 0, 1)
+        d_total = round(d_raw * decay)
+    else:
+        decay = 1.0
+        d_total = d_raw
+
+    if d_total > 0:
+        decay_note = "" if decay >= 1.0 else ",衰减{:.0f}%".format(decay * 100)
+        bonus_items.append({
+            "reason": "趋势质量(RS={:.1f}→+{},MA排列{}/3→+{}{})".format(
+                rs_strength, rs_bonus, align_pairs, align_bonus, decay_note),
+            "points": d_total,
+        })
+    elif d_total < 0:
+        # 理论上不会出现(D维度只有加分), 防御性处理
+        pass
 
     # ── 汇总计算 ──────────────────────────────────────────────────
     total_bonus = sum(item["points"] for item in bonus_items)
@@ -171,71 +226,52 @@ def compute_tech_score(signal_row: Dict[str, Any]) -> Dict[str, Any]:
         "total_bonus": total_bonus,
         "total_penalty": total_penalty,
         "reason": reason,
+        "_d_decay": round(decay, 3),  # D维度衰减系数, 供scoring_json使用
     }
 
 
 # ── 快速验证 ──────────────────────────────────────────────────────────
 if __name__ == "__main__":
-    # 模拟一条高分信号 (涨停股，验证互斥逻辑)
-    test_row_high = {
-        "compression_ratio": 0.45,
-        "vol_dry_up_days": 4,
-        "wyckoff_ratio": 1.5,
-        "is_higher_lows": 1,
-        "closing_range_pct": 95.0,
-        "is_limit_up": 1,
-        "base_max_depth_pct": 20.0,
-        "close": 25.0,
-        "ma20": 23.0,
-        "pivot_low": 22.0,
-        "atr_20": 1.5,
+    # 案例1: 边界VCP突破股 (方案§9.1, Z_ext≈3.8)
+    t1 = {
+        "compression_ratio": 0.66, "vol_dry_up_days": 3, "wyckoff_ratio": 1.15,
+        "is_higher_lows": 1, "closing_range_pct": 92, "is_limit_up": 0,
+        "base_max_depth_pct": 28, "close": 24.2, "ma20": 18.5, "ma5": 19.4,
+        "ma10": 19.5, "ma60": 17.0, "pivot_low": 20.8, "atr_20": 1.5,
+        "rs_strength": 2.5,
     }
-    result = compute_tech_score(test_row_high)
-    print("V3.1 高分信号测试 (涨停股，验证互斥):")
-    print(f"  分数: {result['score']}")
-    print(f"  原因: {result['reason']}")
-    print(f"  [验证] 涨停+光头阳线互斥: 仅触发涨停+15, 不双重计分")
+    r1 = compute_tech_score(t1)
+    print("案例1: 边界VCP | 期望=62")
+    print(f"  分数: {r1['score']}  D衰减: {r1['_d_decay']}")
+    for b in r1["bonus_items"]: print(f"    +{b['points']}: {b['reason']}")
+    for p in r1["penalty_items"]: print(f"    {p['points']}: {p['reason']}")
     print()
 
-    # 模拟一条低分信号 (Z_ext_20 超买 + 长上影)
-    test_row_low = {
-        "compression_ratio": 0.8,
-        "vol_dry_up_days": 1,
-        "wyckoff_ratio": 0.9,
-        "is_higher_lows": 0,
-        "closing_range_pct": 35.0,
-        "is_limit_up": 0,
-        "base_max_depth_pct": 40.0,
-        "close": 30.0,
-        "ma20": 25.0,
-        "pivot_low": 20.0,
-        "atr_20": 1.0,
+    # 案例2: 强势龙头涨停 (方案§9.2)
+    t2 = {
+        "compression_ratio": 0.45, "vol_dry_up_days": 4, "wyckoff_ratio": 1.6,
+        "is_higher_lows": 1, "closing_range_pct": 100, "is_limit_up": 1,
+        "base_max_depth_pct": 15, "close": 30.0, "ma20": 26.0, "ma5": 29.5,
+        "ma10": 28.0, "ma60": 24.0, "pivot_low": 28.0, "atr_20": 1.5,
+        "rs_strength": 4.0,
     }
-    result = compute_tech_score(test_row_low)
-    print("V3.1 低分信号测试 (Z_ext_20超买+Shooting Star):")
-    print(f"  分数: {result['score']}")
-    print(f"  原因: {result['reason']}")
-    print(f"  [验证] Z_ext_20=(30-25)/1.0=5.0>4.0, 触发动力学超买-20")
-    print(f"  [验证] closing_range=35%<40%, 触发Shooting Star-15")
+    r2 = compute_tech_score(t2)
+    print("案例2: 强势龙头 | 期望=97")
+    print(f"  分数: {r2['score']}  D衰减: {r2['_d_decay']}")
+    for b in r2["bonus_items"]: print(f"    +{b['points']}: {b['reason']}")
+    for p in r2["penalty_items"]: print(f"    {p['points']}: {p['reason']}")
     print()
 
-    # 模拟一条正常中分信号 (无极端情况)
-    test_row_mid = {
-        "compression_ratio": 0.55,
-        "vol_dry_up_days": 3,
-        "wyckoff_ratio": 1.3,
-        "is_higher_lows": 1,
-        "closing_range_pct": 85.0,
-        "is_limit_up": 0,
-        "base_max_depth_pct": 25.0,
-        "close": 15.0,
-        "ma20": 14.0,
-        "pivot_low": 13.5,
-        "atr_20": 0.8,
+    # 案例3: 超买非涨停 (方案§9.3, Z_ext≈3.8)
+    t3 = {
+        "compression_ratio": 0.55, "vol_dry_up_days": 2, "wyckoff_ratio": 1.0,
+        "is_higher_lows": 0, "closing_range_pct": 85, "is_limit_up": 0,
+        "base_max_depth_pct": 30, "close": 37.6, "ma20": 30.0, "ma5": 33.0,
+        "ma10": 32.0, "ma60": 28.0, "pivot_low": 30.5, "atr_20": 2.0,
+        "rs_strength": 5.0,
     }
-    result = compute_tech_score(test_row_mid)
-    print("V3.1 中分信号测试 (正常VCP突破):")
-    print(f"  分数: {result['score']}")
-    print(f"  原因: {result['reason']}")
-    print(f"  [验证] Z_ext_20=(15-14)/0.8=1.25, 不触发超买")
-    print(f"  [验证] 止损距离=(15-13.5)=1.5 < 2.5*0.8=2.0, 不触发止损扣分")
+    r3 = compute_tech_score(t3)
+    print("案例3: 超买非涨停 | 期望≈41(参数组合差异,方案37)")
+    print(f"  分数: {r3['score']}  D衰减: {r3['_d_decay']}")
+    for b in r3["bonus_items"]: print(f"    +{b['points']}: {b['reason']}")
+    for p in r3["penalty_items"]: print(f"    {p['points']}: {p['reason']}")

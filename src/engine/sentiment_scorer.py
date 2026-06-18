@@ -1,5 +1,5 @@
 """
-AlphaRadar V3.0 — 飞书情绪匹配与频次统计模块
+AlphaRadar V3.8 — 飞书情绪匹配与频次统计模块
 =============================================
 
 核心理念: "自然日去重频次法 (Unique Frequency Method)"
@@ -7,7 +7,7 @@ AlphaRadar V3.0 — 飞书情绪匹配与频次统计模块
   1. 从 feishu_adapter 加载飞书消息（近 5 个自然日）
   2. 对每只股票，在消息内容中匹配股票名称/代码
   3. 按 content_hash 去重后统计独立提及次数 N
-  4. 阶梯映射: N=0→0分, N=1→50分, N=2→75分, N≥3→100分
+  4. 阶梯映射 (V3.8): N=0→0分, N=1→25分, N=2→50分, N=3→75分, N≥4→100分
 
 设计理由 (来自白皮书):
   在坚守极度克制的数据剪枝底线下，只爬取高价值飞书私域圈子。
@@ -33,9 +33,9 @@ from config.settings import NEWS_CACHE_DIR
 # ── 常量 ──────────────────────────────────────────────────────────────────────
 SENTIMENT_LOOKBACK_DAYS = 5   # 自然日回溯天数（含今天）
 
-# 阶梯映射
-SCORE_MAP = {0: 0, 1: 50, 2: 75}
-SCORE_MAP_DEFAULT = 100  # N >= 3
+# 阶梯映射 (V3.8: 5档重校准)
+SCORE_MAP = {0: 0, 1: 25, 2: 50, 3: 75}
+SCORE_MAP_DEFAULT = 100  # N >= 4
 
 
 def _load_essays_for_window(target_date: str) -> List[Dict[str, str]]:
@@ -151,10 +151,10 @@ def compute_sentiment_score(
     N = len(matched)
 
     # 阶梯映射
-    if N <= 2:
+    if N <= 3:
         score = SCORE_MAP.get(N, 0)
     else:
-        score = SCORE_MAP_DEFAULT  # N >= 3 → 100
+        score = SCORE_MAP_DEFAULT  # N >= 4 → 100
 
     # 生成原因说明
     if N == 0:
@@ -164,9 +164,9 @@ def compute_sentiment_score(
     elif N == 2:
         reason = "2篇独立私域提及，不同信息源开始同步，共识初步形成"
     elif N == 3:
-        reason = "3篇独立私域提及，情绪高潮，各大圈层都在吹，动量拉满"
+        reason = "3篇独立私域提及，情绪升温，资金共识明显"
     else:
-        reason = f"{N}篇独立私域提及，资金共识极其强烈"
+        reason = f"{N}篇独立私域提及，情绪高潮，资金共识极其强烈"
 
     return {
         "score": score,
@@ -232,7 +232,7 @@ def batch_compute_sentiment(
                     })
 
         N = len(matched)
-        if N <= 2:
+        if N <= 3:
             score = SCORE_MAP.get(N, 0)
         else:
             score = SCORE_MAP_DEFAULT
@@ -244,9 +244,9 @@ def batch_compute_sentiment(
         elif N == 2:
             reason = "2篇独立私域提及，不同信息源开始同步，共识初步形成"
         elif N == 3:
-            reason = "3篇独立私域提及，情绪高潮，各大圈层都在吹，动量拉满"
+            reason = "3篇独立私域提及，情绪升温，资金共识明显"
         else:
-            reason = f"{N}篇独立私域提及，资金共识极其强烈"
+            reason = f"{N}篇独立私域提及，情绪高潮，资金共识极其强烈"
 
         results[code] = {
             "score": score,

@@ -1,22 +1,23 @@
 """
-AlphaRadar V1 — 大盘红绿灯模块 (盘后火控雷达)
+AlphaRadar V1 — 大盘趋势判定模块 (盘后火控雷达)
 ===================================================
 从 SQLite market_breadth 读取今日市场宽度,
 从 Tushare 缓存读取中证全指/双创50/中证2000 历史 → MA + Delta,
-输出: 红绿灯状态 + 风格偏移 + 写入 SQLite market_macro_daily
+输出: 趋势状态 + 风格偏移 + 写入 SQLite market_macro_daily
 
-状态矩阵 (V3.0 二级嵌套架构 — 基座 → 剧本):
+状态矩阵 (V3.8-L 二级嵌套架构 — 基座 → 剧本):
   第一级: 基座 (中证全指 MA 结构)
-    绿灯基座: MA60↑/flat ∧ MA20↑ ∧ 收盘在MA20上(允许微破<1%且<3天)
-    黄灯基座: 实体跌穿MA20>1% ∨ MA20走平/↓ ∨ 连续3天在MA20下
-    红灯基座: MA20+MA60全面压制 ∧ MA60↓
-  第二级: 剧本 (count_250y + width_50)
-    绿灯-共振向上: count≥MA10 ∧ ≥昨日 ∧ ≥30 → 重拳出击(100%, width≥75%→高潮警报)
-    绿灯-动量转移: count≥MA10 ∧ <昨日 → 防守主线(50%)
-    绿灯-核心破位: count<MA10 → 持股防守(0%)
-    黄灯-局部抱团: count≥MA10 ∧ ≥20 → 控仓游击(50%, width≤30%→冰点试错1/3仓)
-    黄灯-全面退潮: count<MA10 ∨ <20 → 全面防守(30%)
-    红灯-绝对空头: 无视count, 直接关停交易(0%, width≤20%→纳入观察)
+    多头基座: MA60↑/flat ∧ MA20↑ ∧ 收盘在MA20上(允许微破<1%且<3天)
+    震荡基座: 实体跌穿MA20>1% ∨ MA20走平/↓ ∨ 连续3天在MA20下
+    空头基座: MA20+MA60全面压制 ∧ MA60↓
+  第二级: 剧本 (count_250y + width_50 + ratio)
+    多头-共振向上: count≥MA10 ∧ ≥昨日 ∧ ≥30 → 重拳出击(100%, width≥75%→高潮警报)
+    多头-动量转移: count≥MA10 ∧ <昨日 → 防守主线(50%)
+    多头-核心破位: count<MA10 → 持守观望(30%)
+    震荡-量价共振: count≥MA10 ∧ ≥昨日 ∧ ≥50 ∧ ratio>1.0 → 放量加仓(75%)
+    震荡-局部抱团: count≥MA10 ∧ ≥20 → 控仓游击(50%, width≤30%→冰点试错30%仓)
+    震荡-全面退潮: count<MA10 ∨ <20 → 全面防守(30%)
+    空头-绝对空头: 无视count, 直接关停交易(0%, width≤20%→纳入观察)
 
 数据源: 纯 Tushare 盘后收盘数据
 定时: 每日 17:00 由 pipeline.py 自动调度
@@ -28,6 +29,7 @@ AlphaRadar V1 — 大盘红绿灯模块 (盘后火控雷达)
 
 import sys
 import json
+import time
 from pathlib import Path
 from datetime import datetime
 
@@ -40,7 +42,7 @@ for _p in [_SRC_DIR, str(_PROJECT_ROOT)]:
 
 import pandas as pd
 from core.db import get_connection, upsert_market_macro_daily
-from core.data_fetcher import get_index_data, INDEX_CACHE_DIR
+from core.data_fetcher import get_index_data, INDEX_CACHE_DIR, pro, TUSHARE_API_SLEEP
 
 # 默认交易日期
 if len(sys.argv) > 1 and len(sys.argv[1]) == 8 and sys.argv[1].isdigit():
@@ -204,7 +206,7 @@ def get_yesterday_count_250y(conn) -> float:
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-#  3c: 红绿灯状态机 (V3.0 二级嵌套架构)
+#  3c: 趋势状态机 (V3.0 二级嵌套架构)
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def compute_traffic_light(
@@ -213,31 +215,33 @@ def compute_traffic_light(
     count_250y_ma10: float,
     count_250y_yesterday: float,
     width_50_history: list,
+    ratio: float = 1.0,
 ) -> dict:
     """
-    红绿灯二级嵌套状态机 (V3.0 设计文档对齐版)。
+    趋势二级嵌套状态机 (V3.8-L)。
 
     第一级: 基座判定 (仅看中证全指 MA 结构, 不涉及 count_250y)
-    ├─ 绿灯基座: MA60↑/flat ∧ MA20↑ ∧ 收盘在MA20上(允许微破<1%且<3天)
-    ├─ 黄灯基座: 实体跌穿MA20>1% ∨ MA20走平/↓ ∨ 连续3天在MA20下
-    └─ 红灯基座: MA20+MA60全面压制 ∧ MA60↓
+    ├─ 多头基座: MA60↑/flat ∧ MA20↑ ∧ 收盘在MA20上(允许微破<1%且<3天)
+    ├─ 震荡基座: 实体跌穿MA20>1% ∨ MA20走平/↓ ∨ 连续3天在MA20下
+    └─ 空头基座: MA20+MA60全面压制 ∧ MA60↓
 
-    第二级: 剧本判定 (count_250y + width_50 安全阀)
-    绿灯基座下:
+    第二级: 剧本判定 (count_250y + width_50 + ratio)
+    多头基座下:
       ├─ 共振向上: count ≥ MA10 ∧ ≥ 昨日 ∧ ≥ 30
       ├─ 动量转移: count ≥ MA10 ∧ < 昨日
       └─ 核心破位: count < MA10
-    黄灯基座下:
+    震荡基座下:
+      ├─ 量价共振: count ≥ MA10 ∧ ≥ 昨日 ∧ ≥ 50 ∧ ratio > 1.0
       ├─ 局部抱团: count ≥ MA10 ∧ ≥ 20
       └─ 全面退潮: count < MA10 ∨ < 20
-    红灯基座下:
+    空头基座下:
       └─ 绝对空头: 无视 count
 
     输出: {
         "climate": "green" | "yellow" | "red",
-        "momentum": "共振向上" | "动量转移" | "核心破位" | "局部抱团" | "全面退潮" | "绝对空头",
-        "action": "重拳出击" | "防守主线" | "持股防守" | "控仓游击" | "冰点试错" | "全面防守" | "高潮警报" | "关停交易",
-        "max_position": 100 | 50 | 33 | 30 | 0,
+        "momentum": "共振向上" | "动量转移" | "核心破位" | "量价共振" | "局部抱团" | "全面退潮" | "绝对空头",
+        "action": "重拳出击" | "防守主线" | "持守观望" | "放量加仓" | "控仓游击" | "冰点试错" | "全面防守" | "高潮警报" | "关停交易",
+        "max_position": 100 | 75 | 50 | 30 | 0,
         "width_50_extreme": "高潮" | "冰点" | None,
     }
     """
@@ -259,24 +263,24 @@ def compute_traffic_light(
     #  第一级: 基座判定
     # ═══════════════════════════════════════════════════
 
-    # 绿灯基座: MA60↑/flat + MA20↑ + 收盘在MA20上(允许微破<1%且<3天)
+    # 多头基座: MA60↑/flat + MA20↑ + 收盘在MA20上(允许微破<1%且<3天)
     green_ma60_ok = ma60_dir in ("up", "flat")
     green_ma20_ok = ma20_dir == "up"
     # 收盘在MA20之上: 正常情况 ma20_dev≥0, 允许微破<1%且连续天数<3
     close_ok = ma20_dev >= 0 or (ma20_dev > -1.0 and below_ma20_days < 3)
     is_green_base = green_ma60_ok and green_ma20_ok and close_ok
 
-    # 红灯基座: MA20↓ + MA60↓ (MA60方向向下即满足, 不需要额外的MA60方向判断)
+    # 空头基座: MA20↓ + MA60↓ (MA60方向向下即满足, 不需要额外的MA60方向判断)
     is_red_base = ma20_dir == "down" and ma60_dir == "down"
 
-    # 黄灯基座: 不满足绿灯也不满足红灯
+    # 震荡基座: 不满足多头也不满足空头
     is_yellow_base = not is_green_base and not is_red_base
 
     # ═══════════════════════════════════════════════════
     #  第二级: 剧本判定 + width_50 安全阀
     # ═══════════════════════════════════════════════════
 
-    # ── 红灯基座: 绝对空头 (无视 count) ──
+    # ── 空头基座: 绝对空头 (无视 count) ──
     if is_red_base:
         width_50_note = ""
         if width_50 <= 20:
@@ -290,7 +294,7 @@ def compute_traffic_light(
             "width_50_note": width_50_note,
         }
 
-    # ── 绿灯基座 ──
+    # ── 多头基座 ──
     if is_green_base:
         count_yesterday = count_250y_yesterday
 
@@ -323,27 +327,38 @@ def compute_traffic_light(
                 "width_50_extreme": width_50_extreme,
             }
 
-        # 剧本 3: 核心破位 — count < MA10 (绿灯期内核心动量跌破均线即属异常)
+        # 剧本 3: 核心破位 — count < MA10 (多头期内核心动量跌破均线即属异常)
         return {
             "climate": "green",
             "momentum": "核心破位",
-            "action": "持股防守",
-            "max_position": 0,
+            "action": "持守观望",
+            "max_position": 30,
             "width_50_extreme": width_50_extreme,
         }
 
-    # ── 黄灯基座 ──
+    # ── 震荡基座 ──
     if is_yellow_base:
-        # 剧本 4: 局部抱团 — count≥MA10 ∧ ≥20 (大盘烂但主线硬)
+        # 剧本 4: 量价共振 — count≥MA10 ∧ ≥昨日 ∧ ≥50 ∧ ratio>1.0 (新高扩散+放量验证)
+        if (count_250y >= count_250y_ma10 and count_250y >= count_250y_yesterday
+                and count_250y >= 50 and ratio > 1.0):
+            return {
+                "climate": "yellow",
+                "momentum": "量价共振",
+                "action": "放量加仓",
+                "max_position": 75,
+                "width_50_extreme": width_50_extreme,
+            }
+
+        # 剧本 5: 局部抱团 — count≥MA10 ∧ ≥20 (大盘烂但主线硬)
         if count_250y >= count_250y_ma10 and count_250y >= 20:
             if width_50_extreme == "冰点":
                 return {
                     "climate": "yellow",
                     "momentum": "局部抱团",
                     "action": "冰点试错",
-                    "max_position": 33,
+                    "max_position": 30,
                     "width_50_extreme": width_50_extreme,
-                    "width_50_note": "冰点试错,1/3仓博弈极品VCP",
+                    "width_50_note": "冰点试错,3成仓博弈极品VCP",
                 }
             return {
                 "climate": "yellow",
@@ -353,7 +368,7 @@ def compute_traffic_light(
                 "width_50_extreme": width_50_extreme,
             }
 
-        # 剧本 5: 全面退潮 — count<MA10 或 count<20 (破位或绝对冰点即为溃散)
+        # 剧本 6: 全面退潮 — count<MA10 或 count<20 (破位或绝对冰点即为溃散)
         return {
             "climate": "yellow",
             "momentum": "全面退潮",
@@ -466,11 +481,165 @@ def compute_style_delta(trade_date: str) -> dict:
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
+#  3e: 量价共振 — 两市成交额与 Ratio 计算
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def _get_daily_amount(trade_date: str) -> float:
+    """调用 Tushare daily_info 接口，获取当日两市合计成交额（亿元）。
+
+    分别拉取上证市场(SH)和深证市场(SZ)的每日交易统计，
+    提取 SH_MARKET 和 SZ_MARKET 的成交金额并求和。
+    失败返回 0.0。
+    """
+    try:
+        df_sh = pro.daily_info(
+            exchange='SH', trade_date=trade_date,
+            fields='trade_date,ts_code,amount'
+        )
+        time.sleep(TUSHARE_API_SLEEP)
+        df_sz = pro.daily_info(
+            exchange='SZ', trade_date=trade_date,
+            fields='trade_date,ts_code,amount'
+        )
+    except Exception as e:
+        print(f"[RADAR] daily_info 拉取失败 ({trade_date}): {e}")
+        return 0.0
+
+    if df_sh is None or df_sh.empty or df_sz is None or df_sz.empty:
+        print(f"[RADAR] daily_info 返回空数据 ({trade_date})")
+        return 0.0
+
+    try:
+        sh_amount = float(df_sh[df_sh['ts_code'] == 'SH_MARKET']['amount'].iloc[0])
+        sz_amount = float(df_sz[df_sz['ts_code'] == 'SZ_MARKET']['amount'].iloc[0])
+        total = sh_amount + sz_amount
+        return total
+    except (IndexError, KeyError, ValueError) as e:
+        print(f"[RADAR] daily_info 数据解析失败 ({trade_date}): {e}")
+        return 0.0
+
+
+def _backfill_amount_history(conn, trade_date: str):
+    """首次回填：拉取过去 ~100 个自然日（约 70 个交易日）的 daily_info，
+    逐日计算 total_amount 并写入 market_macro_daily。
+
+    仅在 DB 中 total_amount 历史不足 60 天时触发。
+    """
+    from datetime import datetime as dt, timedelta
+
+    # 检查已有数据量
+    existing = conn.execute(
+        "SELECT COUNT(*) FROM market_macro_daily WHERE total_amount IS NOT NULL"
+    ).fetchone()[0]
+    if existing >= 60:
+        print(f"[RADAR] total_amount 历史充足 ({existing} 天)，跳过回填")
+        return
+
+    print(f"[RADAR] total_amount 历史不足 ({existing} 天)，启动首次回填...")
+    end_dt = dt.strptime(trade_date, "%Y%m%d")
+    start_dt = end_dt - timedelta(days=100)
+
+    from dateutil import rrule
+    import tushare as ts
+
+    # 获取 Tushare 交易日历
+    try:
+        trade_cal = pro.trade_cal(
+            exchange='SSE',
+            start_date=start_dt.strftime("%Y%m%d"),
+            end_date=end_dt.strftime("%Y%m%d"),
+            fields='cal_date,is_open'
+        )
+        if trade_cal is None or trade_cal.empty:
+            print("[RADAR] 交易日历拉取失败，跳过回填")
+            return
+        trade_dates = sorted(
+            trade_cal[trade_cal['is_open'] == 1]['cal_date'].tolist()
+        )
+    except Exception as e:
+        print(f"[RADAR] 交易日历拉取异常: {e}，跳过回填")
+        return
+
+    # 逐日拉取 + 写入（跳过已存在的日期）
+    existing_dates = set()
+    for row in conn.execute(
+        "SELECT date FROM market_macro_daily WHERE total_amount IS NOT NULL"
+    ).fetchall():
+        existing_dates.add(row[0])
+
+    new_count = 0
+    for d in trade_dates:
+        if d in existing_dates:
+            continue
+        if d > trade_date:
+            continue
+        amount = _get_daily_amount(d)
+        if amount <= 0:
+            continue
+        try:
+            conn.execute(
+                "INSERT INTO market_macro_daily (date, total_amount) "
+                "VALUES (?, ?) ON CONFLICT(date) DO UPDATE SET total_amount = excluded.total_amount",
+                (d, amount),
+            )
+            new_count += 1
+            print(f"  [BACKFILL] {d}: total_amount={amount:.0f} 亿")
+        except Exception as e:
+            print(f"  [BACKFILL] {d} 写入失败: {e}")
+        time.sleep(TUSHARE_API_SLEEP)
+
+    conn.commit()
+    print(f"[RADAR] 回填完成：新增 {new_count} 天")
+
+
+def _compute_ratio(conn, trade_date: str, today_amount: float) -> float:
+    """计算当日成交额与 SMA60 的比值。
+
+    从 market_macro_daily 读取最近 60 个交易日的 total_amount，
+    计算算术平均作为 SMA60。
+    如果历史不足 60 天，触发回填后再试。
+    返回 ratio = today_amount / SMA60，数据不足时返回 1.0（中性）。
+    """
+    rows = conn.execute(
+        "SELECT total_amount FROM market_macro_daily "
+        "WHERE date <= ? AND total_amount IS NOT NULL "
+        "ORDER BY date DESC LIMIT 60",
+        (trade_date,),
+    ).fetchall()
+
+    if len(rows) < 60:
+        print(f"[RADAR] SMA60 数据不足 ({len(rows)}/60)，触发回填...")
+        _backfill_amount_history(conn, trade_date)
+        # 回填后重读
+        rows = conn.execute(
+            "SELECT total_amount FROM market_macro_daily "
+            "WHERE date <= ? AND total_amount IS NOT NULL "
+            "ORDER BY date DESC LIMIT 60",
+            (trade_date,),
+        ).fetchall()
+
+    if len(rows) < 10:
+        print(f"[RADAR] SMA60 仍不足 ({len(rows)} 天)，ratio 退守中性 1.0")
+        return 1.0
+
+    amounts = [r[0] for r in rows if r[0] is not None]
+    if len(amounts) < 10:
+        return 1.0
+
+    sma60 = sum(amounts) / len(amounts)
+    if sma60 <= 0:
+        return 1.0
+
+    ratio = today_amount / sma60
+    return round(ratio, 4)
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
 #  主流程
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def run_market_radar(trade_date: str = None, dry_run: bool = False):
-    """大盘红绿灯主流程。"""
+    """大盘趋势判定主流程。"""
     if trade_date:
         global TRADE_DATE
         TRADE_DATE = trade_date
@@ -479,7 +648,7 @@ def run_market_radar(trade_date: str = None, dry_run: bool = False):
         DRY_RUN = True
 
     print(f"\n{'='*60}")
-    print(f"AlphaRadar V1 — 大盘红绿灯  [{TRADE_DATE}]")
+    print(f"AlphaRadar V1 — 大盘趋势  [{TRADE_DATE}]")
     if DRY_RUN:
         print("[DRY RUN] 干跑模式, 不写库")
     print(f"{'='*60}")
@@ -502,9 +671,18 @@ def run_market_radar(trade_date: str = None, dry_run: bool = False):
         print(f"  count_250y: {breadth['count_250y']} (昨日: {count_250y_yesterday}, MA10: {count_250y_ma10})")
         print(f"  width_50: {breadth['width_50']}%")
 
-        # 3. 红绿灯
-        print("\n[RADAR] Step 3: 红绿灯状态机...")
-        light = compute_traffic_light(index_info, breadth, count_250y_ma10, count_250y_yesterday, width_history)
+        # 2b. 两市成交额 & Ratio
+        print("\n[RADAR] Step 2b: 两市成交额 & Ratio...")
+        today_amount = _get_daily_amount(TRADE_DATE)
+        if today_amount > 0:
+            amount_ratio = _compute_ratio(conn, TRADE_DATE, today_amount)
+        else:
+            amount_ratio = 1.0
+        print(f"  两市成交额: {today_amount:.0f} 亿 | ratio: {amount_ratio:.2f}")
+
+        # 3. 趋势判定
+        print("\n[RADAR] Step 3: 趋势状态机...")
+        light = compute_traffic_light(index_info, breadth, count_250y_ma10, count_250y_yesterday, width_history, ratio=amount_ratio)
         print(f"  ★ 气候: {light['climate'].upper()}")
         print(f"  ★ 动量: {light['momentum']}")
         print(f"  ★ 操作: {light['action']} (仓位上限: {light['max_position']}%)")
@@ -534,6 +712,8 @@ def run_market_radar(trade_date: str = None, dry_run: bool = False):
                 "count_250y": breadth["count_250y"],
                 "count_250y_ma10": count_250y_ma10,
                 "width_50": breadth["width_50"],
+                "total_amount": today_amount,
+                "amount_ratio": amount_ratio,
                 "traffic_climate": light["climate"],
                 "momentum_state": light["momentum"],
                 "action_instruction": light["action"],
@@ -551,7 +731,7 @@ def run_market_radar(trade_date: str = None, dry_run: bool = False):
 
         # 汇总
         print(f"\n{'='*60}")
-        print(f"[RADAR] 红绿灯汇总:")
+        print(f"[RADAR] 趋势判定汇总:")
         print(f"  {'🟢' if light['climate']=='green' else '🟡' if light['climate']=='yellow' else '🔴'} "
               f"{light['climate'].upper()} — {light['momentum']} — {light['action']}")
         print(f"  风格: {style['style']} (Delta={style['delta']}%)")

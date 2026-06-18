@@ -185,6 +185,8 @@ CREATE TABLE IF NOT EXISTS market_macro_daily (
     count_250y          INTEGER,
     count_250y_ma10     REAL,
     width_50            REAL,
+    total_amount        REAL,
+    amount_ratio        REAL,
     traffic_climate     TEXT,
     momentum_state      TEXT,
     action_instruction  TEXT,

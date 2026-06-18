@@ -136,7 +136,7 @@
         <div class="flex items-center gap-2 sm:gap-4">
             <h1 class="text-lg sm:text-xl font-bold tracking-tight">
                 <span class="text-sky-400">α</span><span class="text-white">Radar</span>
-                <span class="text-xs text-slate-500 font-normal ml-1">V3.0</span>
+                <span class="text-xs text-slate-500 font-normal ml-1">V3.8</span>
             </h1>
         </div>
         <div class="flex items-center gap-2 sm:gap-3 text-xs sm:text-sm">
@@ -627,7 +627,7 @@ function renderPipelineInfo(data) {
 function renderCockpit(traffic, indices, style) {
     const climate = traffic.traffic_climate?.toLowerCase() || 'yellow';
     const iconMap = { green: '🟢', yellow: '🟡', red: '🔴' };
-    const labelMap = { green: '绿灯', yellow: '黄灯', red: '红灯' };
+    const labelMap = { green: '多头', yellow: '震荡', red: '空头' };
 
     const climateColorMap = {
         green: 'bg-green-500/20 text-green-400 border-green-500/30',
@@ -679,7 +679,7 @@ function renderCockpit(traffic, indices, style) {
 
     document.getElementById('cockpitStatus').innerHTML = `
         <span class="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-bold border ${climateBadge}">
-            <span>${iconMap[climate] || '🟡'}</span>${labelMap[climate] || '黄灯'}
+            <span>${iconMap[climate] || '🟡'}</span>${labelMap[climate] || '震荡'}
         </span>
         <span class="text-slate-600 text-xs">|</span>
         <span class="text-slate-200 text-xs font-medium">${traffic.momentum_state || '—'}</span>

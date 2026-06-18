@@ -1,7 +1,7 @@
-# AlphaRadar V3.7 — 功能清单与模块地图
+# AlphaRadar V3.8 — 功能清单与模块地图
 
 > **用途**：AI 修改代码前必须先查阅此文档，确认功能已存在及对应文件位置，避免重复开发或误改。
-> **版本**: V3.7 | **更新**: 2026-06-16 — AI深度对话面板上线（FastAPI SSE代理+前端浮动UI），管线升级为七步自动后台启动对话服务
+> **版本**: V3.8 | **更新**: 2026-06-17 — 技术面打分连续化改造（五组clamp算子+D维度趋势质量+情绪 5 档阶梯）
 
 ---
 
@@ -74,23 +74,33 @@ V3.0 将旧版单一 LLM 打分（`master_agent.py`）重构为 **确定性三�
 \end{cases}
 \]
 
-强共振触发条件设计意图："宏观环境极度友好"（绿灯+风格匹配+主线匹配）且"私域情绪极度狂热"（多篇独立吹票文同时发酵），进入"宏观-情绪正反馈"，用 15% 乘数加成。弱共振(双65×Φ=1.08)解决原版双80过严"从未触发"的问题，覆盖"环境尚可+情绪有苗头"的中性场景。
+强共振触发条件设计意图："宏观环境极度友好"（多头趋势+风格匹配+主线匹配）且"私域情绪极度狂热"（多篇独立吹票文同时发酵），进入"宏观-情绪正反馈"，用 15% 乘数加成。弱共振(双65×Φ=1.08)解决原版双80过严"从未触发"的问题，覆盖"环境尚可+情绪有苗头"的中性场景。
 
 **设计理念**: A 股最暴利的股票往往是"图形好 + 逻辑硬 + 情绪热"三者共振，用乘数效应将超级牛股排序拔高到最顶层。
 
-### 2.2 技术面确定性打分 (`S_tech`, 权重 50%) — V3.1
+### 2.2 技术面确定性打分 (`S_tech`, 权重 50%) — V3.8
 **文件**: `src/engine/tech_scorer.py` → `compute_tech_score()`
 
 零 LLM 依赖的纯确定性算法。基准分 50，逐条应用加减分规则，最终 clamp 到 [0, 100]。
-V3.1 引入 Z_ext_20 = (Close - MA20) / max(ATR20, Close×2.5%) 动力学偏离度算子，替代旧版 BIAS_EMA5。分母采用 ATR20 与股价 2.5% 的较大值，防止 VCP 收敛末期 ATR 被压缩后 Z_ext_20 爆炸，误杀完美突破形态。
+V3.8 核心改造：五组 if-else 硬阈值改为 clamp 连续斜坡（「越接近满分线分越高」），新增 D 维度趋势质量。Z_ext_20 = (Close - MA20) / max(ATR20, Close×2.5%) 动力学偏离度算子保留。
 
-**A. 筹码与结构（最高 +30）**:
+**五大连续化算子**:
+
+| 算子 | 公式 | 满分线 | 起步线 |
+|------|------|--------|--------|
+| VCP筹码收敛 | 15×clamp((1-cr)/(1-0.4))×clamp(vol/5) | cr=0.4, vol=5 | cr=1.0 或 vol=0 |
+| 威科夫资金比 | 10×clamp((wr-0.8)/(1.8-0.8)) | wr=1.8 | wr=0.8 |
+| 基底深度 | -10×clamp((depth-20)/(50-20)) | depth=50 | depth=20 |
+| 动力学超买 | -20×clamp((Z-2.5)/(6.0-2.5)) | Z=6.0 | Z=2.5 |
+| 止损成本 | -15×clamp((ratio-1.5)/(4.0-1.5)) | ratio=4.0 | ratio=1.5 |
+
+**A. 筹码与结构（连续化，最高 +30）**:
 
 | 条件 | 加减分 | 设计意图 |
 |------|--------|----------|
-| compression_ratio < 0.6 ∧ vol_dry_up_days ≥ 3 | +15 | 筹码极度干净 |
-| wyckoff_ratio > 1.2 | +10 | 机构吸筹明显 |
-| is_higher_lows = true | +5 | 底部抬高确认 |
+| compression_ratio 连续 × vol_dry_up_days 连续 | 15×clamp×clamp | VCP 筹码收敛 |
+| wyckoff_ratio 连续 | 10×clamp((wr-0.8)/1.0) | 威科夫量价吸筹 |
+| is_higher_lows = true | +5 | 底部抬高确认（离散） |
 
 **B. 爆发与表态（互斥，最高 +15）**:
 
@@ -99,23 +109,31 @@ V3.1 引入 Z_ext_20 = (Close - MA20) / max(ATR20, Close×2.5%) 动力学偏离�
 | is_limit_up = true | +15 | 涨停表态（豁免动力学超买扣分） |
 | closing_range_pct > 90% ∧ ¬涨停 | +10 | 光头大阳线 |
 
-**C. 风险与阻尼（扣分无上限）**:
+**C. 风险与阻尼（连续化，扣分无上限）**:
 
 | 条件 | 加减分 | 设计意图 |
 |------|--------|----------|
-| (close - pivot_low) > 2.5 × ATR20 | -15 | 止损成本过高 |
-| Z_ext_20 > 4.0 ∧ ¬涨停 | -20 | 动力学超买（短期赶顶） |
-| closing_range_pct < 40% | -15 | 长上影抛压（Shooting Star） |
-| base_max_depth_pct > 35% | -10 | 套牢盘太重 |
+| (close - pivot_low) / ATR20 连续 | -15×clamp((ratio-1.5)/2.5) | 止损成本 |
+| Z_ext_20 连续 ∧ ¬涨停 | -20×clamp((Z-2.5)/3.5) | 动力学超买 |
+| closing_range_pct < 40% | -15 | 长上影抛压（离散） |
+| base_max_depth_pct 连续 | -10×clamp((depth-20)/30) | 基底宽幅 |
+
+**D. 趋势与动量（最高 +10，含超买衰减）— V3.8 新增**:
+
+| 条件 | 加减分 | 设计意图 |
+|------|--------|----------|
+| RS 相对强度 | 7×clamp((rs+2)/8) | RS 越强分越高 |
+| MA 排列确认 (MA5>MA10>MA20>MA60) | 每对 +1，最高 +3 | 含 0.5% 间距防走平误触发 |
+| 超买衰减: Z_ext_20 > 3.0 时 D×decay | decay=clamp(1-(Z-3)/3,0,1) | 涨停豁免 |
 
 ### 2.3 宏观三维打分 (`S_macro`, 权重 30%)
 **文件**: `src/engine/macro_scorer.py` → `compute_macro_score()`
 
-三维分解: 红绿灯(40分) + 风格匹配(30分) + 主线匹配(30分) = 100分
+三维分解: 趋势(40分) + 风格匹配(30分) + 主线匹配(30分) = 100分
 
 | 子维度 | 满分 | 数据来源 | 说明 |
 |--------|------|----------|------|
-| 大盘红绿灯 | 40 | `market_macro_daily` 表 | GREEN→40, YELLOW→20, RED→0, 无数据兜底10 |
+| 大盘趋势 | 40 | `market_macro_daily` 表 | 多头→40, 震荡→20, 空头→0, 无数据兜底10 |
 | 风格匹配 | 30 | Tushare daily_basic 市值数据 | 市值百分位 × 当前风格方向，大盘股(P_rank≥85%)完美匹配→30，中盘股(50-85%)中庸补偿→15，均衡→15，错配→0 |
 | 主线匹配 | 30 | `ai_radar_reports` 表 + DeepSeek Chat + Embedding | 批量AI概念标注(替代Tushare静态行业)后做Embedding余弦相似度≥0.75→30分，API不可用→关键词降级 |
 
@@ -131,9 +149,10 @@ V3.1 引入 Z_ext_20 = (Close - MA20) / max(ATR20, Close×2.5%) 动力学偏离�
 | N | 得分 | 含义 |
 |---|------|------|
 | 0 | 0 | 无私域提及，裸跑 |
-| 1 | 50 | 有人开始预热 |
-| 2 | 75 | 多源同步，共识初步形成 |
-| ≥3 | 100 | 情绪高潮，动量拉满 |
+| 1 | 25 | 有人开始预热 |
+| 2 | 50 | 多源同步，共识初步形成 |
+| 3 | 75 | 情绪升温，动量拉满 |
+| ≥4 | 100 | 情绪高潮，共识极强 |
 
 ### 2.5 Agent D 私域情绪摘要员
 **文件**: `src/ai/sentiment_summarizer.py` → `summarize_sentiment()`
@@ -159,7 +178,7 @@ V3.0 中 Agent D **被降维为纯粹的信息降噪器**，不再参与打分�
 | 改进项 | 说明 | 影响 |
 |--------|------|------|
 | **三独立数据区块** | 旧版"宏观 & 情绪"文本混排拆为「主线雷达」「市值风格」「私域情绪」三个 `═══` 独立区块 | LLM 注意力不再稀释，每个区块作为独立信号令牌被模型感知 |
-| **红绿灯 V3.0 对齐** | 大盘环境描述严格对齐 `market_radar.py` 二级嵌套状态机的 7 个场景（共振向上/高潮警报/动量转移/核心破位/局部抱团/冰点试错/全面退潮/绝对空头），仓位上限精确到% | 消除 Prompt 中"红=15%"等凭空编造的数字，与系统状态机完全一致 |
+| **趋势 V3.0 对齐** | 大盘环境描述严格对齐 `market_radar.py` 二级嵌套状态机的 7 个场景（共振向上/高潮警报/动量转移/核心破位/局部抱团/冰点试错/全面退潮/绝对空头），仓位上限精确到% | 消除 Prompt 中"空头=0%"等凭空编造的数字，与系统状态机完全一致 |
 | **特征语义化** | MA 偏离度转为"严重乖离MA10，K线悬空，短期回踩概率高"等老兵盘面语言；VCP 结构解读转为交易员用语 | AI 不再面对裸数字，直接获得盘面语义上下文 |
 | **自我反思（少数派报告）** | AI 在输出 trade_plan 前内置角色扮演风险审计员，自主寻找 3 个失败场景并纳入操盘考量 | 零架构成本，纯 Prompt 内化，抑制 AI 过度乐观偏差 |
 | **涨跌幅感知** | 追高风险评级和股票信息行区分 10cm/20cm 涨跌幅（688/300 开头为 20%），追高阈值由 `pct_chg>=9.5` 改为 `is_limit_up` 优先 + `near_limit_pct`（20cm→18%, 10cm→9.5%） | 杜绝"嘉元科技 +10.97%=涨停"类幻觉，20cm 股票不再被误判为封板 |
@@ -171,7 +190,7 @@ V3.0 中 Agent D **被降维为纯粹的信息降噪器**，不再参与打分�
 | **max_position Bug 修复** | 旧版从不存在的 `macro_breakdown[0]._max_position` 读仓位上限，始终兜底 33%。V3.6 从 `market_context` 的 traffic_light+action 严格按状态机映射真实仓位（100%/50%/33%/30%/0%） | 所有交易计划的仓位建议从此与大盘环境一致，不再全部 33% |
 | **entry_price=0 前端展示** | 涨停股票入场价填 0 时，前端不再显示"0 元"，改为"涨停封板，等次日" | 消除语义歧义，用户一眼看明白 |
 | **breakout_semantic 涨跌幅感知** | VCP 突破语义翻译的 `pct_chg>=9.5` 硬编码改为 `is_limit_up` 优先 + `near_limit_pct` 次判断 | 20cm 股票不再被误标为"涨停突破" |
-| **MA60 注入 Prompt** | 均线信息新增 MA60 偏离度行，AI 可判断长周期趋势健康度（MA60 是红绿灯状态机根基） | AI 趋势判断不再缺失最关键的长周期均线 |
+| **MA60 注入 Prompt** | 均线信息新增 MA60 偏离度行，AI 可判断长周期趋势健康度（MA60 是趋势状态机根基） | AI 趋势判断不再缺失最关键的长周期均线 |
 | **temperature 统一为 0.3** | 实际代码 0.5 → 0.3，与文档一致 | 评测输出稳定性提升，数字字段（入场价/止损价）不再有浮动 |
 | **共振分级** | 保留双80强共振(Φ=1.15)，新增双65弱共振(Φ=1.08)，score_single_stock 和 Prompt 同步区分 | 共振触发率从 0% 提升到有实际意义 |
 | **前端共振标识+仓位提示** | 交易计划 Tab 上方显示"大盘仓位上限: XX%"和共振状态（强/弱） | 用户决策信息完整度提升 |
@@ -181,12 +200,12 @@ V3.0 中 Agent D **被降维为纯粹的信息降噪器**，不再参与打分�
 
 **V3.2 新增结构化字段**: `theme_concept`（AI 概念标注结果）、`macro_breakdown[]`（宏观打分明细，每个元素 `{reason, points}`）、`sentiment_breakdown[]`（情绪打分明细，格式同上）。前端三维打分明细统一为左项右分的排版格式。
 
-**V3.6 定型 JSON 结构**:
+**V3.8 定型 JSON 结构**:
 ```json
 {
   "ts_code": "000823.SZ",
   "stock_name": "超声电子",
-  "trade_date": "20260610",
+  "trade_date": "20260617",
   "sentiment_summary": "PCB需求上修，谷歌/AWS供方",
   "ai_evaluation": "超声电子今日涨停封板，筹码结构极度干净(+15)...",
   "trade_plan": {
@@ -206,7 +225,7 @@ V3.0 中 Agent D **被降维为纯粹的信息降噪器**，不再参与打分�
     "position_limit": 33
   },
   "scoring_engine": {
-    "version": "3.6",
+    "version": "3.8",
     "weights": {"w_tech": 0.5, "w_macro": 0.3, "w_sent": 0.2},
     "scores": {"total_score": 78, "tech_score": 82, "macro_score": 65, "sentiment_score": 50},
     "engine_states": {
@@ -220,16 +239,17 @@ V3.0 中 Agent D **被降维为纯粹的信息降噪器**，不再参与打分�
       "A_筹码与结构": {},
       "B_爆发与表态": {},
       "C_风险与阻尼": {},
-      "_bonus_items": [{"reason": "筹码极度干净", "points": 15}],
-      "_penalty_items": [{"reason": "动力学超买", "points": -20}]
+      "D_趋势与动量": {},
+      "_bonus_items": [{"reason": "VCP筹码收敛(压缩比0.45,缩量4天,连续+15)", "points": 15}],
+      "_penalty_items": [{"reason": "动力学偏离(Z_ext_20=4.4,连续-12)", "points": -12}]
     },
     "macro_breakdown": [
-      {"reason": "大盘黄灯", "points": 20},
+      {"reason": "大盘震荡趋势", "points": 20},
       {"reason": "个股市值大盘股匹配均衡风格", "points": 15},
       {"reason": "与【半导体材料与设备】相似度0.50", "points": 30}
     ],
     "sentiment_breakdown": [
-      {"reason": "近5日捕捉到1篇独立私域提及", "points": 50},
+      {"reason": "近5日捕捉到1篇独立私域提及", "points": 25},
       {"reason": "光刻胶国产替代", "points": null}
     ]
   }
@@ -344,26 +364,28 @@ result = compute_market_breadth(all_stock_data, target_date)
 
 ---
 
-## 四、大盘红绿灯 (V3.0 二级嵌套状态机)
+## 四、大盘趋势 (V3.8-L 二级嵌套状态机)
 
 **文件**: `src/radar/market_radar.py`
 
-**核心逻辑** (V3.0 重构):
-1. 分析中证全指 MA20/MA60 方向 → 第一级: 基座判定（绿/黄/红）
+**核心逻辑** (V3.8-L 重构):
+1. 分析中证全指 MA20/MA60 方向 → 第一级: 基座判定（多头/震荡/空头）
 2. 读取市场宽度 count_250y + width_50 + 昨日 count_250y → 第二级: 剧本判定
-3. 输出红绿灯 + 仓位建议
-4. 风格 Delta（科创创业50 vs 国证2000）
-5. 写入 `market_macro_daily` 表
+3. 读取两市成交额 ratio（当日/SMA60）→ 量价共振验证
+4. 输出趋势 + 仓位建议
+5. 风格 Delta（科创创业50 vs 国证2000）
+6. 写入 `market_macro_daily` 表
 
-**V3.0 状态机**:
+**V3.8-L 状态机**:
 | 基座 | 剧本 | 触发条件 | 仓位 | width_50 修正 |
 |------|------|----------|------|-------------|
-| 🟢 绿灯 | 共振向上 | count≥MA10 ∧ ≥昨日 ∧ ≥30 | 100% | ≥75%→高潮警报 |
-| 🟢 绿灯 | 动量转移 | count≥MA10 ∧ <昨日 | 50% | — |
-| 🟢 绿灯 | 核心破位 | count<MA10 | 0% | — |
-| 🟡 黄灯 | 局部抱团 | count≥MA10 ∧ ≥20 | 50% | ≤30%→冰点试错33% |
-| 🟡 黄灯 | 全面退潮 | count<MA10 ∨ <20 | 30% | — |
-| 🔴 红灯 | 绝对空头 | 无条件（无视count） | 0% | ≤20%→纳入观察 |
+| 🟢 多头 | 共振向上 | count≥MA10 ∧ ≥昨日 ∧ ≥30 | 100% | ≥75%→高潮警报 |
+| 🟢 多头 | 动量转移 | count≥MA10 ∧ <昨日 | 50% | — |
+| 🟢 多头 | 核心破位 | count<MA10 | 30% | — |
+| 🟡 震荡 | 量价共振 | count≥MA10 ∧ ≥昨日 ∧ ≥50 ∧ ratio>1.0 | 75% | — |
+| 🟡 震荡 | 局部抱团 | count≥MA10 ∧ ≥20 | 50% | ≤30%→冰点试错30% |
+| 🟡 震荡 | 全面退潮 | count<MA10 ∨ <20 | 30% | — |
+| 🔴 空头 | 绝对空头 | 无条件（无视count） | 0% | ≤20%→纳入观察 |
 
 **用法**:
 ```bash
@@ -520,7 +542,7 @@ python src/crawlers/feishu_adapter.py --clear-cache    # 清除当日缓存后�
 | signals | 突破信号 | date, ts_code, total_score, scoring_json, confidence_score, ai_reason, trade_plan |
 | market_breadth | 市场宽度 | date, count_250y, width_50 |
 | index_summary | 指数摘要 | date, ts_code, close, pct_chg |
-| market_macro_daily | 红绿灯 | date, traffic_climate, momentum_state, style_direction, action_instruction |
+| market_macro_daily | 趋势状态 | date, traffic_climate, momentum_state, style_direction, action_instruction |
 | top_100_history | TOP100历史 | date, ts_code, name, amount, pct_chg |
 | ai_radar_reports | AI聚类报告 | date, theme_clusters (JSON) |
 | daily_indicators | 全市场每日指标 | date, ts_code, open, high, low, close, vol, vol_ma5, ma5, ma10, ma20 |
@@ -591,7 +613,7 @@ python scripts/scan_market.py 20260610
 **执行流程** (V3.7 七步):
 1. `scan_market.py` — 全市场 Tushare 扫描 + 策略筛选
 2. `feishu_adapter.py` — 飞书私域小作文拉取
-3. `market_radar.py` — 大盘红绿灯（V3.0 新接入管线）
+3. `market_radar.py` — 大盘趋势（V3.0 新接入管线）
 4. `theme_radar.py` — 主线雷达 TOP100+AI聚类（V3.0 新接入管线）
 5. `scoring_engine.py` — V3.0 三维融合打分（替代旧 master_agent）
 6. `sync_to_supabase.py` — Supabase 数据同步
@@ -601,7 +623,7 @@ python scripts/scan_market.py 20260610
 ```bash
 python scripts/pipeline.py 20260610                            # 完整七步管线
 python scripts/pipeline.py 20260610 --skip-feishu              # 跳过飞书拉取
-python scripts/pipeline.py 20260610 --skip-radar               # 跳过红绿灯
+python scripts/pipeline.py 20260610 --skip-radar               # 跳过趋势判定
 python scripts/pipeline.py 20260610 --skip-theme               # 跳过主线雷达
 python scripts/pipeline.py 20260610 --skip-scoring             # 跳过打分
 python scripts/pipeline.py 20260610 --skip-sync                # 跳过云同步
@@ -702,15 +724,15 @@ INDEX_LIST = {
 | `scripts/init_star_login.py` | ~~知识星球登录~~ | ❌ 已废弃 |
 | ~~`src/ai/master_agent.py`~~ | ~~多源融合AI打分~~（V3.0 已删除，由 scoring_engine 替代） | ❌ 已删除 |
 | `src/ai/sentiment_summarizer.py` | Agent D 私域情绪摘要员（V3.0 新增） | ✅ |
-| `src/radar/market_radar.py` | 大盘红绿灯 (V3.0) | ✅ |
+| `src/radar/market_radar.py` | 大盘趋势 (V3.0) | ✅ |
 | `src/radar/theme_radar.py` | 主线雷达 (V3.0) | ✅ |
 | `src/engine/strategies.py` | 筛选策略 | ✅ |
 | `src/engine/indicators.py` | 技术指标+市场宽度 | ✅ |
 | `src/engine/feature_extractor.py` | VCP形态特征 | ✅ |
-| `src/engine/tech_scorer.py` | 技术面确定性打分（V3.0 新增） | ✅ |
+| `src/engine/tech_scorer.py` | 技术面确定性打分（V3.8 连续化+D维度） | ✅ |
 | `src/engine/macro_scorer.py` | 宏观三维打分（V3.0 新增） | ✅ |
 | `src/engine/sentiment_scorer.py` | 飞书情绪匹配打分（V3.0 新增） | ✅ |
-| `src/engine/scoring_engine.py` | 三维融合引擎主入口（V3.0 新增） | ✅ |
+| `src/engine/scoring_engine.py` | 三维融合引擎主入口（V3.8） | ✅ |
 | `scripts/scoring_engine.py` | 打分 CLI 入口（V3.0 新增） | ✅ |
 | `src/core/data_fetcher.py` | 数据源 | ✅ |
 | `src/core/db.py` | 数据库连接 | ✅ |
