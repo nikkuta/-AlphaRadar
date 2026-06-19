@@ -1,7 +1,7 @@
 # AlphaRadar V3.8 — 功能清单与模块地图
 
 > **用途**：AI 修改代码前必须先查阅此文档，确认功能已存在及对应文件位置，避免重复开发或误改。
-> **版本**: V3.8 | **更新**: 2026-06-17 — 技术面打分连续化改造（五组clamp算子+D维度趋势质量+情绪 5 档阶梯）
+> **版本**: V3.8 | **更新**: 2026-06-19 — V3.8-L 新增 AI 视觉图形评分（Qwen-VL 双路线独立校验）
 
 ---
 
@@ -345,6 +345,47 @@ DNS:
 
 ---
 
+## 二-A、AI 视觉图形评分（Visual Scorer）🆕 V3.8-L
+
+**文件**: `scripts/visual_scorer.py`
+
+**核心定位**: 完全独立于规则引擎的第二评分通道。Qwen-VL 大模型直接"看"K 线图并给出主观评价，与 V3.8 技术面确定性打分形成双路线盲审。
+
+**执行流程**:
+```
+Pipeline Step 5b
+  → 读 signals 表当天信号股
+  → 查 daily_indicators (120天OHLCV+MA) + rs_daily (RS时序)
+  → mplfinance 渲染三区K线图 (1200x800 PNG)
+  → 调用 Qwen-VL API 传入 base64 图片 + 评分 Prompt
+  → 解析 JSON: 5维度评分 + entry_analysis
+  → UPDATE signals SET visual_score = '{...}'
+```
+
+**评分量表 (5维度 × 5档 / 满分25分)**:
+
+| 维度 | 极佳 5 | 流畅 4 | 一般 3 | 偏弱 2 | 松散 1 |
+|------|--------|--------|--------|--------|--------|
+| 均线排列 | 发散向上 | 多头整齐 | 缠绕不破 | 短期下弯 | 空头排列 |
+| 量价配合 | 温和放量 1.2~2.0 | 量价同向 | 量能中性 | 放量滞涨 | 放量长阴 |
+| K线形态 | 光头大阳 | 阳线上影可控 | 小阳小阴 | 长上影/低开 | 大阴/跌停 |
+| 趋势结构 | 波段新高 | 上升通道 | 横盘震荡 | 跌破短均 | 下降新低 |
+| RS强度 | RS>2.0 拉升 | RS>0 向上 | RS≈0 横盘 | RS<0 走弱 | RS<<0 弱 |
+
+**entry_analysis 买点分析**: 突破型 / 回踩型 / 观望型（独立于评分）
+
+**DB 字段**: `signals.visual_score` (TEXT, JSON) — 存储 5 维得分 + 总分 + entry_analysis
+
+**前端展示**: 信号池表格新增"图形"列，显示 25 分制视觉评分
+
+**用法**:
+```bash
+python scripts/visual_scorer.py 20260610              # 对当天所有信号股评分
+python scripts/visual_scorer.py 20260610 --dry-run    # 仅生成图表，不调 API
+```
+
+---
+
 ## 三、市场温度计
 
 ### 3.1 市场宽度计算
@@ -557,6 +598,7 @@ python src/crawlers/feishu_adapter.py --clear-cache    # 清除当日缓存后�
 | 表 | 字段 | 变更说明 |
 |----|------|----------|
 | signals | rs_strength | 替换 rs_rating，存储通达信原始 RS 指标值 |
+| signals | visual_score | 🆕 V3.8-L，JSON 存储 AI 视觉评分（5维度+总分+entry_analysis） |
 
 ### 9.2 Supabase 云端同步
 **文件**: `scripts/sync_to_supabase.py`
@@ -607,25 +649,27 @@ python scripts/sync_to_supabase.py --check      # 检查差异
 python scripts/scan_market.py 20260610
 ```
 
-### 10.2 pipeline.py（完整七步流水线 V3.7）
+### 10.2 pipeline.py（完整八步流水线 V3.8-L）
 **文件**: `scripts/pipeline.py`
 
-**执行流程** (V3.7 七步):
+**执行流程** (V3.8-L 八步):
 1. `scan_market.py` — 全市场 Tushare 扫描 + 策略筛选
 2. `feishu_adapter.py` — 飞书私域小作文拉取
 3. `market_radar.py` — 大盘趋势（V3.0 新接入管线）
 4. `theme_radar.py` — 主线雷达 TOP100+AI聚类（V3.0 新接入管线）
 5. `scoring_engine.py` — V3.0 三维融合打分（替代旧 master_agent）
+5b. `visual_scorer.py` — 🆕 AI 视觉图形评分（Qwen-VL 看图打分）
 6. `sync_to_supabase.py` — Supabase 数据同步
 7. `app.py` — 🆕 后台启动对话代理服务（FastAPI + SSE）
 
 **用法**:
 ```bash
-python scripts/pipeline.py 20260610                            # 完整七步管线
+python scripts/pipeline.py 20260610                            # 完整八步管线
 python scripts/pipeline.py 20260610 --skip-feishu              # 跳过飞书拉取
 python scripts/pipeline.py 20260610 --skip-radar               # 跳过趋势判定
 python scripts/pipeline.py 20260610 --skip-theme               # 跳过主线雷达
 python scripts/pipeline.py 20260610 --skip-scoring             # 跳过打分
+python scripts/pipeline.py 20260610 --skip-visual              # 🆕 跳过视觉评分
 python scripts/pipeline.py 20260610 --skip-sync                # 跳过云同步
 python scripts/pipeline.py 20260610 --skip-chat                # 跳过对话代理启动
 python scripts/pipeline.py 20260610 --scan-limit 100           # 调试: 只扫前100只
@@ -717,6 +761,7 @@ INDEX_LIST = {
 |------|------|------|
 | `scripts/scan_market.py` | 核心管线入口 | ✅ |
 | `scripts/pipeline.py` | 完整流水线 | ✅ |
+| `scripts/visual_scorer.py` | AI 视觉图形评分（Qwen-VL）🆕 V3.8-L | ✅ |
 | `scripts/export.py` | CSV导出工具 | ✅ |
 | `scripts/sync_to_supabase.py` | 云同步 | ✅ |
 | `scripts/backfill_historical_indicators.py` | 历史指标回填（CSV→daily_indicators+rs_daily）🆕 | ✅ |
