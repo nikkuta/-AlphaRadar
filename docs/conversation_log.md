@@ -1,6 +1,65 @@
-# 对话纪要
+# 会话纪要
 
 > 按时间倒序记录关键决策与改动，供跨对话回溯。
+
+---
+
+## 2026-06-19 — 数据质量全链路审计与系统性加固
+
+### 背景
+晚间跑 0618 管线时前端显示兆易创新 +10% 涨停，实际该股 0618 仅涨 +7.33% 且不是信号股。
+经排查发现是 scan 崩溃后 pipeline 未阻断下游，market_radar/theme_radar 使用 0617 陈旧数据生成了标注为 0618 的报告。
+
+### 核心修复（3 个根因）
+
+#### Fix 1: pipeline.py scan 失败阻断下游
+- **文件**: `scripts/pipeline.py` L530-560
+- **行为**: scan 失败 → 飞书正常执行（独立） → radar/theme/scoring/visual/sync 全部阻断，标记 `Aborted: scan failed`
+- **效果**: 从"静默出脏"变为"显式阻断"
+
+#### Fix 2: scan_market.py snapshot 写入时序
+- **文件**: `scripts/scan_market.py` L276-278, L353-365
+- **变更**: `snapshot_today.csv` 移到 DB commit 成功之后才写入
+- **效果**: scan 崩溃后 snapshot 和 DB 保持一致（都不更新），下游 read_theme 不会读到不一致数据
+
+#### Fix 3: scan_market.py 崩溃退出码
+- **文件**: `scripts/scan_market.py` L405-412
+- **变更**: `__main__` 包裹 try/except，崩溃时 `sys.exit(1)`
+- **效果**: pipeline 正确感知 scan 失败
+
+### 关联修复
+- `sync_to_supabase.py` L220: 数据质量闸门列名修正 `trade_date` → `date`（之前闸门永远失效）
+- 白皮书 + settings.py Qwen 模型名统一为 `qwen3.7-plus`
+
+### 全链路审计
+- 对 4 份文档 × 全部源码 × DB Schema × 前端进行了交叉审计
+- 逐条验证 RS/VCP/Z_ext_20/五组连续化算子/情绪阶梯/融合公式/共振两级/仓位映射 等核心公式
+- 结论: 核心业务逻辑 100% 准确，0 个公式或参数错误
+
+### 数据清理
+- 新增 `scripts/audit_csv_cache.py` 审计脚本（扫描 5535 个 CSV 文件）
+- 0613 周末假数据已全部清理（非交易日行 = 0）
+- 删除 SQLite + Supabase 8 张表中 date < 20260611 的聚合数据（243 行），保留 `daily_indicators` / `rs_daily`
+- 重新补算 `market_breadth` 历史数据（17 个交易日），前端 MA10 曲线恢复
+
+### 0618 管线重跑
+- 完整七步管线成功完成（13.8 分钟）
+- signals: 9 只（与 0617 的 16 只零重叠，确认数据独立新鲜）
+- visual_scorer: 6/9 成功，3 只因 Qwen API 超时失败
+- theme_radar: AI 聚类成功，识别 3 条绝对主线
+- Supabase 同步: 11128 行成功
+
+### 文档更新
+- `docs/数据质量事故报告`: 追加第二起事故（0618 管线级联污染）
+- `docs/核心金融业务逻辑与量化算子白皮书.md`: 管线阻断行为、Qwen 模型名、V3.8-L++ 版本日志
+- `docs/FEATURE_REGISTRY.md`: pipeline 执行流程更新
+- `docs/conversation_log.md`: 本纪要
+
+### 关键决策
+1. **数据准确是绝对底线**，任何数据不一致都必须排查到根因
+2. **CSV 缓存中的历史 OHLC 全等行不删除**（混合合法数据，误删风险大于收益）
+3. **管线从"容错"改为"快速失败"** — scan 失败立即阻断，不允许级联污染
+4. **每项修改必须同步文档** —— 白皮书、事故报告、FEATURE_REGISTRY 均已更新
 
 ---
 

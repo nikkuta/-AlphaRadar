@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>αRadar V3.7</title>
+    <title>αRadar V3.8</title>
 
     <!-- Tailwind CSS CDN -->
     <script src="https://cdn.tailwindcss.com"></script>
@@ -48,13 +48,18 @@
         /* Signal table */
         .signal-row { transition: background 0.15s; cursor: pointer; }
         .signal-row:hover { background: rgba(56,189,248,0.06); }
+        
         .signal-row.expanded { background: rgba(56,189,248,0.08); }
+        
         .expand-detail { max-height: 0; overflow: hidden; transition: max-height 0.35s ease; }
         .expand-detail.open { max-height: 600px; }
         .score-heat-0 { background: #374151; }
         .score-heat-1 { background: linear-gradient(90deg, #dc2626, #f59e0b); }
         .score-heat-2 { background: linear-gradient(90deg, #dc2626, #f59e0b, #22c55e); }
         .score-heat-3 { background: linear-gradient(90deg, #dc2626, #22c55e, #15803d); }
+        /* 信号池固定列 — 已移除，全表自由滑动 */
+        .sort-arrow { font-size: 0.6rem; opacity: 0.5; }
+        th .sort-arrow.active { opacity: 1; color: #38bdf8; }
         .resonance-glow { box-shadow: 0 0 12px rgba(245,158,11,0.5); }
         /* K-line fullscreen page (replaces modal overlay) */
         .modal-overlay { position: fixed; inset: 0; z-index: 100; background: #0f172a;
@@ -70,8 +75,26 @@
             border-left: 1px dashed #475569; pointer-events: none; z-index: 10; display: none; }
         @media (max-width: 640px) {
             .cockpit-chart { height: 160px; }
-            #tvStockChart { height: 320px; }
+            #tvStockChart { height: 45vh; }
         }
+        @media (max-width: 640px) and (orientation: landscape) {
+            #tvStockChart { height: 40vh; }
+        }
+        /* K线图全屏模式 — 旋转横屏 */
+        #klineModal.kline-fs .sticky { display: none !important; }
+        #klineModal.kline-fs #tvChartCard { position: fixed !important; inset: 0 !important; z-index: 300 !important; margin: 0 !important; border-radius: 0 !important; background: #0f172a !important;
+            transform: rotate(90deg) !important; transform-origin: center center !important;
+            width: 100vh !important; height: 100vw !important;
+            top: 50% !important; left: 50% !important; margin-left: -50vh !important; margin-top: -50vw !important; }
+        #klineModal.kline-fs #tvChartCard ~ * { display: none !important; }
+        #klineModal.kline-fs #tvChartCard > .flex.mb-1 { display: none !important; }
+        #klineModal.kline-fs #tvStockChart { height: calc(100vw - 40px) !important; width: calc(100vh - 8px) !important; }
+        #klineModal.kline-fs #tvChartLegend { margin-bottom: 2px !important; padding-top: 1px !important; padding-bottom: 1px !important; }
+        .kline-fs-btn { opacity: 0.50; transition: opacity 0.15s; }
+        .kline-fs-btn:hover { opacity: 1; }
+        .kline-fs-exit { display: none; position: fixed; top: 8px; right: 8px; z-index: 400; color: #94a3b8; font-size: 18px; cursor: pointer; background: rgba(15,23,42,0.85); border-radius: 6px; padding: 4px 8px; transition: color 0.15s; }
+        .kline-fs-exit:hover { color: #fff; }
+        #klineModal.kline-fs .kline-fs-exit { display: block; }
         @media (min-width: 641px) and (max-width: 1023px) {
             .cockpit-chart { height: 200px; }
             #tvStockChart { height: 460px; }
@@ -179,7 +202,7 @@
             <!-- JS 动态渲染 -->
         </div>
         <!-- 状态栏 -->
-        <div class="flex items-center gap-2 sm:gap-3 text-[10px] sm:text-xs flex-wrap" id="cockpitStatus">
+        <div class="flex items-center gap-2 sm:gap-3 text-[10px] sm:text-xs flex-nowrap overflow-x-auto whitespace-nowrap" id="cockpitStatus">
             <!-- JS 动态渲染 -->
         </div>
     </div>
@@ -247,14 +270,14 @@
     <!-- 信号表格 -->
     <div class="glass-card rounded-xl overflow-hidden">
         <div class="overflow-x-auto">
-            <table class="w-full text-xs sm:text-sm">
+            <table class="w-full text-xs sm:text-sm" id="signalTable">
                 <thead>
                     <tr class="text-slate-500 border-b border-slate-700/50">
                         <th class="text-left px-2 sm:px-3 py-2 font-medium w-14">代码</th>
                         <th class="text-left px-2 sm:px-3 py-2 font-medium">名称</th>
                         <th class="text-right px-2 sm:px-3 py-2 font-medium">涨幅</th>
-                        <th class="text-center px-2 sm:px-3 py-2 font-medium whitespace-nowrap">总分</th>
-                        <th class="text-center px-2 sm:px-3 py-2 font-medium whitespace-nowrap">图形</th>
+                        <th id="thVscore" class="text-center px-2 sm:px-3 py-2 font-medium whitespace-nowrap cursor-pointer hover:text-slate-300 transition" onclick="toggleSignalSort('vscore')">图形</th>
+                        <th id="thTotal" class="text-center px-2 sm:px-3 py-2 font-medium whitespace-nowrap cursor-pointer hover:text-slate-300 transition" onclick="toggleSignalSort('total')">总分 <span class="sort-arrow">▼</span></th>
                         <th class="text-center px-1 py-2 font-medium text-[10px] sm:text-xs whitespace-nowrap">技术</th>
                         <th class="text-center px-1 py-2 font-medium text-[10px] sm:text-xs whitespace-nowrap">宏观</th>
                         <th class="text-center px-1 py-2 font-medium text-[10px] sm:text-xs whitespace-nowrap">情绪</th>
@@ -297,9 +320,11 @@
         <!-- Modal Body -->
         <div class="p-3 sm:p-4 lg:px-8 space-y-3 lg:space-y-4">
             <!-- K 线图（全宽） -->
-            <div class="glass-card rounded-lg p-2 sm:p-3">
+            <div id="tvChartCard" class="glass-card rounded-lg p-2 sm:p-3">
+                <button class="kline-fs-exit" onclick="toggleKlineFs()" title="退出全屏">✕</button>
                 <div class="flex items-center justify-between mb-1">
                     <div class="flex items-center gap-2">
+                        <button onclick="toggleKlineFs()" class="kline-fs-btn ml-auto text-slate-500 text-sm" title="横屏全屏">⛶</button>
                         <h3 class="text-xs text-slate-500">📈 K线 · 均线 · 量 · RS（近1年）</h3>
                         <span id="tvDateLabel" class="text-[11px] text-slate-600 font-mono"></span>
                     </div>
@@ -322,7 +347,7 @@
             <!-- Tab: AI分析 -->
             <div id="tab-ai" class="tab-content space-y-3">
                 <div class="glass-card rounded-lg p-3">
-                    <h3 class="text-xs text-sky-400 font-semibold mb-1.5 uppercase tracking-wider">三维综合分析</h3>
+                    <h3 class="text-xs text-sky-400 font-semibold mb-1.5 uppercase tracking-wider">AI 看图分析</h3>
                     <p id="modalAiEval" class="text-xs text-slate-300 leading-relaxed">—</p>
                 </div>
                 <div class="glass-card rounded-lg p-3">
@@ -557,7 +582,7 @@ async function fetchSupabaseData(date) {
             strategy: s.strategy,
             total_score: s.total_score,
             visual_score: s.visual_score,
-            _vscore: (() => { try { const v=JSON.parse(s.visual_score||'{}'); return v.total_score!=null ? v.total_score : null; } catch(e) { return null; } })(),
+            _vscore: (() => { try { const v=JSON.parse(s.visual_score||'{}'); return v.total_score!=null ? v.total_score*4 : null; } catch(e) { return null; } })(),
             scoring_json: s.scoring_json,
             ai_evaluation: s.ai_reason || s.technical_commentary,
             private_sentiment: s.private_sentiment,
@@ -668,32 +693,35 @@ function renderCockpit(traffic, indices, style) {
         </div>`;
     }).join('');
 
-    // ── 下排：状态栏（突出结论） ──
-    const dir = style.style_direction || '—';
-    const dirColors = {
-        '中大市值': 'bg-blue-500/20 text-blue-400',
-        '中小盘': 'bg-orange-500/20 text-orange-400',
-        '撕裂': 'bg-red-500/20 text-red-400',
-        '均衡': 'bg-slate-600 text-slate-300',
+    // ── 下排：状态栏（突出结论）──
+    // 风格语义转换：将 style_direction + style_stable 合并为人话
+    const styleLabelMap = {
+        '中大市值_稳定': { label: '大票主导', cls: 'bg-blue-500/25 text-blue-300' },
+        '中大市值_波动': { label: '大票偏强', cls: 'bg-blue-500/15 text-blue-400/70' },
+        '中小盘_稳定':   { label: '小票主导', cls: 'bg-orange-500/25 text-orange-300' },
+        '中小盘_波动':   { label: '小票偏强', cls: 'bg-orange-500/15 text-orange-400/70' },
+        '均衡_稳定':     { label: '同步',     cls: 'bg-slate-600/40 text-slate-300' },
+        '均衡_波动':     { label: '混沌',     cls: 'bg-slate-600/40 text-slate-500 italic' },
+        '撕裂_波动':     { label: '撕裂',     cls: 'bg-red-500/25 text-red-300' },
+        '撕裂_稳定':     { label: '撕裂',     cls: 'bg-red-500/25 text-red-300' },
     };
-    const dirColor = dirColors[dir] || 'bg-slate-600 text-slate-300';
-    const stableText = style.style_stable ? '稳定' : '⚡波动';
+    const styleKey = `${style.style_direction || '—'}_${style.style_stable ? '稳定' : '波动'}`;
+    const styleInfo = styleLabelMap[styleKey] || { label: '—', cls: 'bg-slate-600 text-slate-400' };
     const position = traffic.max_position_pct || 0;
-
+    
     document.getElementById('cockpitStatus').innerHTML = `
         <span class="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-bold border ${climateBadge}">
             <span>${iconMap[climate] || '🟡'}</span>${labelMap[climate] || '震荡'}
         </span>
-        <span class="text-slate-600 text-xs">|</span>
+        <span class="text-slate-600 text-xs">·</span>
         <span class="text-slate-200 text-xs font-medium">${traffic.momentum_state || '—'}</span>
-        <span class="text-slate-600 text-xs">|</span>
+        <span class="text-slate-600 text-xs">·</span>
         <span class="text-slate-300 text-xs">${traffic.action_instruction || '—'}</span>
-        <span class="text-slate-600 text-xs">|</span>
+        <span class="text-slate-600 text-xs">·</span>
         <span class="text-slate-400 text-xs">仓位</span>
         <span class="font-mono font-bold text-sm text-white">${position}%</span>
-        <span class="text-slate-600 text-xs">|</span>
-        <span class="px-2 py-0.5 rounded-full text-xs font-semibold ${dirColor}">${dir}</span>
-        <span class="text-slate-300 text-xs font-medium">${stableText}</span>`;
+        <span class="text-slate-600 text-xs">·</span>
+        <span class="px-2 py-0.5 rounded-full text-xs font-semibold ${styleInfo.cls}">${styleInfo.label}</span>`;
 }
 
 // ── 1B. 核心指标趋势图 ──────────────────────────────────
@@ -991,6 +1019,16 @@ function toggleClusterStocks(el) {
 
 // ── 3. 底部信号池：筛选 + 表格 + 展开（AI总评+Agent D）──
 let signalFilterState = { minScore: 0 };
+let signalSortField = 'total'; // 'total' | 'vscore'
+let _allSignals = []; // 保存原始信号数据供排序用
+
+function toggleSignalSort(field) {
+    signalSortField = field;
+    // 更新箭头指示
+    document.getElementById('thVscore').innerHTML = '图形' + (field === 'vscore' ? ' <span class="sort-arrow active">▼</span>' : '');
+    document.getElementById('thTotal').innerHTML = '总分' + (field === 'total' ? ' <span class="sort-arrow active">▼</span>' : '');
+    applySignalFilter(_allSignals);
+}
 
 function renderSignalPool(signals) {
     const tbody = document.getElementById('signalTableBody');
@@ -1004,7 +1042,7 @@ function renderSignalPool(signals) {
         return;
     }
     emptyDiv.classList.add('hidden');
-
+    _allSignals = signals;
     applySignalFilter(signals);
 }
 
@@ -1015,6 +1053,14 @@ function applySignalFilter(signals) {
 
     let filtered = signals;
     if (minScore > 0) filtered = filtered.filter(s => (s.total_score || 0) >= minScore);
+
+    // 排序
+    filtered = [...filtered].sort((a, b) => {
+        if (signalSortField === 'vscore') {
+            return (b._vscore || 0) - (a._vscore || 0);
+        }
+        return (b.total_score || 0) - (a.total_score || 0);
+    });
 
     countEl.textContent = `(${filtered.length} 条)`;
 
@@ -1053,6 +1099,7 @@ function applySignalFilter(signals) {
                 <td class="px-2 sm:px-3 py-2 font-mono text-slate-400 text-[10px] sm:text-xs">${(s.ts_code || '').replace('.SZ','').replace('.SH','')}</td>
                 <td class="px-2 sm:px-3 py-2 font-medium text-slate-200 whitespace-nowrap">${s.name} ${badges.join('')}</td>
                 <td class="px-2 sm:px-3 py-2 text-right font-mono ${pctCls}">${pctSign}${(s.pct_chg || 0).toFixed(2)}%</td>
+                <td class="px-2 sm:px-3 py-2 text-center font-mono text-sm ${(s._vscore||0) >= 80 ? 'text-emerald-400' : (s._vscore||0) >= 60 ? 'text-slate-300' : 'text-slate-500'}">${s._vscore != null ? s._vscore : '-'}</td>
                 <td class="px-2 sm:px-3 py-2 text-center">
                     <div class="flex items-center gap-1.5 justify-center">
                         <span class="font-mono font-bold text-sm ${ts >= 70 ? 'text-sky-300' : ts >= 50 ? 'text-slate-300' : 'text-slate-500'}">${ts}</span>
@@ -1060,7 +1107,6 @@ function applySignalFilter(signals) {
                     </div>
                     <div class="w-full h-1 mt-0.5 rounded-full ${heatClass}"></div>
                 </td>
-                <td class="px-2 sm:px-3 py-2 text-center font-mono text-sm ${(s._vscore||0) >= 20 ? 'text-emerald-400' : (s._vscore||0) >= 15 ? 'text-slate-300' : 'text-slate-500'}">${s._vscore != null ? s._vscore + '/25' : '-'}</td>
                 <td class="px-1 py-2 text-center font-mono text-[10px] sm:text-xs text-slate-400">${tech}</td>
                 <td class="px-1 py-2 text-center font-mono text-[10px] sm:text-xs text-slate-400">${macro}</td>
                 <td class="px-1 py-2 text-center font-mono text-[10px] sm:text-xs text-slate-400">${sent}</td>
@@ -1171,6 +1217,8 @@ let modalCharts = {};
 let _openingKlineTs = null;  // 重入防护：记录正在打开的 ts_code
 
 async function openKlineModal(tsCode) {
+    // 清除全屏状态
+    document.getElementById('klineModal').classList.remove('kline-fs');
     // 重入防护：如果正在打开同一只股票，跳过（防止 hashchange 触发重复调用）
     if (_openingKlineTs === tsCode) return;
 
@@ -1208,7 +1256,18 @@ async function openKlineModal(tsCode) {
     }
 
     // AI evaluation + Scoring breakdown + Trade plan + 小作文（内存数据，同步渲染）
-    document.getElementById('modalAiEval').textContent = signal.ai_evaluation || '（AI 评估暂未生成）';
+    // AI 看图分析：从 visual_score JSON 提取 observation + entry_analysis
+    const vsRaw = signal.visual_score || '{}';
+    let vsObj = {};
+    try { vsObj = JSON.parse(vsRaw); } catch(e) {}
+    const obs = vsObj.observation || '';
+    const entry = vsObj.entry_analysis || '';
+    const aiEvalEl = document.getElementById('modalAiEval');
+    if (obs || entry) {
+        aiEvalEl.innerHTML = `<span class="text-slate-300">${obs}</span>` + (entry ? `<br><span class="text-amber-400/80 text-[11px] mt-1 inline-block">▶ ${entry}</span>` : '');
+    } else {
+        aiEvalEl.textContent = '（AI 看图暂未生成）';
+    }
     renderModalScoring(signal);
     renderModalTradePlan(signal);
     renderModalEssays(signal);
@@ -1288,7 +1347,25 @@ function switchTab(name) {
 }
 
 // ESC 关闭
-window.addEventListener('keydown', e => { if (e.key === 'Escape') closeKlineModal(); });
+window.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+        const modal = document.getElementById('klineModal');
+        if (modal && modal.classList.contains('kline-fs')) {
+            toggleKlineFs();
+        } else {
+            closeKlineModal();
+        }
+    }
+});
+
+// ── K线图全屏切换 ────────────────────────────────
+function toggleKlineFs() {
+    const modal = document.getElementById('klineModal');
+    modal.classList.toggle('kline-fs');
+    if (modalCharts.tvChart) {
+        setTimeout(() => modalCharts.tvChart.resize(), 120);
+    }
+}
 
 // ── 统一 K 线图渲染（ECharts）──────────────────────────────
 function renderStockChart(kd, signalDate) {
@@ -1339,7 +1416,7 @@ function renderStockChart(kd, signalDate) {
               axisLine: { show: false }, axisTick: { show: false } },
         ],
         dataZoom: [
-            { type: 'inside', xAxisIndex: [0,1,2], start: 0, end: 100, minSpan: 10 },
+            { type: 'inside', xAxisIndex: [0,1,2], start: ((()=>{const n=kd.dates.length;const v=Math.min(100,n);return Math.round((n-v)/n*100);}))(), end: 100, minSpan: 10 },
         ],
         tooltip: { trigger: 'axis', show: false },
         series: [

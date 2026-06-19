@@ -372,16 +372,16 @@ Pipeline Step 5b
 | 趋势结构 | 波段新高 | 上升通道 | 横盘震荡 | 跌破短均 | 下降新低 |
 | RS强度 | RS>2.0 拉升 | RS>0 向上 | RS≈0 横盘 | RS<0 走弱 | RS<<0 弱 |
 
-**entry_analysis 买点分析**: 突破型 / 回踩型 / 观望型（独立于评分）
+**entry_analysis 突破质量评估**: 直接介入 / 回踩介入 / 追高风险（判断突破质量，独立于评分）
 
-**DB 字段**: `signals.visual_score` (TEXT, JSON) — 存储 5 维得分 + 总分 + entry_analysis
+**DB 字段**: `signals.visual_score` (TEXT, JSON) — 存储 5 维得分 + 总分 + observation + entry_analysis
 
-**前端展示**: 信号池表格新增"图形"列，显示 25 分制视觉评分
+**前端展示**: 信号池表格新增"图形"列，显示 100 分制视觉评分（原始×4，纯数值）；K 线弹窗“AI 看图分析”显示 observation + entry_analysis
 
 **用法**:
 ```bash
 python scripts/visual_scorer.py 20260610              # 对当天所有信号股评分
-python scripts/visual_scorer.py 20260610 --dry-run    # 仅生成图表，不调 API
+python scripts/visual_scorer.py 20260610 --dry      # 仅生成图表，不调 API
 ```
 
 ---
@@ -460,6 +460,18 @@ python src/radar/market_radar.py 20260610
 - 国证2000: `399303.SZ`
 
 **参数速查**: Delta撕裂≥2.0%, Delta稳定<0.8%, 3日领先>1.0%, 当日领先>0.5%, 兜底撕裂≥1.5%
+
+**前端语义转换 (V3.8-L+)**: 后端存储 `style_direction` + `style_stable` 原始值，前端合并为人话标签：
+
+| 组合 | 显示 | 配色 |
+|------|------|------|
+| 中大市值+稳定 | 大票主导 | 蓝底亮字 |
+| 中大市值+波动 | 大票偏强 | 蓝底淡字 |
+| 中小盘+稳定 | 小票主导 | 橙底亮字 |
+| 中小盘+波动 | 小票偏强 | 橙底淡字 |
+| 均衡+稳定 | 同步 | 灰底 |
+| 均衡+波动 | 混沌 | 灰底斜体 |
+| 撕裂+任意 | 撕裂 | 红底亮字 |
 
 ---
 
@@ -649,10 +661,10 @@ python scripts/sync_to_supabase.py --check      # 检查差异
 python scripts/scan_market.py 20260610
 ```
 
-### 10.2 pipeline.py（完整八步流水线 V3.8-L）
+### 10.2 pipeline.py（完整七步流水线 V3.8-L）
 **文件**: `scripts/pipeline.py`
 
-**执行流程** (V3.8-L 八步):
+**执行流程** (V3.8-L 七步):
 1. `scan_market.py` — 全市场 Tushare 扫描 + 策略筛选
 2. `feishu_adapter.py` — 飞书私域小作文拉取
 3. `market_radar.py` — 大盘趋势（V3.0 新接入管线）
@@ -664,7 +676,7 @@ python scripts/scan_market.py 20260610
 
 **用法**:
 ```bash
-python scripts/pipeline.py 20260610                            # 完整八步管线
+python scripts/pipeline.py 20260610                            # 完整七步管线
 python scripts/pipeline.py 20260610 --skip-feishu              # 跳过飞书拉取
 python scripts/pipeline.py 20260610 --skip-radar               # 跳过趋势判定
 python scripts/pipeline.py 20260610 --skip-theme               # 跳过主线雷达

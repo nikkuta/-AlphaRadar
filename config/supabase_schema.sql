@@ -151,6 +151,7 @@ ALTER TABLE signals ADD COLUMN IF NOT EXISTS total_score          REAL DEFAULT 0
 
 -- ── 迁移: signals 表扩展列（交易计划拆解 + 额外指标）───
 ALTER TABLE signals ADD COLUMN IF NOT EXISTS financial_alert      TEXT DEFAULT '';
+ALTER TABLE signals ADD COLUMN IF NOT EXISTS visual_score         TEXT DEFAULT NULL;
 ALTER TABLE signals ADD COLUMN IF NOT EXISTS vol_ma10             REAL;
 ALTER TABLE signals ADD COLUMN IF NOT EXISTS vol_ma20             REAL;
 ALTER TABLE signals ADD COLUMN IF NOT EXISTS rs_rating            REAL;
@@ -245,6 +246,9 @@ CREATE TABLE IF NOT EXISTS rs_daily (
 CREATE INDEX IF NOT EXISTS idx_top100_date ON top_100_history(date);
 CREATE INDEX IF NOT EXISTS idx_top100_code ON top_100_history(ts_code);
 CREATE INDEX IF NOT EXISTS idx_macro_date ON market_macro_daily(date);
+-- K线查询核心索引：前端按 ts_code + date DESC 查 daily_indicators/rs_daily
+CREATE INDEX IF NOT EXISTS idx_daily_ts_date ON daily_indicators(ts_code, date DESC);
+CREATE INDEX IF NOT EXISTS idx_rs_ts_date ON rs_daily(ts_code, date DESC);
 
 -- ── RLS 策略 ───────────────────────────────────────────────────
 ALTER TABLE market_macro_daily ENABLE ROW LEVEL SECURITY;

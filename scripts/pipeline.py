@@ -236,10 +236,10 @@ def _backfill_pending_indicators(target_date: str):
             if still_pending:
                 with open(pf, "w", encoding="utf-8") as f:
                     json.dump(still_pending, f, ensure_ascii=False)
-                print(f"  ⚠ 仍有 {len(still_pending)} 只未补齐, 已更新 {pf.name}")
+                print(f"  [WARN] 仍有 {len(still_pending)} 只未补齐, 已更新 {pf.name}")
             else:
                 pf.unlink()
-                print(f"  ✅ {pending_date} 全部补齐, 已删除 {pf.name}")
+                print(f"  [OK] {pending_date} 全部补齐, 已删除 {pf.name}")
 
     finally:
         conn.close()
@@ -274,21 +274,21 @@ def _wait_for_tushare_data(
         try:
             df = pro.daily(ts_code="000001.SZ", trade_date=date_str)
             if df is not None and len(df) > 0:
-                print(f"[PIPELINE] ✔ Tushare 日线数据已更新至 {date_str}（第 {attempt} 次检查）")
+                print(f"[PIPELINE] [OK] Tushare 日线数据已更新至 {date_str}（第 {attempt} 次检查）")
                 return True
         except Exception as e:
-            print(f"[PIPELINE] ⚠ Tushare 查询异常 (attempt {attempt}/{max_retries}): {e}")
+            print(f"[PIPELINE] [WARN] Tushare 查询异常 (attempt {attempt}/{max_retries}): {e}")
 
         if attempt < max_retries:
             wait_min = retry_delay_sec // 60
             print(
-                f"[PIPELINE] ⏳ {date_str} 日线数据尚未就绪，"
+                f"[PIPELINE] [WAIT] {date_str} 日线数据尚未就绪，"
                 f"{wait_min} 分钟后重试 (attempt {attempt}/{max_retries})..."
             )
             time.sleep(retry_delay_sec)
         else:
             print(
-                f"[PIPELINE] ❌ 已等待 {(max_retries * retry_delay_sec) // 60} 分钟，"
+                f"[PIPELINE] [FAIL] 已等待 {(max_retries * retry_delay_sec) // 60} 分钟，"
                 f"{date_str} 数据仍未就绪。可能是非交易日或 Tushare 延迟。"
             )
 
@@ -516,9 +516,9 @@ def run_pipeline(
     print(f"{'#'*60}")
 
     # ── 数据就绪预检：确保 Tushare 今天日线已更新 ────────────────────────────
-    print(f"\n[PIPELINE] ⏳ 等待 Tushare 日线数据就绪 ({date})...")
+    print(f"\n[PIPELINE] [WAIT] 等待 Tushare 日线数据就绪 ({date})...")
     if not _wait_for_tushare_data(date):
-        print(f"[PIPELINE] ⚠ Tushare 数据尚未更新，仍将继续执行（可能使用前一日数据）")
+        print(f"[PIPELINE] [WARN] Tushare 数据尚未更新，仍将继续执行（可能使用前一日数据）")
         # 不致命，继续跑——数据可能是非交易日延迟
 
     # ── Step 1: 全市场扫描 ────────────────────────────────
@@ -527,10 +527,16 @@ def run_pipeline(
         scan_cmd.append(f"--scan-limit={scan_limit}")
     results["scan"] = _run_step("Step 1/7: 全市场扫描 (Tushare)", scan_cmd)
 
-    if not results["scan"]["success"]:
-        print("[PIPELINE] 扫描失败，后续步骤仍尝试执行...")
+    scan_ok = results["scan"]["success"]
+    if not scan_ok:
+        print("[PIPELINE] [CRITICAL] 全市场扫描失败！")
+        print("[PIPELINE] 下游步骤（market_radar / theme_radar / scoring_engine）")
+        print("[PIPELINE] 依赖 scan 产出的 snapshot_today.csv + signals + market_breadth，")
+        print("[PIPELINE] scan 失败时继续执行会使用陈旧数据，导致前端展示错误数据。")
+        print("[PIPELINE] 阻断所有依赖 scan 的下游步骤。")
+        print()
 
-    # ── Step 2: 飞书私域爬虫 ────────────────────────────────────────────────
+    # ── Step 2: 飞书私域爬虫（独立于 scan，可单独执行）────────────────────────
     if skip_feishu:
         print(f"\n[SKIP] Step 2/7: 飞书私域小作文拉取 (--skip-feishu)")
         results["feishu"] = {"success": True, "duration": 0, "message": "Skipped"}
@@ -539,46 +545,59 @@ def run_pipeline(
         feishu_cmd = [sys.executable, feishu_script, date]
         results["feishu"] = _run_step("Step 2/7: 飞书私域小作文拉取", feishu_cmd, timeout=120)
 
-    # ── Step 3: 大盘趋势 ──────────────────────────────────────────────────
-    if skip_radar:
-        print(f"\n[SKIP] Step 3/7: 大盘趋势 (--skip-radar)")
-        results["radar"] = {"success": True, "duration": 0, "message": "Skipped"}
+    # ── scan 失败阻断检查：以下所有步骤依赖 scan 产出 ──────────────────────
+    if not scan_ok:
+        _ABORT_MSG = "Aborted: scan failed"
+        for blocked_step in ["radar", "theme", "scoring", "visual", "sync"]:
+            results[blocked_step] = {
+                "success": False, "duration": 0, "message": _ABORT_MSG
+            }
+        print(f"\n[BLOCKED] Step 3/7: 大盘趋势 — scan 失败，阻断")
+        print(f"[BLOCKED] Step 4/7: 主线雷达 — scan 失败，阻断")
+        print(f"[BLOCKED] Step 5/7: 三维打分 — scan 失败，阻断")
+        print(f"[BLOCKED] Step 5b/7: 视觉评分 — scan 失败，阻断")
+        print(f"[BLOCKED] Step 6/7: Supabase 同步 — scan 失败，阻断")
     else:
-        radar_cmd = [sys.executable, "src/radar/market_radar.py", date]
-        results["radar"] = _run_step("Step 3/7: 大盘趋势", radar_cmd, timeout=300)
+        # ── Step 3: 大盘趋势 ──────────────────────────────────────────────────
+        if skip_radar:
+            print(f"\n[SKIP] Step 3/7: 大盘趋势 (--skip-radar)")
+            results["radar"] = {"success": True, "duration": 0, "message": "Skipped"}
+        else:
+            radar_cmd = [sys.executable, "src/radar/market_radar.py", date]
+            results["radar"] = _run_step("Step 3/7: 大盘趋势", radar_cmd, timeout=300)
 
-    # ── Step 4: 主线雷达 ────────────────────────────────────────────────────
-    if skip_theme:
-        print(f"\n[SKIP] Step 4/7: 主线雷达 (--skip-theme)")
-        results["theme"] = {"success": True, "duration": 0, "message": "Skipped"}
-    else:
-        theme_cmd = [sys.executable, "src/radar/theme_radar.py", date]
-        results["theme"] = _run_step("Step 4/7: 主线雷达 TOP100+AI聚类", theme_cmd, timeout=600)
+        # ── Step 4: 主线雷达 ────────────────────────────────────────────────────
+        if skip_theme:
+            print(f"\n[SKIP] Step 4/7: 主线雷达 (--skip-theme)")
+            results["theme"] = {"success": True, "duration": 0, "message": "Skipped"}
+        else:
+            theme_cmd = [sys.executable, "src/radar/theme_radar.py", date]
+            results["theme"] = _run_step("Step 4/7: 主线雷达 TOP100+AI聚类", theme_cmd, timeout=600)
 
-    # ── Step 5: V3.0 三维融合打分 ───────────────────────────────────────────
-    if skip_scoring:
-        print(f"\n[SKIP] Step 5/7: V3.0 打分引擎 (--skip-scoring)")
-        results["scoring"] = {"success": True, "duration": 0, "message": "Skipped"}
-    else:
-        scoring_cmd = [sys.executable, "src/engine/scoring_engine.py", date]
-        # 如果跳过了飞书私域，情绪维度会自动降级为 0
-        results["scoring"] = _run_step("Step 5/7: V3.0 三维融合打分", scoring_cmd, timeout=1800)
+        # ── Step 5: V3.0 三维融合打分 ───────────────────────────────────────────
+        if skip_scoring:
+            print(f"\n[SKIP] Step 5/7: V3.0 打分引擎 (--skip-scoring)")
+            results["scoring"] = {"success": True, "duration": 0, "message": "Skipped"}
+        else:
+            scoring_cmd = [sys.executable, "src/engine/scoring_engine.py", date]
+            # 如果跳过了飞书私域，情绪维度会自动降级为 0
+            results["scoring"] = _run_step("Step 5/7: V3.0 三维融合打分", scoring_cmd, timeout=1800)
 
-    # ── Step 5b: AI 视觉图形评分 🆕 ──────────────────────────────────────────
-    if skip_visual:
-        print(f"\n[SKIP] Step 5b/7: AI 视觉评分 (--skip-visual)")
-        results["visual"] = {"success": True, "duration": 0, "message": "Skipped"}
-    else:
-        visual_cmd = [sys.executable, "scripts/visual_scorer.py", date]
-        results["visual"] = _run_step("Step 5b/7: AI 视觉图形评分", visual_cmd, timeout=1800)
+        # ── Step 5b: AI 视觉图形评分 🆕 ──────────────────────────────────────────
+        if skip_visual:
+            print(f"\n[SKIP] Step 5b/7: AI 视觉评分 (--skip-visual)")
+            results["visual"] = {"success": True, "duration": 0, "message": "Skipped"}
+        else:
+            visual_cmd = [sys.executable, "scripts/visual_scorer.py", date]
+            results["visual"] = _run_step("Step 5b/7: AI 视觉图形评分", visual_cmd, timeout=1800)
 
-    # ── Step 6: Supabase 同步 ──────────────────────────────────────────────
-    if skip_sync:
-        print(f"\n[SKIP] Step 6/7: Supabase 同步 (--skip-sync)")
-        results["sync"] = {"success": True, "duration": 0, "message": "Skipped"}
-    else:
-        sync_cmd = [sys.executable, "scripts/sync_to_supabase.py", date]
-        results["sync"] = _run_step("Step 6/7: Supabase 数据同步", sync_cmd, timeout=600)
+        # ── Step 6: Supabase 同步 ──────────────────────────────────────────────
+        if skip_sync:
+            print(f"\n[SKIP] Step 6/7: Supabase 同步 (--skip-sync)")
+            results["sync"] = {"success": True, "duration": 0, "message": "Skipped"}
+        else:
+            sync_cmd = [sys.executable, "scripts/sync_to_supabase.py", date]
+            results["sync"] = _run_step("Step 6/7: Supabase 数据同步", sync_cmd, timeout=600)
 
     # ── Step 7: 对话代理服务（默认跳过，ECS 已接管；--start-chat 启用本地服务）──
     if skip_chat:
@@ -612,8 +631,16 @@ def run_pipeline(
         print(f"  [DONE] 全部步骤成功完成")
     else:
         failed = [k for k, v in results.items() if not v["success"]]
-        print(f"  [WARN] 以下步骤失败: {', '.join(failed)}")
-        print(f"  失败步骤不影响其他步骤的数据，可单独重试。")
+        blocked = [k for k, v in results.items() if v["message"] == "Aborted: scan failed"]
+        real_failed = [k for k in failed if k not in blocked]
+        if blocked:
+            print(f"  [BLOCKED] 因 scan 失败而阻断: {', '.join(blocked)}")
+        if real_failed:
+            print(f"  [FAIL] 执行失败: {', '.join(real_failed)}")
+        if not blocked:
+            print(f"  失败步骤不影响其他步骤的数据，可单独重试。")
+        else:
+            print(f"  [FIX] 请先修复 scan 失败原因后重新运行管线。")
 
     print(f"{'#'*60}\n")
 

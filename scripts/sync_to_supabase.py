@@ -217,7 +217,7 @@ def sync_all(date: str = None, table_filter: str = None):
             conn = sqlite3.connect(str(DB_PATH))
             try:
                 row = conn.execute(
-                    "SELECT COUNT(*) FROM daily_indicators WHERE trade_date = ?",
+                    "SELECT COUNT(*) FROM daily_indicators WHERE date = ?",
                     (date,)
                 ).fetchone()
                 cnt = row[0] if row else 0

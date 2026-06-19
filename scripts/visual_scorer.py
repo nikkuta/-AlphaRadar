@@ -35,8 +35,7 @@ matplotlib.rcParams['axes.unicode_minus'] = False
 
 import mplfinance as mpf
 import matplotlib.pyplot as plt
-from config.settings import QWEN_API_KEY, QWEN_BASE_URL
-QWEN_VL_MODEL = "qwen-vl-max"
+from config.settings import QWEN_API_KEY, QWEN_BASE_URL, QWEN_VL_MODEL
 
 # ── 常量 ─────────────────────────────────────────────────────
 DB_PATH = _PROJECT / "cache" / "alpha_radar.db"
@@ -80,7 +79,7 @@ SYSTEM_PROMPT = """你是 A 股技术分析助手。你的任务是根据 K 线�
 严格按以下 JSON 格式返回，不要 markdown 包裹：
 {
   "observation": "100字以内的盘面观察",
-  "entry_analysis": "50字以内的介入分析（回踩型/突破型/观望型）",
+  "entry_analysis": "50字以内的介入分析（直接介入/回踩介入/追高风险）",
   "scores": {
     "V1_趋势流畅度": "极佳/流畅/一般/偏弱/松散",
     "V2_基底形态": "极佳/优秀/一般/存疑/可疑",
@@ -91,10 +90,12 @@ SYSTEM_PROMPT = """你是 A 股技术分析助手。你的任务是根据 K 线�
 }
 
 ## entry_analysis 说明
-基于当前技术形态，如果考虑介入，属于哪一档？
-- 回踩型：回踩哪条均线（MA5/MA10/MA20）可能获得支撑？给出具体价位。
-- 突破型：需要突破什么价位确认？给出具体价位。
-- 观望型：当前形态不适合介入的原因是什么？
+本系统筛选的股票均为"放量突破百日新高"信号，entry_analysis 需判断突破质量：
+- 直接介入：突破当日，量价配合好，价格贴近均线（乖离小），可直接关注
+- 回踩介入：已连涨多日或偏离均线较远，等回踩 MA5/MA10 确认支撑后再关注
+- 追高风险：天量、长上影、一字板后放量等过热信号，短期追入风险较大
+
+给出具体价位参考（如 MA5/MA10 价位），50字内。
 entry_analysis 不在评分量表里，不影响五维度分数。"""
 
 
@@ -212,10 +213,7 @@ def call_qwen_vision(png_path, meta):
   4. 风险信号（极佳/干净/有瑕疵/较多警示/明显警示）
   5. 整体观感（极佳/积极/中性/偏弱/很差）
 
-entry_analysis（50字内）：基于当前技术形态，如果考虑介入，属于哪一档？
-- 回踩型：回踩哪条均线可能获得支撑？给出具体价位。
-- 突破型：需要突破什么价位确认？给出具体价位。
-- 观望型：当前形态不适合介入的原因是什么？
+entry_analysis（50字内）：判断突破质量（直接介入/回踩介入/追高风险），给出具体价位参考。
 
 先写盘面观察，再写 entry_analysis，最后输出评分JSON。只返回JSON，不要其他文字。"""
 

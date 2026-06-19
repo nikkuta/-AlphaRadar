@@ -274,14 +274,8 @@ def main():
                 "is_stale": is_stale,
             })
         snap_df = pd.DataFrame(snapshot_rows).nlargest(100, "amount")
-        snap_df.to_csv(SNAPSHOT_FILE, index=False, encoding="utf-8-sig")
-        stale_in_top = snap_df["is_stale"].sum()
-        print(f"[SNAP] TOP100 快照已保存: {SNAPSHOT_FILE} ({snap_df['amount'].iloc[-1]:.0f} 千元门槛)")
-        if stale_in_top > 0:
-            print(f"[SNAP] ⚠️ 其中 {stale_in_top} 只数据延迟（非今日），已标脏")
-            # 打印延迟详情
-            for _, r in snap_df[snap_df["is_stale"]].iterrows():
-                print(f"       {r['ts_code']} {r['name']}: 数据日期={r['data_date']}, 涨幅={r['pct_chg']:.1f}%")
+        # ⚠️ snapshot_today.csv 在 DB commit 成功之后才写入（见下方 Step 3 之后）
+        # 防止 scan 崩溃时 snapshot 已更新但 DB 未更新，导致下游读到陈旧数据
 
     # ── Step 3: 写入 SQLite ──────────────────────────────────────────────
     print("\n[DB] 正在写入 SQLite...")
@@ -356,6 +350,20 @@ def main():
     finally:
         conn.close()
 
+    # ── 保存 TOP100 快照文件（仅在 DB commit 成功之后）────────────────────────
+    # 设计意图：snapshot_today.csv 是 theme_radar 的数据源。
+    # 如果在 DB commit 之前写入，scan 崩溃后 snapshot 已更新但 DB 未更新，
+    # 下游 theme_radar 会读到不一致的数据。
+    # 放在 DB commit 之后确保 snapshot 和 DB 始终一致。
+    if all_stock_data:
+        snap_df.to_csv(SNAPSHOT_FILE, index=False, encoding="utf-8-sig")
+        stale_in_top = snap_df["is_stale"].sum()
+        print(f"[SNAP] TOP100 快照已保存: {SNAPSHOT_FILE} ({snap_df['amount'].iloc[-1]:.0f} 千元门槛)")
+        if stale_in_top > 0:
+            print(f"[SNAP] [WARN] 其中 {stale_in_top} 只数据延迟（非今日），已标脏")
+            for _, r in snap_df[snap_df["is_stale"]].iterrows():
+                print(f"       {r['ts_code']} {r['name']}: 数据日期={r['data_date']}, 涨幅={r['pct_chg']:.1f}%")
+
     # ── Step 4: 汇总报告 ─────────────────────────────────────────────────────
     print("\n" + "=" * 60)
     print(f"[DONE] 扫描完成 | 截止日: {END_DATE}")
@@ -395,4 +403,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as e:
+        print(f"\n[FATAL] scan_market.py 崩溃: {e}")
+        import traceback
+        traceback.print_exc()
+        sys.exit(1)
