@@ -62,6 +62,17 @@ else:
 
 
 def main():
+    # ── 交易日校验（周末 + 节假日）- 确保不写入非交易日假数据 ──
+    try:
+        from core.data_fetcher import pro
+        cal = pro.trade_cal(exchange='SSE', start_date=END_DATE, end_date=END_DATE,
+                            fields='cal_date,is_open')
+        if cal is not None and not cal.empty and cal['is_open'].iloc[0] != 1:
+            print(f"[SKIP] {END_DATE} 非交易日（周末或节假日），不执行扫描。")
+            return
+    except Exception as e:
+        print(f"[WARN] 交易日历查询失败: {e}，继续执行（依赖 OHLC 全等检测兜底）")
+
     # ── 初始化 SQLite ──────────────────────────────────────────────────────
     init_db()
 
@@ -132,6 +143,21 @@ def main():
             pending_stocks.append(ts_code)
             no_data_count += 1
             continue
+
+        # 二次校验：如果 OHLC 与前一交易日完全相同，视为 Tushare 未更新的假数据
+        if len(df) >= 2:
+            curr = df.iloc[-1]
+            prev = df.iloc[-2]
+            if (abs(float(curr["open"]) - float(prev["open"])) < 0.001
+                    and abs(float(curr["high"]) - float(prev["high"])) < 0.001
+                    and abs(float(curr["low"]) - float(prev["low"])) < 0.001
+                    and abs(float(curr["close"]) - float(prev["close"])) < 0.001):
+                print(f"[STALE-DETECT] {ts_code} {name}: {END_DATE}"
+                      f" OHLC={curr['open']:.2f}/{curr['high']:.2f}/{curr['low']:.2f}/{curr['close']:.2f}"
+                      f" 与前一交易日完全相同，疑似过期数据 -> 跳过，进入 pending 回填队列")
+                pending_stocks.append(ts_code)
+                no_data_count += 1
+                continue
 
         # 回溯模式：截取到 END_DATE 为止的数据
         df = df[df["trade_date"] <= END_DATE]

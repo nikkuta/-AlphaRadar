@@ -78,6 +78,15 @@ EMBEDDING_BASE_URL: str = os.getenv(
     "EMBEDDING_BASE_URL", DEEPSEEK_BASE_URL
 ).strip()
 
+# Qwen 多模态 API（可选，AI 视觉图形评分模块使用）
+# 获取地址：https://bailian.console.aliyun.com/ → 模型广场 → 开通 Qwen-VL
+# 新用户有 100 万 Token 免费额度（调试够用）
+QWEN_API_KEY: str = os.getenv("QWEN_API_KEY", "").strip()
+QWEN_BASE_URL: str = os.getenv(
+    "QWEN_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1"
+).strip()
+QWEN_VL_MODEL: str = os.getenv("QWEN_VL_MODEL", "qwen3.7-max").strip()
+
 # Supabase 云数据库配置（阶段三：数据同步 + 前端读取）
 SUPABASE_URL: str = os.getenv("SUPABASE_URL", "").strip()
 SUPABASE_KEY: str = os.getenv("SUPABASE_KEY", "").strip()
