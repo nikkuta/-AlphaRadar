@@ -260,6 +260,8 @@ def init_db():
             ("matched_essays", "'[]'"),
             # V3.0 rs_strength 替换旧 rs_rating
             ("rs_strength", "0"),
+            # V3.8+ AI 视觉图形评分
+            ("visual_score", "'{}'"),
         ]:
             if col not in cols_signals:
                 conn.execute(f"ALTER TABLE signals ADD COLUMN {col} DEFAULT {default}")

@@ -522,7 +522,13 @@ def run_theme_radar(trade_date: str = None, dry_run: bool = False):
             # ── 用 labeled 数据补全每只股票的 pct_chg / close ──
             price_map = {s["ts_code"]: {"pct_chg": s["pct_chg"], "close": s["close"]} for s in labeled}
             # 构建快照回退表（AI 聚类可能包含不在 TOP100 的关联票）
+            # ── 过滤 stale 行：避免延迟数据污染集群的 pct_chg/close ──
             _snap = pd.read_csv(SNAPSHOT_FILE, dtype={"ts_code": str})
+            if "is_stale" in _snap.columns:
+                _stale_n = int(_snap["is_stale"].sum())
+                if _stale_n > 0:
+                    _snap = _snap[~_snap["is_stale"]]
+                    print(f"[THEME] 集群富化: 已过滤 {_stale_n} 只 stale 快照行")
             _snap_map = {r["ts_code"]: {"pct_chg": r["pct_chg"], "close": r["close"]} for _, r in _snap.iterrows()}
             for c in cluster_list:
                 for s in (c.get("stocks") or []):

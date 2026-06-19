@@ -168,6 +168,20 @@ def _backfill_pending_indicators(target_date: str):
                     still_pending.append(ts_code)
                     continue
 
+                # 二次校验：OHLC 全等检测（与 scan_market.py Layer 2 对齐）
+                # 防止 Tushare 回填仍返回假数据时被直接写入 daily_indicators
+                if len(df) >= 2:
+                    curr = df.iloc[-1]
+                    prev = df.iloc[-2]
+                    if (abs(float(curr["open"]) - float(prev["open"])) < 0.001
+                            and abs(float(curr["high"]) - float(prev["high"])) < 0.001
+                            and abs(float(curr["low"]) - float(prev["low"])) < 0.001
+                            and abs(float(curr["close"]) - float(prev["close"])) < 0.001):
+                        print(f"  [STALE-DETECT] {ts_code}: {pending_date}"
+                              f" OHLC 与前一交易日全等，跳过回填，保留 pending")
+                        still_pending.append(ts_code)
+                        continue
+
                 # 只取 pending_date 这一行
                 df = df[df["trade_date"] <= pending_date]
                 if len(df) < 5:
@@ -459,6 +473,7 @@ def run_pipeline(
     skip_radar: bool = False,
     skip_theme: bool = False,
     skip_scoring: bool = False,
+    skip_visual: bool = False,
     skip_sync: bool = False,
     scan_limit: int = 0,
     since_hours: int = None,
@@ -549,6 +564,14 @@ def run_pipeline(
         # 如果跳过了飞书私域，情绪维度会自动降级为 0
         results["scoring"] = _run_step("Step 5/7: V3.0 三维融合打分", scoring_cmd, timeout=1800)
 
+    # ── Step 5b: AI 视觉图形评分 🆕 ──────────────────────────────────────────
+    if skip_visual:
+        print(f"\n[SKIP] Step 5b/7: AI 视觉评分 (--skip-visual)")
+        results["visual"] = {"success": True, "duration": 0, "message": "Skipped"}
+    else:
+        visual_cmd = [sys.executable, "scripts/visual_scorer.py", date]
+        results["visual"] = _run_step("Step 5b/7: AI 视觉图形评分", visual_cmd, timeout=1800)
+
     # ── Step 6: Supabase 同步 ──────────────────────────────────────────────
     if skip_sync:
         print(f"\n[SKIP] Step 6/7: Supabase 同步 (--skip-sync)")
@@ -608,7 +631,8 @@ if __name__ == "__main__":
     skip_feishu = "--skip-feishu" in args
     skip_radar = "--skip-radar" in args
     skip_theme = "--skip-theme" in args
-    skip_scoring = "--skip-scoring" in args or "--skip-master" in args  # --skip-master 为别名
+    skip_scoring = "--skip-scoring" in args or "--skip-master" in args
+    skip_visual = "--skip-visual" in args
     skip_sync = "--skip-sync" in args
     skip_chat = "--start-chat" not in args  # 默认跳过，ECS 已接管；显式 --start-chat 才启动本地服务
     # 兼容旧参数 --skip-chat（效果同默认）
@@ -643,6 +667,7 @@ if __name__ == "__main__":
         skip_radar=skip_radar,
         skip_theme=skip_theme,
         skip_scoring=skip_scoring,
+        skip_visual=skip_visual,
         skip_sync=skip_sync,
         skip_chat=skip_chat,
         scan_limit=scan_limit,

@@ -162,11 +162,43 @@ def get_daily_data(
                 if new_df is not None and not new_df.empty:
                     new_df.sort_values("trade_date", ascending=True, inplace=True)
                     new_df.reset_index(drop=True, inplace=True)
-                    df = pd.concat([df, new_df], ignore_index=True)
-                    df.drop_duplicates(subset=["trade_date"], keep="last", inplace=True)
-                    df.sort_values("trade_date", ascending=True, inplace=True)
-                    df.reset_index(drop=True, inplace=True)
-                    df.to_csv(cache_file, index=False, encoding="utf-8-sig")
+
+                    # ── 假数据过滤：新拉取行的 OHLC 不得与缓存末行全等 ──
+                    # Tushare 跨周末/非交易日可能返回日期正确但 OHLC 为前一日副本的假数据，
+                    # 若不拦截会永久污染 CSV 缓存，导致后续 MA/RS 计算窗口失真。
+                    cache_last = df.iloc[-1] if not df.empty else None
+                    if cache_last is not None and not new_df.empty:
+                        clean_rows = []
+                        prev_ohlc = (
+                            float(cache_last["open"]),
+                            float(cache_last["high"]),
+                            float(cache_last["low"]),
+                            float(cache_last["close"]),
+                        )
+                        for _, r in new_df.iterrows():
+                            curr_ohlc = (
+                                float(r["open"]),
+                                float(r["high"]),
+                                float(r["low"]),
+                                float(r["close"]),
+                            )
+                            if all(abs(c - p) < 0.001 for c, p in zip(curr_ohlc, prev_ohlc)):
+                                print(f"[CACHE-GUARD] {ts_code} {r['trade_date']}"
+                                      f" OHLC 与前一日全等，丢弃假数据行")
+                            else:
+                                clean_rows.append(r)
+                                prev_ohlc = curr_ohlc  # 后续行与前一干净行比较
+                        if clean_rows:
+                            new_df = pd.DataFrame(clean_rows).reset_index(drop=True)
+                        else:
+                            new_df = pd.DataFrame()  # 全部是假数据
+
+                    if not new_df.empty:
+                        df = pd.concat([df, new_df], ignore_index=True)
+                        df.drop_duplicates(subset=["trade_date"], keep="last", inplace=True)
+                        df.sort_values("trade_date", ascending=True, inplace=True)
+                        df.reset_index(drop=True, inplace=True)
+                        df.to_csv(cache_file, index=False, encoding="utf-8-sig")
                     time.sleep(TUSHARE_API_SLEEP)  # 限流: Tushare 积分越高频次越高
             except Exception as e:
                 print(f"[WARN] {ts_code} 增量拉取失败 ({cache_max}→{end_date}): {e}")
@@ -228,11 +260,41 @@ def get_index_data(
                 if new_df is not None and not new_df.empty:
                     new_df.sort_values("trade_date", ascending=True, inplace=True)
                     new_df.reset_index(drop=True, inplace=True)
-                    df = pd.concat([df, new_df], ignore_index=True)
-                    df.drop_duplicates(subset=["trade_date"], keep="last", inplace=True)
-                    df.sort_values("trade_date", ascending=True, inplace=True)
-                    df.reset_index(drop=True, inplace=True)
-                    df.to_csv(cache_file, index=False, encoding="utf-8-sig")
+
+                    # ── 假数据过滤：与股票缓存相同的 OHLC 全等检测 ──
+                    cache_last = df.iloc[-1] if not df.empty else None
+                    if cache_last is not None and not new_df.empty:
+                        clean_rows = []
+                        prev_ohlc = (
+                            float(cache_last["open"]),
+                            float(cache_last["high"]),
+                            float(cache_last["low"]),
+                            float(cache_last["close"]),
+                        )
+                        for _, r in new_df.iterrows():
+                            curr_ohlc = (
+                                float(r["open"]),
+                                float(r["high"]),
+                                float(r["low"]),
+                                float(r["close"]),
+                            )
+                            if all(abs(c - p) < 0.001 for c, p in zip(curr_ohlc, prev_ohlc)):
+                                print(f"[CACHE-GUARD] INDEX {ts_code} {r['trade_date']}"
+                                      f" OHLC 与前一日全等，丢弃假数据行")
+                            else:
+                                clean_rows.append(r)
+                                prev_ohlc = curr_ohlc
+                        if clean_rows:
+                            new_df = pd.DataFrame(clean_rows).reset_index(drop=True)
+                        else:
+                            new_df = pd.DataFrame()
+
+                    if not new_df.empty:
+                        df = pd.concat([df, new_df], ignore_index=True)
+                        df.drop_duplicates(subset=["trade_date"], keep="last", inplace=True)
+                        df.sort_values("trade_date", ascending=True, inplace=True)
+                        df.reset_index(drop=True, inplace=True)
+                        df.to_csv(cache_file, index=False, encoding="utf-8-sig")
             except Exception:
                 pass  # 增量失败不阻塞
 

@@ -254,6 +254,7 @@
                         <th class="text-left px-2 sm:px-3 py-2 font-medium">名称</th>
                         <th class="text-right px-2 sm:px-3 py-2 font-medium">涨幅</th>
                         <th class="text-center px-2 sm:px-3 py-2 font-medium whitespace-nowrap">总分</th>
+                        <th class="text-center px-2 sm:px-3 py-2 font-medium whitespace-nowrap">图形</th>
                         <th class="text-center px-1 py-2 font-medium text-[10px] sm:text-xs whitespace-nowrap">技术</th>
                         <th class="text-center px-1 py-2 font-medium text-[10px] sm:text-xs whitespace-nowrap">宏观</th>
                         <th class="text-center px-1 py-2 font-medium text-[10px] sm:text-xs whitespace-nowrap">情绪</th>
@@ -555,6 +556,8 @@ async function fetchSupabaseData(date) {
             pct_chg: s.pct_chg,
             strategy: s.strategy,
             total_score: s.total_score,
+            visual_score: s.visual_score,
+            _vscore: (() => { try { const v=JSON.parse(s.visual_score||'{}'); return v.total_score!=null ? v.total_score : null; } catch(e) { return null; } })(),
             scoring_json: s.scoring_json,
             ai_evaluation: s.ai_reason || s.technical_commentary,
             private_sentiment: s.private_sentiment,
@@ -1057,13 +1060,14 @@ function applySignalFilter(signals) {
                     </div>
                     <div class="w-full h-1 mt-0.5 rounded-full ${heatClass}"></div>
                 </td>
+                <td class="px-2 sm:px-3 py-2 text-center font-mono text-sm ${(s._vscore||0) >= 20 ? 'text-emerald-400' : (s._vscore||0) >= 15 ? 'text-slate-300' : 'text-slate-500'}">${s._vscore != null ? s._vscore + '/25' : '-'}</td>
                 <td class="px-1 py-2 text-center font-mono text-[10px] sm:text-xs text-slate-400">${tech}</td>
                 <td class="px-1 py-2 text-center font-mono text-[10px] sm:text-xs text-slate-400">${macro}</td>
                 <td class="px-1 py-2 text-center font-mono text-[10px] sm:text-xs text-slate-400">${sent}</td>
                 <td class="px-2 sm:px-3 py-2 text-slate-400 text-[10px] sm:text-xs whitespace-nowrap">${s.industry || '—'}</td>
             </tr>
             <tr id="${detailId}" class="expand-detail">
-                <td colspan="8" class="px-3 sm:px-4 py-0">
+                <td colspan="9" class="px-3 sm:px-4 py-0">
                     <div class="py-2 sm:py-3 space-y-2 border-t border-slate-700/20">
                         ${s.private_sentiment ? `
                         <div class="bg-violet-500/5 border border-violet-500/15 rounded p-2">

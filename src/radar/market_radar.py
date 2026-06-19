@@ -653,6 +653,16 @@ def run_market_radar(trade_date: str = None, dry_run: bool = False):
         print("[DRY RUN] 干跑模式, 不写库")
     print(f"{'='*60}")
 
+    # ── 交易日校验（防止单独运行时在非交易日产生脏数据）──
+    try:
+        cal = pro.trade_cal(exchange='SSE', start_date=TRADE_DATE, end_date=TRADE_DATE,
+                            fields='cal_date,is_open')
+        if cal is not None and not cal.empty and cal['is_open'].iloc[0] != 1:
+            print(f"[SKIP] {TRADE_DATE} 非交易日（周末或节假日），不执行大盘趋势判定。")
+            return None
+    except Exception as e:
+        print(f"[WARN] 交易日历查询失败: {e}，继续执行")
+
     conn = get_connection()
     try:
         # 1. 中证全指 MA 分析

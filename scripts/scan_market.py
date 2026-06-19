@@ -294,7 +294,15 @@ def main():
         cursor = conn.execute("SELECT MAX(date) FROM market_breadth")
         last_breadth_date = cursor.fetchone()[0]
         if last_breadth_date and last_breadth_date < END_DATE:
-            sample_dates = sorted(set(all_stock_data[0][1]["trade_date"].tolist()))
+            # 用上证指数交易日作为样本（指数每日都有数据，比单只股票更稳健）
+            if not sh_index_df.empty:
+                sample_dates = sorted(set(sh_index_df["trade_date"].astype(str).tolist()))
+            else:
+                # 退守: 多只股票取并集（至少前 20 只），避免单只股票 CSV 缺失导致漏补
+                _union = set()
+                for _ts, _df in all_stock_data[:20]:
+                    _union.update(_df["trade_date"].astype(str).tolist())
+                sample_dates = sorted(_union)
             missing_dates = [d for d in sample_dates if last_breadth_date < d <= END_DATE]
             if missing_dates:
                 print(f"  [AUTO-FILL] 检测到 {len(missing_dates)} 个缺口: {missing_dates[0]} ~ {missing_dates[-1]}")
