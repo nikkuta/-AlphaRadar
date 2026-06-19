@@ -1104,7 +1104,7 @@ async function fetchKlineFromSupabase(tsCode) {
     try {
         indRes = await sbClient.from('daily_indicators')
             .select('*').eq('ts_code', tsCode)
-            .order('date', { ascending: true }).limit(250);
+            .order('date', { ascending: false }).limit(250)
     } catch (e) {
         console.warn('[AlphaRadar] daily_indicators 查询异常:', e.message);
         return null;
@@ -1117,7 +1117,7 @@ async function fetchKlineFromSupabase(tsCode) {
         try {
             indRes = await sbClient.from('daily_indicators')
                 .select('*').eq('ts_code', tsCode)
-                .order('date', { ascending: true }).limit(250);
+                .order('date', { ascending: false }).limit(250)
         } catch (e2) {
             console.warn('[AlphaRadar] daily_indicators 重试异常:', e2.message);
             return null;
@@ -1129,6 +1129,7 @@ async function fetchKlineFromSupabase(tsCode) {
     }
 
     const indRows = indRes.data || [];
+    indRows.reverse();
     if (indRows.length === 0) {
         console.warn('[AlphaRadar] Supabase 无 ' + tsCode + ' K线数据');
         return null;
@@ -1139,7 +1140,7 @@ async function fetchKlineFromSupabase(tsCode) {
     try {
         const rsRes = await sbClient.from('rs_daily')
             .select('*').eq('ts_code', tsCode)
-            .order('date', { ascending: true }).limit(250);
+            .order('date', { ascending: false }).limit(250)
         if (!rsRes.error) {
             rsRows = rsRes.data || [];
         } else {
