@@ -4,6 +4,78 @@
 
 ---
 
+## 2026-06-19（续）— V3.9 交叉校验重构
+
+### 背景
+用户反馈「交易计划」模块输出死板、信息冗余，与 AI 看图分析/三维打分明细高度重叠。
+经评估决定：删除 LLM 翻译器式输出（ai_evaluation + trade_plan），替换为「双通道交叉校验」——规则引擎（数值特征）+ AI 看图（像素特征）两个独立信号源的矛盾检测。
+
+### 核心改动
+
+#### 1. scoring_engine.py — 删除 LLM 翻译器 (-375行)
+- **删除**: `generate_ai_evaluation()` 函数整体（~180行）
+- **删除**: `score_single_stock()` 中 `market_context` 构建块
+- **删除**: `_update_signal_score()` 中 trade_plan 写入、LLM 优先逻辑
+- **简化**: ai_reason 改为纯公式化摘要（交叉校验由 visual_scorer 后续生成）
+- **version**: 3.8 → 3.9
+- **文件行数**: 847行 → 449行
+
+#### 2. visual_scorer.py — 新增交叉校验生成
+- **新增**: `generate_cross_validation(scoring_json_str, visual_json_str)` 函数（~120行）
+- **输入**: scoring_json（规则引擎打分明细）+ visual_score（AI 看图结果）
+- **输出**: ≤150字交叉校验文本（双通道是否一致、最需注意什么、一句话定性）
+- **API**: DeepSeek (temperature=0.3, max_tokens=256)
+- **双写策略**: 同时写入 `scoring_json.cross_validation` 和 `signals.ai_reason`
+- **超时**: Qwen API 45s→120s，DeepSeek 30s→60s
+
+#### 3. 前端 Tab 重构
+- **删除**: 「🎯 计划」Tab 按钮 + 容器
+- **删除**: `renderModalTradePlan()` 函数（71行）
+- **新增**: 交叉校验卡片（在「AI 看图分析」上方）
+- **兼容**: version >= 3.9 显示交叉校验，<= 3.8 隐藏卡片
+- **Tab**: 4个 → 3个（分析 | 研报 | 对话）
+
+#### 4. app.py — 对话代理字段迁移
+- 字段源: `ai_evaluation` → `ai_reason`
+- 模板文案: 「AI总评」→「交叉校验（双通道独立判定）」
+
+### V3.9 scoring_json 结构
+```json
+{
+  "ts_code": "300223.SZ",
+  "stock_name": "北京君正",
+  "trade_date": "20260618",
+  "sentiment_summary": "...",
+  "matched_essays": [],
+  "scoring_engine": {
+    "version": "3.9",
+    "weights": {...},
+    "scores": {...},
+    "engine_states": {...},
+    "structural_reasons": {...},
+    "breakdowns": {...}
+  },
+  "cross_validation": "双通道判定一致..."
+}
+```
+
+### 关键决策
+1. **信息增益理论**: 两个独立通道的交叉校验比单通道 LLM 翻译有更高信息量
+2. **双写策略**: 交叉校验同时写入 scoring_json.cross_validation 和 signals.ai_reason
+3. **向下兼容**: 前端通过 version 字段判断展示逻辑，旧数据不显示卡片
+4. **DB schema 不变**: 不删 signals.trade_plan 列，避免迁移风险
+
+### 0618 数据验证
+- scoring_engine: 9只信号全部完成（V3.9）
+- visual_scorer: 9只全部成功（含交叉校验 +CV）
+- Supabase 同步: 11137行成功
+
+### 文档更新
+- `docs/FEATURE_REGISTRY.md`: scoring_engine 章节更新为 V3.9
+- `docs/conversation_log.md`: 本纪要
+
+---
+
 ## 2026-06-19 — 数据质量全链路审计与系统性加固
 
 ### 背景

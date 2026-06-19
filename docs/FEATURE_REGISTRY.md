@@ -1,7 +1,7 @@
-# AlphaRadar V3.8 — 功能清单与模块地图
+# AlphaRadar V3.9 — 功能清单与模块地图
 
 > **用途**：AI 修改代码前必须先查阅此文档，确认功能已存在及对应文件位置，避免重复开发或误改。
-> **版本**: V3.8 | **更新**: 2026-06-19 — V3.8-L 新增 AI 视觉图形评分（Qwen-VL 双路线独立校验）
+> **版本**: V3.9 | **更新**: 2026-06-19 — V3.9 交叉校验重构（删除 LLM 翻译器，新增双通道交叉校验）
 
 ---
 
@@ -170,8 +170,8 @@ V3.0 中 Agent D **被降维为纯粹的信息降噪器**，不再参与打分�
 1. 从 `signals` 表读取当日信号
 2. 批量预加载情绪数据 + 宏观市值数据
 3. 逐只执行三维融合打分
-4. 调用 `generate_ai_evaluation()` 生成 LLM 投研评价（DeepSeek API，100-180 字）
-5. 写入 `signals.scoring_json`（V3.0 定型 JSON）+ `ai_reason` + `private_sentiment` 兼容字段
+4. 写入 `signals.scoring_json`（V3.9 定型 JSON）+ `ai_reason`（公式化摘要）+ `private_sentiment` 兼容字段
+5. **交叉校验由 visual_scorer.py 在视觉评分完成后生成并回写**（V3.9 新增）
 
 **V3.5 交易计划 Prompt 重构**:
 
@@ -196,65 +196,48 @@ V3.0 中 Agent D **被降维为纯粹的信息降噪器**，不再参与打分�
 | **前端共振标识+仓位提示** | 交易计划 Tab 上方显示"大盘仓位上限: XX%"和共振状态（强/弱） | 用户决策信息完整度提升 |
 | **market_context 增加 position_limit** | scoring_json 新增 `position_limit` 字段，前端免计算直接读取 | 前后端数据口径统一 |
 
-**AI 总评函数**: `generate_ai_evaluation(signal_row, result)` — 基于结构化打分结果（三维分数/共振状态/A-B-C 加减分明细）调用 DeepSeek 生成投研风格评价，temperature=0.3。API 失败降级为公式化摘要。评价存入 `signals.ai_reason`，前端在 K 线详情页「AI 分析」Tab 中展示。**同一调用同时产出 `trade_plan`（含 trader_notes 老兵实战点评），音色由 Prompt 中的角色扮演指令约束（evaluation=分析师语气，trade_plan=老兵语气）**。
+**AI 总评函数**: ~~`generate_ai_evaluation()`~~ — **V3.9 已删除**。原函数基于结构化打分调用 DeepSeek 生成投研评价，现由 visual_scorer.py 的 `generate_cross_validation()` 替代，生成双通道交叉校验文本。
+
+**V3.9 变更**: ai_reason 现在存储交叉校验文本（由 visual_scorer 生成），而非 LLM 投研评价。scoring_json 不再包含 `ai_evaluation` / `trade_plan` / `market_context` 字段。
 
 **V3.2 新增结构化字段**: `theme_concept`（AI 概念标注结果）、`macro_breakdown[]`（宏观打分明细，每个元素 `{reason, points}`）、`sentiment_breakdown[]`（情绪打分明细，格式同上）。前端三维打分明细统一为左项右分的排版格式。
 
-**V3.8 定型 JSON 结构**:
+**V3.9 定型 JSON 结构**:
 ```json
 {
-  "ts_code": "000823.SZ",
-  "stock_name": "超声电子",
-  "trade_date": "20260617",
-  "sentiment_summary": "PCB需求上修，谷歌/AWS供方",
-  "ai_evaluation": "超声电子今日涨停封板，筹码结构极度干净(+15)...",
-  "trade_plan": {
-    "entry_price": 0,
-    "stop_loss": 12.80,
-    "target_price": 17.50,
-    "position_pct": 33,
-    "risk_reward_ratio": "1:2.5",
-    "trader_notes": "老铁，今天是封板..."
-  },
-  "market_context": {
-    "traffic_light": "yellow",
-    "traffic_score": 20,
-    "momentum": "局部抱团",
-    "action": "冰点试错",
-    "market_style": "中大市值",
-    "position_limit": 33
-  },
+  "ts_code": "300223.SZ",
+  "stock_name": "北京君正",
+  "trade_date": "20260618",
+  "sentiment_summary": "存储芯片涨价周期，DRAM/NAND双轮驱动",
+  "matched_essays": [],
   "scoring_engine": {
-    "version": "3.8",
+    "version": "3.9",
     "weights": {"w_tech": 0.5, "w_macro": 0.3, "w_sent": 0.2},
-    "scores": {"total_score": 78, "tech_score": 82, "macro_score": 65, "sentiment_score": 50},
+    "scores": {"total_score": 45, "tech_score": 40, "macro_score": 50, "sentiment_score": 50},
     "engine_states": {
-      "is_resonance_active": true,
-      "resonance_strength": "weak",
-      "resonance_multiplier": 1.08
+      "is_resonance_active": false,
+      "resonance_strength": "none",
+      "climate": "yellow",
+      "action": "震荡"
     },
-    "structural_reasons": {"tech_reason": "...", "macro_reason": "...", "sentiment_reason": "..."},
+    "structural_reasons": {
+      "tech_reason": "MA20多头排列，但MA5乖离率较大",
+      "macro_reason": "市值风格中性，AI概念匹配",
+      "sentiment_reason": "私域提及2篇，情绪中性"
+    },
     "theme_concept": "半导体材料与设备",
-    "tech_breakdown": {
-      "A_筹码与结构": {},
-      "B_爆发与表态": {},
-      "C_风险与阻尼": {},
-      "D_趋势与动量": {},
-      "_bonus_items": [{"reason": "VCP筹码收敛(压缩比0.45,缩量4天,连续+15)", "points": 15}],
-      "_penalty_items": [{"reason": "动力学偏离(Z_ext_20=4.4,连续-12)", "points": -12}]
-    },
-    "macro_breakdown": [
-      {"reason": "大盘震荡趋势", "points": 20},
-      {"reason": "个股市值大盘股匹配均衡风格", "points": 15},
-      {"reason": "与【半导体材料与设备】相似度0.50", "points": 30}
-    ],
-    "sentiment_breakdown": [
-      {"reason": "近5日捕捉到1篇独立私域提及", "points": 25},
-      {"reason": "光刻胶国产替代", "points": null}
-    ]
-  }
+    "tech_breakdown": {...},
+    "macro_breakdown": [...],
+    "sentiment_breakdown": [...]
+  },
+  "cross_validation": "双通道判定一致：规则引擎与AI看图均指出乖离率过大，追高风险较高。最需关注短期回踩MA5的支撑确认。定性：等风来的好票，但当前位置偏激进。"
 }
 ```
+
+**V3.9 与 V3.8 差异**:
+- 删除: `ai_evaluation`, `trade_plan`, `market_context` 顶层字段
+- 新增: `cross_validation`（由 visual_scorer 生成）
+- version: 3.8 → 3.9
 
 **用法**:
 ```bash
@@ -345,11 +328,13 @@ DNS:
 
 ---
 
-## 二-A、AI 视觉图形评分（Visual Scorer）🆕 V3.8-L
+## 二-A、AI 视觉图形评分（Visual Scorer）🆕 V3.8-L + V3.9 交叉校验
 
 **文件**: `scripts/visual_scorer.py`
 
 **核心定位**: 完全独立于规则引擎的第二评分通道。Qwen-VL 大模型直接"看"K 线图并给出主观评价，与 V3.8 技术面确定性打分形成双路线盲审。
+
+**V3.9 新增**: 交叉校验功能 — 基于规则引擎 + AI 看图两个独立通道的输出，调用 DeepSeek 生成 ≤150字的交叉校验文本。
 
 **执行流程**:
 ```
@@ -374,9 +359,22 @@ Pipeline Step 5b
 
 **entry_analysis 突破质量评估**: 直接介入 / 回踩介入 / 追高风险（判断突破质量，独立于评分）
 
-**DB 字段**: `signals.visual_score` (TEXT, JSON) — 存储 5 维得分 + 总分 + observation + entry_analysis
+**V3.9 交叉校验 `generate_cross_validation()`**:
+- **输入**: scoring_json（规则引擎打分明细）+ visual_score（AI 看图结果）
+- **输出**: ≤150字交叉校验文本（双通道是否一致、最需注意什么、一句话定性）
+- **API**: DeepSeek (temperature=0.3, max_tokens=256)
+- **双写策略**: 同时写入 `scoring_json.cross_validation` 和 `signals.ai_reason`
+- **降级**: DeepSeek 调用失败时不阻塞，ai_reason 保持 scoring_engine 的公式化摘要
 
-**前端展示**: 信号池表格新增"图形"列，显示 100 分制视觉评分（原始×4，纯数值）；K 线弹窗“AI 看图分析”显示 observation + entry_analysis
+**DB 字段**:
+- `signals.visual_score` (TEXT, JSON) — 存储 5 维得分 + 总分 + observation + entry_analysis
+- `signals.scoring_json.cross_validation` — V3.9 交叉校验文本
+- `signals.ai_reason` — V3.9 存储交叉校验文本（替代原 LLM 投研评价）
+
+**前端展示**:
+- 信号池表格“图形”列: 100 分制视觉评分（原始×4）
+- K 线弹窗“AI 看图分析”: observation + entry_analysis
+- K 线弹窗“交叉校验”卡片: V3.9 新增，version >= 3.9 时显示
 
 **用法**:
 ```bash

@@ -36,6 +36,7 @@ matplotlib.rcParams['axes.unicode_minus'] = False
 import mplfinance as mpf
 import matplotlib.pyplot as plt
 from config.settings import QWEN_API_KEY, QWEN_BASE_URL, QWEN_VL_MODEL
+from config.settings import DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, DEEPSEEK_MODEL
 
 # ── 常量 ─────────────────────────────────────────────────────
 DB_PATH = _PROJECT / "cache" / "alpha_radar.db"
@@ -232,7 +233,7 @@ entry_analysis（50字内）：判断突破质量（直接介入/回踩介入/�
     req = urllib.request.Request(f"{QWEN_BASE_URL}/chat/completions", data=payload,
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {QWEN_API_KEY}"}, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=45) as resp:
+        with urllib.request.urlopen(req, timeout=120) as resp:
             body = json.loads(resp.read().decode("utf-8"))
         return {"raw": body["choices"][0]["message"]["content"].strip(),
                 "parsed": _extract_json(body["choices"][0]["message"]["content"].strip())}
@@ -254,6 +255,124 @@ def _extract_json(raw):
         try: return json.loads(m.group(0))
         except json.JSONDecodeError: pass
     return {"error": "JSON extraction failed"}
+
+
+# ═══════════════════════════════════════════════════════════════
+#  交叉校验 (DeepSeek)
+# ═══════════════════════════════════════════════════════════════
+
+def generate_cross_validation(scoring_json_str: str, visual_json_str: str) -> str:
+    """基于规则引擎 + AI 看图两个独立通道的输出，调用 DeepSeek 生成交叉校验。
+
+    输入:
+      scoring_json_str: scoring_engine 产出的 JSON 字符串
+      visual_json_str:  visual_scorer 产出的 JSON 字符串
+    返回:
+      交叉校验文本（≤150字），失败时返回空字符串
+    """
+    if not DEEPSEEK_API_KEY:
+        return ""
+
+    import urllib.request
+    import urllib.error
+
+    # 解析两个通道的输出
+    try:
+        sj = json.loads(scoring_json_str) if scoring_json_str else {}
+    except (json.JSONDecodeError, TypeError):
+        sj = {}
+    try:
+        vj = json.loads(visual_json_str) if visual_json_str else {}
+    except (json.JSONDecodeError, TypeError):
+        vj = {}
+
+    engine = sj.get("scoring_engine", {})
+    scores = engine.get("scores", {})
+    reasons = engine.get("structural_reasons", {})
+    states = engine.get("engine_states", {})
+
+    # 规则引擎通道摘要
+    rule_summary = (
+        f"总分: {scores.get('total_score', '?')}/100 "
+        f"(技术{scores.get('tech_score', '?')} + 宏观{scores.get('macro_score', '?')} + 情绪{scores.get('sentiment_score', '?')})\n"
+        f"共振: {states.get('resonance_strength', 'none')}\n"
+        f"技术: {reasons.get('tech_reason', '')[:100]}\n"
+        f"宏观: {reasons.get('macro_reason', '')[:100]}\n"
+        f"情绪: {reasons.get('sentiment_reason', '')[:80]}"
+    )
+
+    # 视觉通道摘要
+    v_scores = vj.get("scores", {})
+    visual_total = vj.get("total_score", 0)
+    visual_obs = vj.get("observation", "")
+    visual_entry = vj.get("entry_analysis", "")
+    has_visual = bool(vj and visual_obs)
+
+    if has_visual:
+        visual_summary = (
+            f"视觉总分: {visual_total}/25\n"
+            f"盘面观察: {visual_obs}\n"
+            f"介入分析: {visual_entry}\n"
+            f"V1趋势: {v_scores.get('V1_趋势流畅度', '?')} | "
+            f"V2基底: {v_scores.get('V2_基底形态', '?')} | "
+            f"V3量价: {v_scores.get('V3_量价配合', '?')} | "
+            f"V4风险: {v_scores.get('V4_风险信号', '?')} | "
+            f"V5整体: {v_scores.get('V5_整体观感', '?')}"
+        )
+    else:
+        visual_summary = "视觉评分未执行"
+
+    stock_name = sj.get("stock_name", "?")
+    trade_date = sj.get("trade_date", "?")
+
+    prompt = f"""你是 AlphaRadar 交叉校验引擎。你的任务是比对两个独立通道的判定结果，输出简短校验。
+
+═ 通道 A：规则引擎（数值特征）═
+股票: {stock_name} | 日期: {trade_date}
+{rule_summary}
+
+═ 通道 B：AI 看图（像素特征）═
+{visual_summary}
+
+═ 输出要求 ═
+1. 判断双通道是否一致（共振 / 分歧 / 单通道）
+2. 指出最需要注意的一个风险点或亮点
+3. 一句话定性（不超过 150 字）
+
+若视觉评分未执行，声明"视觉未执行，仅规则引擎分析"，然后基于规则引擎给出一句话定性。
+直接输出文本，不要 JSON，不要 markdown。"""
+
+    url = f"{DEEPSEEK_BASE_URL}/v1/chat/completions"
+    headers = {
+        "Content-Type": "application/json",
+        "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
+    }
+    payload = json.dumps({
+        "model": DEEPSEEK_MODEL,
+        "messages": [
+            {"role": "system", "content": "你是 AlphaRadar 交叉校验引擎。输出简洁、专业、有信息量。"},
+            {"role": "user", "content": prompt},
+        ],
+        "temperature": 0.3,
+        "max_tokens": 256,
+        "thinking": {"type": "disabled"},
+    }).encode("utf-8")
+
+    try:
+        req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+        text = body["choices"][0]["message"]["content"].strip()
+        # 清理可能的 markdown 包裹
+        if text.startswith("```"):
+            lines = text.split("\n")
+            text = "\n".join(lines[1:]) if len(lines) > 1 else text[3:]
+            if text.rstrip().endswith("```"):
+                text = text.rstrip()[:-3]
+        return text.strip()
+    except Exception as e:
+        print(f"    [CROSS-VAL] DeepSeek 调用失败: {e}")
+        return ""
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -339,9 +458,23 @@ def run_visual_scorer(date=None, dry_run=False):
                 conn.execute("UPDATE signals SET visual_score=? WHERE date=? AND ts_code=?",
                              (visual_json, date, code))
 
+                # ── 交叉校验：视觉 + 规则引擎双通道 ──
+                scoring_json_str = sig.get("scoring_json", "") or ""
+                cross_val = generate_cross_validation(scoring_json_str, visual_json)
+                if cross_val:
+                    try:
+                        sj = json.loads(scoring_json_str) if scoring_json_str else {}
+                    except (json.JSONDecodeError, TypeError):
+                        sj = {}
+                    sj["cross_validation"] = cross_val
+                    conn.execute(
+                        "UPDATE signals SET ai_reason=?, scoring_json=? WHERE date=? AND ts_code=?",
+                        (cross_val, json.dumps(sj, ensure_ascii=False), date, code))
+
             scores_str = " ".join(f"{d.split('_')[0]}={scores.get(d,'?')}" for d in dims)
             entry = parsed.get("entry_analysis","")[:25]
-            print(f"OK [{total}/25] {scores_str}  |  {entry}...")
+            cv_tag = " +CV" if (not dry_run and cross_val) else ""
+            print(f"OK [{total}/25] {scores_str}  |  {entry}...{cv_tag}")
             ok += 1
 
         except Exception as e:
