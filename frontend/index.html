@@ -371,6 +371,7 @@
                     <span id="modalStockChange" class="text-sm font-mono"></span>
                 </div>
             </div>
+            <span id="klineSwipeHint" class="text-[10px] text-slate-600 hidden sm:inline">← 滑动切换 →</span>
         </div>
 
         <!-- Modal Body -->
@@ -1596,6 +1597,42 @@ function closeKlineModal() {
         if (chartAmountInstance) chartAmountInstance.resize();
     }, 150);
 }
+
+// ── K 线页滑动切换股票 ────────────────────────────────
+(() => {
+    const modal = document.getElementById('klineModal');
+    const panel = modal.querySelector('.modal-panel');
+    let swipeX = 0, swipeY = 0, swipeOnChart = false;
+    modal.addEventListener('touchstart', e => {
+        const chart = document.getElementById('tvStockChart');
+        swipeOnChart = chart && chart.contains(e.target);
+        if (swipeOnChart) return;
+        swipeX = e.touches[0].clientX;
+        swipeY = e.touches[0].clientY;
+    }, { passive: true });
+    modal.addEventListener('touchend', e => {
+        if (swipeOnChart || modal.classList.contains('hidden')) return;
+        swipeOnChart = false;
+        const dx = e.changedTouches[0].clientX - swipeX;
+        const dy = e.changedTouches[0].clientY - swipeY;
+        if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy)) return;
+        const signals = (allData?.signals || []).slice().sort((a, b) => (b.total_score || 0) - (a.total_score || 0));
+        if (signals.length < 2) return;
+        const idx = signals.findIndex(s => s.ts_code === _openingKlineTs);
+        if (idx < 0) return;
+        const next = dx < 0 ? (idx - 1 + signals.length) % signals.length : (idx + 1) % signals.length;
+        // 滑动动画
+        panel.style.transition = 'transform 0.2s ease-out';
+        panel.style.transform = 'translateX(' + (dx < 0 ? '-60px' : '60px') + ')';
+        panel.style.opacity = '0.4';
+        setTimeout(() => {
+            panel.style.transition = 'none';
+            panel.style.transform = '';
+            panel.style.opacity = '';
+            openKlineModal(signals[next].ts_code);
+        }, 180);
+    });
+})();
 
 function switchTab(name) {
     ['ai','essay','chat'].forEach(t => {
