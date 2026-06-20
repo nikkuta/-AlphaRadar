@@ -131,7 +131,7 @@ Tushare API → CSV 缓存 (cache/daily/*.csv)
 - 飞书内容过滤：去系统消息 + 标签清洗后 < 20字符的丢弃
 - 私域数据生命周期 30 天
 - 非连续运行：Tushare 会自动补拉缺失交易日，SQLite 表缺口是诚实的
-- **README 已生成**，面向 GitHub 展示
+- **不写 README**，等项目稳定后再补
 - **V3.1 技术面打分改进**：废除 BIAS_EMA5，引入 Z_ext_20 动力学偏离度算子；涨停/光头阳线互斥；止损 2→2.5×ATR；长上影 <60%→<40%
 - **V3.2 结构化打分输出**：新增 theme_concept（AI概念标注）、macro_breakdown[] 和 sentiment_breakdown[] 结构化打分明细数组；前端三维打分明细统一为左项右分的排版格式
 - **V3.3 K线时间范围扩展至 250 天（约 1 年）**：前端 fetchKlineFromSupabase() 查询上限从 100 提升到 250；K线弹窗升级为全屏三Tab页
