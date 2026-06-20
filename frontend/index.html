@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>αRadar V3.8</title>
+    <title>αRadar V3.9</title>
 
     <!-- Tailwind CSS CDN -->
     <script src="https://cdn.tailwindcss.com"></script>
@@ -61,11 +61,31 @@
         .sort-arrow { font-size: 0.6rem; opacity: 0.5; }
         th .sort-arrow.active { opacity: 1; color: #38bdf8; }
         .resonance-glow { box-shadow: 0 0 12px rgba(245,158,11,0.5); }
+        /* ── 三 Tab 面板 ── */
+        .tab-panel { display: none; }
+        .tab-panel.active { display: block; }
+        /* ── 底部固定导航栏 ── */
+        .bottom-nav { position: fixed; bottom: 0; left: 0; right: 0; z-index: 90;
+            background: rgba(15, 23, 42, 0.95); backdrop-filter: blur(12px);
+            border-top: 1px solid rgba(148, 163, 184, 0.12);
+            display: flex; justify-content: space-around; align-items: center;
+            height: 52px; padding: 0 4px; padding-bottom: env(safe-area-inset-bottom, 0); }
+        .nav-tab { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+            gap: 2px; height: 100%; border: none; background: none; cursor: pointer;
+            color: #64748b; font-size: 10px; transition: color 0.2s; padding: 0; position: relative; }
+        .nav-tab .nav-icon { font-size: 18px; line-height: 1; }
+        .nav-tab.active { color: #38bdf8; }
+        .nav-tab.active::after { content: ''; position: absolute; top: 0; left: 25%; right: 25%; height: 2px;
+            background: #38bdf8; border-radius: 0 0 2px 2px; }
+        /* body 预留底部栏空间 */
+        body { padding-bottom: 52px; }
+        body.kline-open { padding-bottom: 0; }
         /* K-line fullscreen page (replaces modal overlay) */
         .modal-overlay { position: fixed; inset: 0; z-index: 100; background: #0f172a;
             overflow-y: auto; }
         .modal-overlay.hidden { display: none; }
-        body.kline-open main { display: none; }
+        body.kline-open .bottom-nav { display: none; }
+        body.kline-open .tab-panel { display: none !important; }
         .modal-panel { width: 100%; min-height: 100vh; }
         .modal-panel::-webkit-scrollbar { width: 6px; }
         .modal-panel::-webkit-scrollbar-thumb { background: #475569; border-radius: 3px; }
@@ -95,6 +115,10 @@
         .kline-fs-exit { display: none; position: fixed; top: 8px; right: 8px; z-index: 400; color: #94a3b8; font-size: 18px; cursor: pointer; background: rgba(15,23,42,0.85); border-radius: 6px; padding: 4px 8px; transition: color 0.15s; }
         .kline-fs-exit:hover { color: #fff; }
         #klineModal.kline-fs .kline-fs-exit { display: block; }
+        /* 全屏时股票信息条 */
+        .kline-fs-info { display: none; }
+        #klineModal.kline-fs .kline-fs-info { display: flex; align-items: center; gap: 8px;
+            padding: 2px 4px 6px 4px; font-size: 13px; color: #e2e8f0; }
         @media (min-width: 641px) and (max-width: 1023px) {
             .cockpit-chart { height: 200px; }
             #tvStockChart { height: 460px; }
@@ -159,7 +183,7 @@
         <div class="flex items-center gap-2 sm:gap-4">
             <h1 class="text-lg sm:text-xl font-bold tracking-tight">
                 <span class="text-sky-400">α</span><span class="text-white">Radar</span>
-                <span class="text-xs text-slate-500 font-normal ml-1">V3.8</span>
+                <span class="text-xs text-slate-500 font-normal ml-1">V3.9</span>
             </h1>
         </div>
         <div class="flex items-center gap-2 sm:gap-3 text-xs sm:text-sm">
@@ -188,11 +212,12 @@
     </div>
 </header>
 
-<main class="max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-4 sm:space-y-6">
+<main class="max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6">
 
 <!-- ═══════════════════════════════════════════════════════════ -->
-<!-- 层 1：顶部驾驶舱 — 宏观全局                                -->
+<!-- Tab 1：大盘 — 指数 + 趋势图                               -->
 <!-- ═══════════════════════════════════════════════════════════ -->
+<div id="tab-大盘" class="tab-panel active">
 <section id="layer-cockpit" class="space-y-3 sm:space-y-4">
 
     <!-- 1A. 驾驶舱：六大指数 + 状态 -->
@@ -225,6 +250,15 @@
         </div>
     </div>
 
+    <!-- 两市成交额趋势（全宽） -->
+    <div class="glass-card rounded-xl p-3 sm:p-4">
+        <div class="flex items-center justify-between mb-2">
+            <h3 class="text-xs sm:text-sm font-semibold text-slate-300">💰 两市成交额（亿）</h3>
+            <span id="totalAmountToday" class="text-xs font-mono text-sky-400">--</span>
+        </div>
+        <div id="chartTotalAmount" class="w-full cockpit-chart"></div>
+    </div>
+
     <!-- 1C. AI 市场总结 -->
     <div class="glass-card rounded-xl p-3 sm:p-4">
         <h3 class="text-xs sm:text-sm font-semibold text-slate-300 mb-2">🤖 AI 市场总结</h3>
@@ -232,10 +266,12 @@
     </div>
 
 </section>
+</div>
 
 <!-- ═══════════════════════════════════════════════════════════ -->
-<!-- 层 2：中腰部战情室 — 主线雷达                              -->
+<!-- Tab 2：主线 — 主线雷达                                    -->
 <!-- ═══════════════════════════════════════════════════════════ -->
+<div id="tab-主线" class="tab-panel">
 <section id="layer-warroom" class="space-y-3 sm:space-y-4">
     <div class="flex items-center justify-between">
         <h2 class="text-sm sm:text-base font-bold text-slate-200">📡 主线雷达 · 战情室</h2>
@@ -250,10 +286,12 @@
         <p class="text-slate-500 text-xs mt-1">请检查管线运行状态</p>
     </div>
 </section>
+</div>
 
 <!-- ═══════════════════════════════════════════════════════════ -->
-<!-- 层 3：底部信号池 — 选股成果                                -->
+<!-- Tab 3：选股 — 信号池 + K线                                -->
 <!-- ═══════════════════════════════════════════════════════════ -->
+<div id="tab-选股" class="tab-panel">
 <section id="layer-signals" class="space-y-3 sm:space-y-4">
     <div class="flex items-center justify-between flex-wrap gap-2">
         <h2 class="text-sm sm:text-base font-bold text-slate-200">🎯 信号池 · 选股成果 <span id="signalCount" class="text-slate-500 font-normal text-xs"></span></h2>
@@ -294,8 +332,27 @@
         </div>
     </div>
 </section>
+</div>
 
 </main>
+
+<!-- ═══════════════════════════════════════════════════════════ -->
+<!-- 底部固定导航栏                                             -->
+<!-- ═══════════════════════════════════════════════════════════ -->
+<nav id="bottomNav" class="bottom-nav">
+    <button class="nav-tab active" data-tab="大盘" onclick="switchMainTab('大盘')">
+        <span class="nav-icon">📊</span>
+        <span>大盘</span>
+    </button>
+    <button class="nav-tab" data-tab="主线" onclick="switchMainTab('主线')">
+        <span class="nav-icon">📡</span>
+        <span>主线</span>
+    </button>
+    <button class="nav-tab" data-tab="选股" onclick="switchMainTab('选股')">
+        <span class="nav-icon">🎯</span>
+        <span>选股</span>
+    </button>
+</nav>
 
 <!-- ═══════════════════════════════════════════════════════════ -->
 <!-- K 线详情页（全屏）                                         -->
@@ -322,6 +379,12 @@
             <!-- K 线图（全宽） -->
             <div id="tvChartCard" class="glass-card rounded-lg p-2 sm:p-3">
                 <button class="kline-fs-exit" onclick="toggleKlineFs()" title="退出全屏">✕</button>
+                <!-- 全屏时显示的股票信息 -->
+                <div id="klineFsInfo" class="kline-fs-info">
+                    <span id="fsStockName" class="font-bold">—</span>
+                    <span id="fsStockCode" class="text-slate-400 font-mono text-xs">—</span>
+                    <span id="fsStockDate" class="text-amber-400/80 font-mono text-xs">—</span>
+                </div>
                 <div class="flex items-center justify-between mb-1">
                     <div class="flex items-center gap-2">
                         <button onclick="toggleKlineFs()" class="kline-fs-btn ml-auto text-slate-500 text-sm" title="横屏全屏">⛶</button>
@@ -503,13 +566,14 @@ async function loadData(date) {
 }
 
 async function fetchSupabaseData(date) {
-    const [macroRes, indexRes, breadthRes, aiRes, signalsRes] = await Promise.all([
+    const [macroRes, indexRes, breadthRes, aiRes, signalsRes, amountRes] = await Promise.all([
         sbClient.from('market_macro_daily').select('*').eq('date', date).single(),
         sbClient.from('index_summary').select('*').eq('date', date)
             .in('ts_code', ['000001.SH','399006.SZ','399001.SZ','000688.SH','000985.CSI','931643.CSI','399303.SZ']),
         sbClient.from('market_breadth').select('*').order('date', { ascending: true }).limit(60),
         sbClient.from('ai_radar_reports').select('market_summary,theme_clusters').eq('date', date).single(),
         sbClient.from('signals').select('*').eq('date', date).eq('is_hidden', false).order('total_score', { ascending: false }),
+        sbClient.from('market_macro_daily').select('date,total_amount').order('date', { ascending: false }).limit(120),
     ]);
 
     const macro = macroRes.data;
@@ -545,6 +609,10 @@ async function fetchSupabaseData(date) {
             count_250y: r.count_250y,
             width_50: r.width_50,
         })),
+        amountHistory: (amountRes.data || []).map(r => ({
+            date: r.date,
+            amount: r.total_amount || 0,
+        })).reverse(),
         style: {
             cy50_pct_chg: cy50?.pct_chg || 0,
             csi2000_pct_chg: csi2k?.pct_chg || 0,
@@ -612,9 +680,38 @@ function renderAll(data) {
     renderPipelineInfo(data);
     renderCockpit(data.traffic, data.indices, data.style);
     renderBreadthCharts(data.breadth, currentDate);
+    renderAmountChart(data.amountHistory, currentDate);
     renderMarketSummary(data.market_summary);
     renderWarRoom(data.theme_clusters);
     renderSignalPool(data.signals);
+}
+
+// ── 底部 Tab 切换 ──────────────────────────────────────
+let _currentMainTab = '大盘';
+function switchMainTab(name) {
+    if (name === _currentMainTab) return;
+    // 如果正在看 K 线，先关闭
+    if (!document.getElementById('klineModal').classList.contains('hidden')) {
+        closeKlineModal();
+    }
+    // 隐藏所有 tab-panel
+    document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
+    // 显示目标 panel
+    const panel = document.getElementById('tab-' + name);
+    if (panel) panel.classList.add('active');
+    // 更新底部栏选中态
+    document.querySelectorAll('.nav-tab').forEach(b => b.classList.remove('active'));
+    const btn = document.querySelector(`.nav-tab[data-tab="${name}"]`);
+    if (btn) btn.classList.add('active');
+    _currentMainTab = name;
+    // 切回大盘时 resize 图表
+    if (name === '大盘') {
+        setTimeout(() => {
+            if (chartCount250yInstance) chartCount250yInstance.resize();
+            if (chartWidth50Instance) chartWidth50Instance.resize();
+            if (chartAmountInstance) chartAmountInstance.resize();
+        }, 100);
+    }
 }
 
 // ── 管线信息 ────────────────────────────────────────────
@@ -720,6 +817,7 @@ function renderCockpit(traffic, indices, style) {
 // ── 1B. 核心指标趋势图 ──────────────────────────────────
 let chartCount250yInstance = null;
 let chartWidth50Instance = null;
+let chartAmountInstance = null;
 
 function renderBreadthCharts(breadth, selectedDate) {
     if (!breadth || breadth.length < 2) {
@@ -760,7 +858,16 @@ function renderBreadthCharts(breadth, selectedDate) {
     document.getElementById('width50Today').textContent = dateLabel + ': ' + todayWidth.toFixed(1) + '%' + (dispWidthMA10 != null ? '  MA10: ' + dispWidthMA10.toFixed(1) + '%' : '');
 
     // Chart option factory
-    const chartOpts = (values, name, color, markLineVal, yFormatter) => ({
+    const dataLen = dates.length;
+    const zoomStart = Math.max(0, Math.floor((1 - 20 / dataLen) * 100));
+    const chartOpts = (values, name, color, markLineVal, yFormatter) => {
+        // 计算稀疏 Y 轴刻度（约 4~5 格）
+        const dataMax = Math.max(...values.filter(v => v != null), 1);
+        const raw = dataMax / 4;
+        const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+        const yInterval = Math.ceil(raw / mag) * mag;
+        const yMax = yInterval * 4;
+        return {
         grid: { top: 15, right: 20, bottom: 25, left: 45 },
         xAxis: {
             type: 'category', data: dates,
@@ -769,11 +876,12 @@ function renderBreadthCharts(breadth, selectedDate) {
                 formatter: v => v.slice(5) },
         },
         yAxis: {
-            type: 'value',
+            type: 'value', max: yMax, interval: yInterval,
             axisLine: { lineStyle: { color: '#475569' } },
             axisLabel: { color: '#94a3b8', fontSize: 10, formatter: yFormatter },
             splitLine: { lineStyle: { color: '#1e293b' } },
         },
+        dataZoom: [{ type: 'inside', start: zoomStart, end: 100 }],
         series: [{
             name, type: 'line', data: values,
             lineStyle: { color, width: 2 },
@@ -790,7 +898,8 @@ function renderBreadthCharts(breadth, selectedDate) {
             },
         }],
         tooltip: { show: false },
-    });
+    };
+};
 
     // 十字光标 tooltip 公共配置
     const crosshairTooltip = {
@@ -888,6 +997,110 @@ function renderBreadthCharts(breadth, selectedDate) {
                 markPoint: { data: [] },
             },
         ],
+    });
+}
+
+// ── 1B-extra: 两市成交额趋势（MA60） ───────────────────
+function renderAmountChart(amountHistory, selectedDate) {
+    const dom = document.getElementById('chartTotalAmount');
+    const labelEl = document.getElementById('totalAmountToday');
+    if (!amountHistory || amountHistory.length < 5) {
+        dom.innerHTML = '<div class="flex items-center justify-center h-full text-slate-600 text-xs">历史数据不足，趋势图将在数据积累后显示</div>';
+        return;
+    }
+    const dates = amountHistory.map(d => d.date);
+    const amounts = amountHistory.map(d => d.amount);
+
+    // 计算 MA60
+    const calcMA = (arr, n) => {
+        const result = [];
+        for (let i = 0; i < arr.length; i++) {
+            if (i < n - 1) { result.push(null); continue; }
+            let sum = 0;
+            for (let j = i - n + 1; j <= i; j++) sum += arr[j];
+            result.push(+(sum / n).toFixed(0));
+        }
+        return result;
+    };
+    const ma60 = calcMA(amounts, 60);
+
+    const lastIdx = amounts.length - 1;
+    const todayAmt = amounts[lastIdx];
+    const todayMA60 = ma60[lastIdx];
+    // 格式化成交额：万/万亿
+    const fmtAmt = (v) => v >= 10000 ? (v/10000).toFixed(1) + '万亿' : v + '亿';
+    const dateLabel = selectedDate ? (selectedDate.slice(4,6) + '/' + selectedDate.slice(6,8)) : '今日';
+    labelEl.textContent = dateLabel + ': ' + fmtAmt(todayAmt) + (todayMA60 != null ? '  MA60: ' + fmtAmt(todayMA60) : '');
+
+    if (chartAmountInstance) chartAmountInstance.dispose();
+    chartAmountInstance = echarts.init(dom);
+
+    const dataMax = Math.max(...amounts.filter(v => v != null), 1);
+    const raw = dataMax / 4;
+    const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+    const yInterval = Math.ceil(raw / mag) * mag;
+    const yMax = yInterval * 4;
+    const dataLen = dates.length;
+    const zoomStart = Math.max(0, Math.floor((1 - 20 / dataLen) * 100));
+
+    chartAmountInstance.setOption({
+        grid: { top: 15, right: 20, bottom: 25, left: 50 },
+        xAxis: {
+            type: 'category', data: dates,
+            axisLine: { lineStyle: { color: '#475569' } },
+            axisLabel: { color: '#94a3b8', fontSize: 10, rotate: 30,
+                formatter: v => v.slice(5) },
+        },
+        yAxis: {
+            type: 'value', min: 0, max: yMax, interval: yInterval,
+            axisLine: { lineStyle: { color: '#475569' } },
+            axisLabel: { color: '#94a3b8', fontSize: 10, formatter: v => v >= 10000 ? (v/10000).toFixed(1) + '万亿' : v + '亿' },
+            splitLine: { lineStyle: { color: '#1e293b' } },
+        },
+        dataZoom: [{ type: 'inside', start: zoomStart, end: 100 }],
+        series: [
+            {
+                name: '成交额', type: 'line', data: amounts,
+                lineStyle: { color: '#f59e0b', width: 2 },
+                itemStyle: { color: '#f59e0b' },
+                symbol: 'none',
+                areaStyle: { color: new echarts.graphic.LinearGradient(0,0,0,1,
+                    [{offset:0, color: '#f59e0b40'},{offset:1, color: '#f59e0b05'}]) },
+            },
+            {
+                name: 'MA60', type: 'line', data: ma60,
+                lineStyle: { color: '#94a3b8', width: 1.5, type: 'dashed' },
+                itemStyle: { color: '#94a3b8' },
+                symbol: 'none',
+            },
+        ],
+        tooltip: {
+            trigger: 'axis',
+            axisPointer: {
+                type: 'cross',
+                crossStyle: { color: '#475569' },
+                lineStyle: { color: '#475569', type: 'dashed' },
+                label: { backgroundColor: '#334155', color: '#e2e8f0', fontSize: 10 },
+            },
+            backgroundColor: 'rgba(15,23,42,0.92)',
+            borderColor: '#334155',
+            borderWidth: 1,
+            textStyle: { color: '#e2e8f0', fontSize: 11 },
+            padding: [6, 10],
+            formatter: function(params) {
+                const date = params[0]?.axisValue || '';
+                let html = '<div style="font-size:10px;color:#94a3b8;margin-bottom:4px">' + date + '</div>';
+                params.forEach(p => {
+                    if (p.value != null) {
+                        const dot = '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' + p.color + ';margin-right:4px"></span>';
+                        html += '<div style="display:flex;justify-content:space-between;gap:12px">' +
+                            '<span>' + dot + p.seriesName + '</span>' +
+                            '<span style="font-weight:bold;font-family:monospace">' + fmtAmt(p.value) + '</span></div>';
+                    }
+                });
+                return html;
+            },
+        },
     });
 }
 
@@ -1225,6 +1438,10 @@ async function openKlineModal(tsCode) {
     // ── 静态内容立即填充（数据已在内存） ──
     document.getElementById('modalStockName').textContent = signal.name;
     document.getElementById('modalStockCode').textContent = tsCode;
+    // 全屏信息条同步填充
+    document.getElementById('fsStockName').textContent = signal.name;
+    document.getElementById('fsStockCode').textContent = tsCode;
+    document.getElementById('fsStockDate').textContent = signalDate;
     const sdEl = document.getElementById('modalSignalDate');
     sdEl.textContent = '⚡信号日 ' + signalDate.slice(5);
     sdEl.classList.remove('hidden');
@@ -1277,9 +1494,8 @@ async function openKlineModal(tsCode) {
     renderModalEssays(signal);
     switchTab('ai');
 
-    // ── 隐藏仪表盘 + 全屏显示 + 更新 URL hash ──
-    // 关键：先显示 modal 再设置 hash，确保 hashchange 触发时 modal 已可见
-    document.querySelector('main').style.display = 'none';
+    // ── 隐藏 tab 面板 + 全屏显示 + 更新 URL hash ──
+    // CSS body.kline-open .tab-panel { display: none !important } 自动隐藏内容
     document.body.classList.add('kline-open');
     document.getElementById('klineModal').classList.remove('hidden');
     document.body.style.overflow = 'hidden';
@@ -1328,15 +1544,16 @@ function closeKlineModal() {
     document.getElementById('klineModal').classList.add('hidden');
     document.body.style.overflow = '';
     document.body.classList.remove('kline-open');
-    document.querySelector('main').style.display = '';
+    // tab-panel 由 CSS 自动恢复，无需手动操作 main
     // 清除 hash（不触发 hashchange 的重复关闭）
     history.replaceState(null, '', window.location.pathname + window.location.search);
     if (modalCharts.tvChart) { try { modalCharts.tvChart.dispose(); } catch(e) {} }
     modalCharts = {};
-    // main 从 display:none 恢复后 ECharts 容器尺寸可能错乱，延迟触发 resize
+    // 恢复后 ECharts 容器尺寸可能错乱，延迟触发 resize
     setTimeout(() => {
         if (chartCount250yInstance) chartCount250yInstance.resize();
         if (chartWidth50Instance) chartWidth50Instance.resize();
+        if (chartAmountInstance) chartAmountInstance.resize();
     }, 150);
 }
 
@@ -1783,6 +2000,7 @@ window.addEventListener('resize', () => {
     _resizeTimer = setTimeout(() => {
         if (chartCount250yInstance) chartCount250yInstance.resize();
         if (chartWidth50Instance) chartWidth50Instance.resize();
+        if (chartAmountInstance) chartAmountInstance.resize();
         // ECharts K-line 图表 resize
         if (modalCharts.tvChart) {
             modalCharts.tvChart.resize();

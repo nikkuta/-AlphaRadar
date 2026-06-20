@@ -1,7 +1,7 @@
 # AlphaRadar V3.9 — 功能清单与模块地图
 
 > **用途**：AI 修改代码前必须先查阅此文档，确认功能已存在及对应文件位置，避免重复开发或误改。
-> **版本**: V3.9 | **更新**: 2026-06-19 — V3.9 交叉校验重构（删除 LLM 翻译器，新增双通道交叉校验）
+> **版本**: V3.9 | **更新**: 2026-06-20 — 前端三Tab重构（大盘/主线/选股）+ 成交额趋势图 + Vercel一键部署；sync_to_supabase 修复 total_amount 同步丢弃 Bug
 
 ---
 
@@ -372,7 +372,10 @@ Pipeline Step 5b
 - `signals.ai_reason` — V3.9 存储交叉校验文本（替代原 LLM 投研评价）
 
 **前端展示**:
-- 信号池表格“图形”列: 100 分制视觉评分（原始×4）
+- 🆕 V3.0 三 Tab 底部导航：大盘（指数+趋势图+AI总结）/ 主线（雷达卡片流）/ 选股（信号池+K线）
+- 三张趋势图（count_250y / width_50 / 成交额）均带 ECharts dataZoom 滑动条，默认显示最近 20 个交易日
+- K 线全屏模式顶部显示股票名称+代码+日期
+- 信号池表格"图形"列: 100 分制视觉评分（原始×4）
 - K 线弹窗“AI 看图分析”: observation + entry_analysis
 - K 线弹窗“交叉校验”卡片: V3.9 新增，version >= 3.9 时显示
 
@@ -394,6 +397,7 @@ python scripts/visual_scorer.py 20260610 --dry      # 仅生成图表，不调 A
 - `width_50`: 收盘在SMA50上方的占比（核心宽度指标）
 - `advance_count` / `decline_count`: 上涨/下跌家数
 - `advance_ratio`: 上涨比例
+- 🆕 `total_amount`: 两市成交额（亿），来自 `market_macro_daily` 表，前端独立趋势图 + MA60 叠加
 
 **用法**:
 ```python
@@ -617,6 +621,7 @@ python src/crawlers/feishu_adapter.py --clear-cache    # 清除当日缓存后�
 - 本地 SQLite → Supabase PostgreSQL 同步
 - MD5 强去重
 - 增量同步（只传新增数据）
+- 🆕 V3.9+ 修复：`_LEGACY_DROP` 不再丢弃 `market_macro_daily` 的 `total_amount` / `amount_ratio` 列（需先 ALTER TABLE 加列）
 
 **用法**:
 ```bash
