@@ -717,17 +717,35 @@ function switchMainTab(name) {
 (() => {
     const tabs = ['大盘', '主线', '选股'];
     let startX = 0, startY = 0;
+    let swipeBlocked = false;
+
     document.querySelector('main').addEventListener('touchstart', e => {
         startX = e.touches[0].clientX;
         startY = e.touches[0].clientY;
+        // 检测触摸点是否在可水平滚动的区域内，若是则阻止Tab滑动
+        swipeBlocked = false;
+        let el = e.target;
+        while (el && el !== document.body) {
+            const style = window.getComputedStyle(el);
+            if ((style.overflowX === 'auto' || style.overflowX === 'scroll') && el.scrollWidth > el.clientWidth + 2) {
+                swipeBlocked = true; break;
+            }
+            // ECharts 图表或任何 glass-card 内的内容区域（趋势图/卡片流/表格）
+            if (el.classList.contains('glass-card') || el.closest?.('.glass-card')) {
+                swipeBlocked = true; break;
+            }
+            el = el.parentElement;
+        }
     }, { passive: true });
+
     document.querySelector('main').addEventListener('touchend', e => {
+        if (swipeBlocked) return;
         const dx = e.changedTouches[0].clientX - startX;
         const dy = e.changedTouches[0].clientY - startY;
-        if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy)) return; // 阈值50px 且横向为主
+        if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy)) return;
         const idx = tabs.indexOf(_currentMainTab);
-        if (dx < 0 && idx < tabs.length - 1) switchMainTab(tabs[idx + 1]);       // 左滑 → 下一个
-        else if (dx > 0 && idx > 0) switchMainTab(tabs[idx - 1]);                // 右滑 → 上一个
+        if (dx < 0 && idx < tabs.length - 1) switchMainTab(tabs[idx + 1]);
+        else if (dx > 0 && idx > 0) switchMainTab(tabs[idx - 1]);
     });
 })();
 
