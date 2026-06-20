@@ -314,7 +314,7 @@
                         <th class="text-left px-2 sm:px-3 py-2 font-medium w-14">代码</th>
                         <th class="text-left px-2 sm:px-3 py-2 font-medium">名称</th>
                         <th class="text-right px-2 sm:px-3 py-2 font-medium">涨幅</th>
-                        <th id="thTotal" class="text-center px-2 sm:px-3 py-2 font-medium whitespace-nowrap cursor-pointer hover:text-slate-300 transition" onclick="toggleSignalSort('total')">总分 <span class="sort-arrow">▼</span></th>
+                        <th id="thTotal" class="text-center px-2 sm:px-3 py-2 font-medium whitespace-nowrap">总分</th>
                         <th class="text-center px-1 py-2 font-medium text-[10px] sm:text-xs whitespace-nowrap">技术</th>
                         <th class="text-center px-1 py-2 font-medium text-[10px] sm:text-xs whitespace-nowrap">宏观</th>
                         <th class="text-center px-1 py-2 font-medium text-[10px] sm:text-xs whitespace-nowrap">情绪</th>
@@ -1248,7 +1248,6 @@ let _allSignals = []; // 保存原始信号数据供排序用
 function toggleSignalSort(field) {
     signalSortField = field;
     // 更新箭头指示
-    document.getElementById('thTotal').innerHTML = '总分' + (field === 'total' ? ' <span class="sort-arrow active">▼</span>' : '');
     applySignalFilter(_allSignals);
 }
 
