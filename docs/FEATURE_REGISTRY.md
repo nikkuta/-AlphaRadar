@@ -1,7 +1,7 @@
-# AlphaRadar V3.9 — 功能清单与模块地图
+# AlphaRadar V3.10 — 功能清单与模块地图
 
 > **用途**：AI 修改代码前必须先查阅此文档，确认功能已存在及对应文件位置，避免重复开发或误改。
-> **版本**: V3.9 | **更新**: 2026-06-20 — 前端三Tab重构（大盘/主线/选股）+ 成交额趋势图 + Vercel一键部署；sync_to_supabase 修复 total_amount 同步丢弃 Bug
+> **版本**: V3.10 | **更新**: 2026-06-20 — AI 看图从评分员重定位为盲区补漏员；交叉校验改为三维诊断（确定性公式）；前端删图形列
 
 ---
 
@@ -169,9 +169,10 @@ V3.0 中 Agent D **被降维为纯粹的信息降噪器**，不再参与打分�
 **执行流程**:
 1. 从 `signals` 表读取当日信号
 2. 批量预加载情绪数据 + 宏观市值数据
-3. 逐只执行三维融合打分
-4. 写入 `signals.scoring_json`（V3.9 定型 JSON）+ `ai_reason`（公式化摘要）+ `private_sentiment` 兼容字段
-5. **交叉校验由 visual_scorer.py 在视觉评分完成后生成并回写**（V3.9 新增）
+3. 逐只执行三维融合打分 + `compute_consistency()` 三维诊断
+4. 写入 `signals.scoring_json`（V3.10 定型 JSON）+ `ai_reason`（三维诊断文本）+ `private_sentiment`
+
+**🆕 V3.10 三维诊断**: 确定性公式 `compute_consistency(tech, macro, sent)`，零 LLM 依赖。四个输出态：三维高度一致 / 技术面突出或偏弱 / 宏观面突出或拖累 / 情绪面突出或缺失。
 
 **V3.5 交易计划 Prompt 重构**:
 
@@ -196,48 +197,37 @@ V3.0 中 Agent D **被降维为纯粹的信息降噪器**，不再参与打分�
 | **前端共振标识+仓位提示** | 交易计划 Tab 上方显示"大盘仓位上限: XX%"和共振状态（强/弱） | 用户决策信息完整度提升 |
 | **market_context 增加 position_limit** | scoring_json 新增 `position_limit` 字段，前端免计算直接读取 | 前后端数据口径统一 |
 
-**AI 总评函数**: ~~`generate_ai_evaluation()`~~ — **V3.9 已删除**。原函数基于结构化打分调用 DeepSeek 生成投研评价，现由 visual_scorer.py 的 `generate_cross_validation()` 替代，生成双通道交叉校验文本。
+**🆕 V3.10 变更**: 
+- 删除 `generate_ai_evaluation()`（LLM 翻译器）。ai_reason 存储三维诊断文本（确定性公式生成）。
+- scoring_json 新增 `consistency_check` 字段，删除 `cross_validation` 字段。
+- version: 3.9 → 3.10
 
-**V3.9 变更**: ai_reason 现在存储交叉校验文本（由 visual_scorer 生成），而非 LLM 投研评价。scoring_json 不再包含 `ai_evaluation` / `trade_plan` / `market_context` 字段。
+**V3.9 变更**: 删除 `ai_evaluation` / `trade_plan` / `market_context` 字段，新增 `cross_validation`（已由 V3.10 替代）。
 
 **V3.2 新增结构化字段**: `theme_concept`（AI 概念标注结果）、`macro_breakdown[]`（宏观打分明细，每个元素 `{reason, points}`）、`sentiment_breakdown[]`（情绪打分明细，格式同上）。前端三维打分明细统一为左项右分的排版格式。
 
-**V3.9 定型 JSON 结构**:
+**V3.10 定型 JSON 结构**:
 ```json
 {
   "ts_code": "300223.SZ",
   "stock_name": "北京君正",
   "trade_date": "20260618",
-  "sentiment_summary": "存储芯片涨价周期，DRAM/NAND双轮驱动",
+  "sentiment_summary": "存储芯片涨价周期",
   "matched_essays": [],
+  "consistency_check": "三维高度一致，信号置信度高",
   "scoring_engine": {
-    "version": "3.9",
+    "version": "3.10",
     "weights": {"w_tech": 0.5, "w_macro": 0.3, "w_sent": 0.2},
     "scores": {"total_score": 45, "tech_score": 40, "macro_score": 50, "sentiment_score": 50},
-    "engine_states": {
-      "is_resonance_active": false,
-      "resonance_strength": "none",
-      "climate": "yellow",
-      "action": "震荡"
-    },
-    "structural_reasons": {
-      "tech_reason": "MA20多头排列，但MA5乖离率较大",
-      "macro_reason": "市值风格中性，AI概念匹配",
-      "sentiment_reason": "私域提及2篇，情绪中性"
-    },
-    "theme_concept": "半导体材料与设备",
+    "engine_states": {...},
+    "structural_reasons": {...},
+    "theme_concept": "存储芯片/DRAM",
     "tech_breakdown": {...},
     "macro_breakdown": [...],
     "sentiment_breakdown": [...]
-  },
-  "cross_validation": "双通道判定一致：规则引擎与AI看图均指出乖离率过大，追高风险较高。最需关注短期回踩MA5的支撑确认。定性：等风来的好票，但当前位置偏激进。"
+  }
 }
 ```
-
-**V3.9 与 V3.8 差异**:
-- 删除: `ai_evaluation`, `trade_plan`, `market_context` 顶层字段
-- 新增: `cross_validation`（由 visual_scorer 生成）
-- version: 3.8 → 3.9
 
 **用法**:
 ```bash
@@ -328,13 +318,13 @@ DNS:
 
 ---
 
-## 二-A、AI 视觉图形评分（Visual Scorer）🆕 V3.8-L + V3.9 交叉校验
+## 二-A、AI 视觉图形分析（Visual Scorer）🆕 V3.10
 
 **文件**: `scripts/visual_scorer.py`
 
-**核心定位**: 完全独立于规则引擎的第二评分通道。Qwen-VL 大模型直接"看"K 线图并给出主观评价，与 V3.8 技术面确定性打分形成双路线盲审。
+**核心定位 (V3.10)**: **规则引擎盲区补漏员**，不再是第二评分通道。Qwen-VL 看图后仅关注规则引擎未覆盖的信号：K线组合形态、跳空缺口、背离、末端K线实体变化趋势、异常发现。
 
-**V3.9 新增**: 交叉校验功能 — 基于规则引擎 + AI 看图两个独立通道的输出，调用 DeepSeek 生成 ≤150字的交叉校验文本。
+**V3.10 变更**: 删除五维评分（实测 8/9 同分 76/100，无区分度）；删除交叉校验 DeepSeek 调用；新增 `blind_spot_notes` 字段。交叉校验改为三维诊断（确定性公式），由 scoring_engine 独立完成。
 
 **执行流程**:
 ```
@@ -342,42 +332,24 @@ Pipeline Step 5b
   → 读 signals 表当天信号股
   → 查 daily_indicators (120天OHLCV+MA) + rs_daily (RS时序)
   → mplfinance 渲染三区K线图 (1200x800 PNG)
-  → 调用 Qwen-VL API 传入 base64 图片 + 评分 Prompt
-  → 解析 JSON: 5维度评分 + entry_analysis
+  → 调用 Qwen-VL API 传入 base64 图片 + 盲区补漏 Prompt
+  → 解析 JSON: observation + blind_spot_notes + entry_analysis
   → UPDATE signals SET visual_score = '{...}'
 ```
 
-**评分量表 (5维度 × 5档 / 满分25分)**:
-
-| 维度 | 极佳 5 | 流畅 4 | 一般 3 | 偏弱 2 | 松散 1 |
-|------|--------|--------|--------|--------|--------|
-| 均线排列 | 发散向上 | 多头整齐 | 缠绕不破 | 短期下弯 | 空头排列 |
-| 量价配合 | 温和放量 1.2~2.0 | 量价同向 | 量能中性 | 放量滞涨 | 放量长阴 |
-| K线形态 | 光头大阳 | 阳线上影可控 | 小阳小阴 | 长上影/低开 | 大阴/跌停 |
-| 趋势结构 | 波段新高 | 上升通道 | 横盘震荡 | 跌破短均 | 下降新低 |
-| RS强度 | RS>2.0 拉升 | RS>0 向上 | RS≈0 横盘 | RS<0 走弱 | RS<<0 弱 |
-
-**entry_analysis 突破质量评估**: 直接介入 / 回踩介入 / 追高风险（判断突破质量，独立于评分）
-
-**V3.9 交叉校验 `generate_cross_validation()`**:
-- **输入**: scoring_json（规则引擎打分明细）+ visual_score（AI 看图结果）
-- **输出**: ≤150字交叉校验文本（双通道是否一致、最需注意什么、一句话定性）
-- **API**: DeepSeek (temperature=0.3, max_tokens=256)
-- **双写策略**: 同时写入 `scoring_json.cross_validation` 和 `signals.ai_reason`
-- **降级**: DeepSeek 调用失败时不阻塞，ai_reason 保持 scoring_engine 的公式化摘要
+**输出字段**:
+- `observation`: 100字以内常规盘面观察
+- `blind_spot_notes`: 盲区补漏笔记（K线组合/缺口/背离/异常；若均不明显则填"无特殊发现"）
+- `entry_analysis`: 50字突破质量评估（直接介入/回踩介入/追高风险）
 
 **DB 字段**:
-- `signals.visual_score` (TEXT, JSON) — 存储 5 维得分 + 总分 + observation + entry_analysis
-- `signals.scoring_json.cross_validation` — V3.9 交叉校验文本
-- `signals.ai_reason` — V3.9 存储交叉校验文本（替代原 LLM 投研评价）
+- `signals.visual_score` (TEXT, JSON) — 存储 observation + blind_spot_notes + entry_analysis
+- `signals.ai_reason` — V3.10 存储三维诊断文本（由 scoring_engine 生成）
 
 **前端展示**:
-- 🆕 V3.0 三 Tab 底部导航：大盘（指数+趋势图+AI总结）/ 主线（雷达卡片流）/ 选股（信号池+K线）
-- 三张趋势图（count_250y / width_50 / 成交额）均带 ECharts dataZoom 滑动条，默认显示最近 20 个交易日
-- K 线全屏模式顶部显示股票名称+代码+日期
-- 信号池表格"图形"列: 100 分制视觉评分（原始×4）
-- K 线弹窗“AI 看图分析”: observation + entry_analysis
-- K 线弹窗“交叉校验”卡片: V3.9 新增，version >= 3.9 时显示
+- K 线弹窗「AI 看图分析」: observation + 🔍blind_spot_notes + ▶entry_analysis
+- K 线弹窗「三维诊断 · 技术·宏观·情绪」: consistency_check 确定性诊断
+- 信号池表格: 已删除"图形"列（原视觉分 76/100 无区分度）
 
 **用法**:
 ```bash

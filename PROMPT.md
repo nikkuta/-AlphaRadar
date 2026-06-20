@@ -1,4 +1,4 @@
-# AlphaRadar V3.6 — 新会话启动提示词
+# AlphaRadar V3.10 — 新会话启动提示词
 
 > 复制以下内容，新开对话时粘贴发送。
 
@@ -6,7 +6,7 @@
 
 ## 0. 必读文档（请先读完再回复"已就绪"）
 
-你面前是一个量化交易项目 AlphaRadar V3.6。在动手之前，请务必完整阅读以下三份 **Source of Truth**，所有操作必须以它们为准：
+你面前是一个量化交易项目 AlphaRadar V3.10。在动手之前，请务必完整阅读以下三份 **Source of Truth**，所有操作必须以它们为准：
 
 1. `docs/核心金融业务逻辑与量化算子白皮书.md` — 公式、参数、业务逻辑
 2. `docs/FEATURE_REGISTRY.md` — 模块地图、文件路径、表结构
@@ -23,15 +23,29 @@
 - 不存在其他权威文档。不要引用已删除的 `indicators_spec.md`、`system_parameters_spec.md` 等过时文档。
 
 ### 1.2 开发阶段
-- 当前阶段：前端 Phase 3 已完成（单文件 index.html，三层架构 + Modal K 线 + 对话面板 V3.7）
+- 当前阶段：前端 Phase 3 已完成（单文件 index.html，三层架构 + Modal K 线 + 对话面板 V3.7 + 三Tab底部导航 V3.9）
 - 后端 AI 总评 + Embedding 语义匹配已接入 scoring_engine + macro_scorer
 - 技术面打分 V3.1 改造完成（Z_ext_20 动力学偏离度算子 + 涨停/光头阳线互斥）
+- V3.8 技术面连续化：五组 clamp 算子 + D 维度趋势质量
+- V3.9 删除 LLM 翻译器（ai_evaluation/trade_plan），新增双通道交叉校验
+- 🆕 V3.10 AI 看图重定位为盲区补漏员（删除五维评分），交叉校验改为三维诊断（确定性公式）
 - 股票 AI 深度对话 V3.7 已上线（app.py FastAPI SSE 代理 + 前端浮动对话面板）
 
 ### 1.3 RS 指标纯正性
 - 严格按通达信原始公式翻译：`RS1=CLOSE/INDEXC; RSS=SMA(RS1,20); RS=((RS1/RSS)-1)*10`
 - **禁止**添加 250 日新高、行业比较等额外优化逻辑。公式即规范。
 - 实现位置：`src/engine/indicators.py` → `calculate_original_rs()`
+
+### 1.3-A 🆕 三维诊断 `compute_consistency()`
+- V3.10 新增，纯确定性公式，零 LLM 依赖
+- 输入：技术分、宏观分、情绪分 → 输出：四个诊断态
+- 实现位置：`src/engine/scoring_engine.py` → `compute_consistency()`
+
+### 1.3-B 🆕 AI 看图角色（V3.10 重定位）
+- **不再打分**（五维评分已于 V3.10 删除，实测无区分度）
+- 当前定位：**规则引擎盲区补漏员** — 仅关注 K线组合/缺口/背离/异常
+- 输出字段：`observation` + `blind_spot_notes` + `entry_analysis`
+- 实现位置：`scripts/visual_scorer.py`
 
 ### 1.4 已废弃/已删除模块（禁止引用）
 - ~~`src/ai/master_agent.py`~~ — 由 `scoring_engine.py` 替代
@@ -127,13 +141,14 @@ Tushare API → CSV 缓存 (cache/daily/*.csv)
 
 ---
 
-## 6. V3.4 → V3.7 关键变化
+## 6. V3.4 → V3.10 关键变化
 
-| 维度 | V3.4 | V3.6 | V3.7 |
-|------|------|------|------|
-| 主线匹配 | 纯关键词 Jaccard（逐字拆分） | Embedding 1024维余弦 → 关键词降级 | 不变 |
-| Embedding | 无 | SiliconFlow BAAI/bge-large-zh-v1.5 | 不变 |
-| 审计覆盖 | 无 | 全系统科学审计，4.6→5.0/10 | 不变 |
-| 技术面打分 | V3.1 Z_ext_20 | 不变 | 不变 |
-| 数据管道 | 不变 | 不变 | 不变 |
-| AI 对话 | 无 | 无 | FastAPI SSE 代理 + 前端浮动面板，Prompt 分层注入 |
+| 维度 | V3.4 | V3.6 | V3.9 | V3.10 |
+|------|------|------|------|------|
+| 主线匹配 | 纯关键词 Jaccard | Embedding 1024维余弦 → 关键词降级 | 不变 | 不变 |
+| Embedding | 无 | SiliconFlow BAAI/bge-large-zh-v1.5 | 不变 | 不变 |
+| 审计覆盖 | 无 | 全系统科学审计，4.6→5.0/10 | 不变 | 不变 |
+| 技术面打分 | V3.1 Z_ext_20 | 不变 | 不变 | 不变 |
+| AI 文本输出 | 无 | 无 | 删除 LLM 翻译器，双通道交叉校验 | **三维诊断（确定性公式）+ AI看图盲区补漏** |
+| 数据管道 | 不变 | 不变 | 不变 | 不变 |
+| AI 对话 | 无 | 无 | FastAPI SSE 代理 + 前端浮动面板 | 不变 |

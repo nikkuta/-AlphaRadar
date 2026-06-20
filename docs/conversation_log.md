@@ -4,6 +4,98 @@
 
 ---
 
+## 2026-06-20（续）— V3.10 AI 看图角色重定位
+
+### 背景
+V3.9 交叉校验上线后发现视觉评分高度雷同（8/9 同分 76/100），AI 看图与规则引擎实为同一数据的两种表述而非独立通道。用户反馈三维一致性命名不够直观。
+
+### 核心改动
+
+#### 1. AI 看图重定位：评分员 → 盲区补漏员
+- **文件**: `scripts/visual_scorer.py`
+- **删除**: 五维评分量表（V1~V5）、`score_map`、`total_score` 计算
+- **删除**: `generate_cross_validation()` DeepSeek 交叉校验函数（~120行）
+- **新增**: Prompt 改为盲区补漏——仅关注 K线组合/缺口/背离/末端实体变化/异常
+- **新增**: `blind_spot_notes` 输出字段
+- **visual_score JSON**: `{observation, blind_spot_notes, entry_analysis}`（不再含 scores/total_score）
+
+#### 2. 交叉校验 → 三维诊断
+- **文件**: `src/engine/scoring_engine.py`
+- **新增**: `compute_consistency(tech, macro, sent)` 确定性公式（~30行），零 LLM 依赖
+- **逻辑**: 三维与均值的偏差 → 四个诊断态
+- **scoring_json**: 新增 `consistency_check` 顶字段，version → 3.10
+- **ai_reason**: 存储三维诊断文本（而非公式化摘要）
+
+#### 3. 前端改动
+- **删除**: 信号池"图形"列（vscore 76/76/76 无区分度）
+- **重命名**: "交叉校验"卡片 → "三维诊断 · 技术·宏观·情绪"
+- **重排序**: AI看图分析 → 三维诊断 → 三维打分明细
+- **新增**: AI看图分析中展示 `blind_spot_notes`（🔍标记，非"无特殊发现"时显示）
+- **兼容**: version >= 3.10 显示新卡片，3.9 降级显示旧 cross_validation
+
+#### 4. app.py
+- 模板文案: "交叉校验"→"三维诊断"
+
+### 0618 数据重跑
+- scoring_engine: 9/9 成功，三维诊断各不同
+- visual_scorer: 9/9 成功，盲区补漏实际发现（缺口/形态/加速迹象）
+- Supabase 同步: 11137行成功
+
+### 文档更新
+- `docs/FEATURE_REGISTRY.md`: V3.9→V3.10，二-A节重写
+- `docs/核心金融业务逻辑与量化算子白皮书.md`: 标题/模块十/模块十二/变更日志
+- `PROMPT.md`: 版本号+新增约束
+- `docs/conversation_log.md`: 本纪要
+
+### 关键决策
+1. **VLM 不做规则引擎已做的事**: 五维度评分删除后 Prompt 仅关注盲区
+2. **三维诊断用公式不用 LLM**: 零成本、可审计、可复现
+3. **向下兼容**: version 字段驱动前端分支，旧数据不报错
+4. **模块解耦**: visual_scorer 不再依赖 scoring_json
+
+---
+
+## 2026-06-19（续）— 文档同步与代码审计
+
+### 背景
+AI 视觉评分模块上线后，发现两项遗漏：(1) 临时脚本漏 RS 曲线，(2) 白皮书与 FR 未同步。
+
+### 核心改动
+
+#### 1. RS 曲线遗漏修复
+- **问题**: `_gen5.py` 临时截图脚本仅查 `daily_indicators`，未查 `rs_daily`，导致三区图仅有两栏
+- **排查**: 逐文件审核 `visual_scorer.py`（生产脚本），确认 RS 查询/渲染/零轴/panel_ratios 均正确
+- **结论**: 仅是临时脚本遗漏，生产代码无 bug
+
+#### 2. 全流程代码审计
+- **git diff 审计**: 10 个文件，557 行改动，无不相干代码被误改
+- **关键项检查**: visual_scorer.py RS曲线 ✓ / db.py visual_score字段 ✓ / pipeline.py Step 5b ✓ / frontend K线排序 ✓
+- **唯一 bug**: K线查询 `ascending:true` 取最早250天 → 已改为 `ascending:false`+reverse()
+
+#### 3. 白皮书更新（5处）
+- 标题行补「AI视觉图形评分（Qwen-VL双路线独立校验）」
+- 目录 + 正文新增模块十二：定位/流程/5维度×5档量表/entry_analysis/Prompt/参数/调用
+- 管线 7→8 步：新增 Step 5b (visual_scorer.py) + `--skip-visual` 参数
+- 版本记录追加 V3.8-L
+
+#### 4. FEATURE_REGISTRY 更新（6处）
+- 版本号更新为 V3.8-L
+- 新增「二-A、AI 视觉图形评分」完整章节
+- 管线升级为八步 + `--skip-visual`
+- 文件索引补 `visual_scorer.py`
+- DB 字段补 `signals.visual_score`
+
+#### 5. 验证残留清理
+- **删除**: `scripts/visual_verify.py`（验证脚本，已被 visual_scorer 替代）
+- **删除**: `docs/AI视觉评分_验证方案.md`（已融入白皮书/FR）
+- **删除**: `exports/visual_scorer/`（99 张历史 PNG，生产脚本按需重新生成）
+
+### 关键决策
+- 网络问题导致 Vercel 部署和 Git push 均未完成（vercel.com / github.com TLS 握手失败）
+- 需在本机挂代理/VPN 后手动执行 `git push` 和 `node .vercel-tmp/deploy.cjs`
+
+---
+
 ## 2026-06-19（续）— V3.9 交叉校验重构
 
 ### 背景
@@ -335,3 +427,60 @@
 
 ### 部署
 - Vercel 前端部署（两次），ECS 后端无需更新
+
+---
+
+## 2026-06-20 — 前端 V3.0 重构：三Tab 导航 + 成交额图 + 交互增强
+
+### 背景
+用户反馈瀑布流太长，手机端体验差。决定将三层递进布局重构为固定底部三Tab（大盘/主线/选股），并新增两市成交额趋势图。
+
+### 核心改动（frontend/index.html）
+
+#### 1. 三 Tab 底部导航
+- **HTML**: 3 个 `<section>` 包裹为 `<div class="tab-panel">`，新增固定底部 `<nav>` 横条
+- **CSS**: `.tab-panel` 显示/隐藏、`.bottom-nav` 固定定位、`body` 预留 `padding-bottom: 52px`
+- **JS**: `switchMainTab()` 切换 Tab + resize ECharts；K 线打开时 `body.kline-open` 自动隐藏底部栏和 tab-panel
+- **滑动切换**: `touchstart`/`touchend` 监听 → 横向滑动 >50px 切换相邻 Tab
+
+#### 2. 两市成交额趋势图
+- **数据**: 从 `market_macro_daily` 表查询最近 120 天 `total_amount`（降序+reverse）
+- **图表**: ECharts 折线（橙色）+ MA60 虚线叠加 + 十字光标 tooltip
+- **格式化**: `fmtAmt(v)` — ≥10000 亿显示为 `3.3万亿`，<10000 显示为 `XXXX亿`
+- **布局**: 前两张图 2 列并排，成交额图独占第二行全宽
+
+#### 3. 趋势图交互优化
+- **Y 轴稀疏化**: 弃用 `splitNumber`，改用手动计算 `interval`（dataMax/4 向上取整），确保每图约 4~5 格
+- **底部滑动条移除**: `dataZoom` 从 `type: 'slider'` 改为 `type: 'inside'`，纯手势拖动/滚轮缩放
+- **Grid 收窄**: `right: 20→6`, `left: 45→38`（amount: 50→42），图表区域更宽
+
+#### 4. K 线全屏信息条
+- CSS: `.kline-fs-info` 默认隐藏，全屏时显示（名称 + 代码 + 日期）
+- JS: `openKlineModal` 中填充 `fsStockName/fsStockCode/fsStockDate`
+
+#### 5. 版本号 + 格式
+- 页面标题 `<title>` + 左上角徽章: `V3.8` → `V3.9`
+
+### 数据层改动
+
+#### sync_to_supabase.py 修复
+- **Bug**: `_LEGACY_DROP` 字典标记了 `"market_macro_daily": ["amount_ratio", "total_amount"]`，每次同步均丢弃这两列
+- **修复**: 删除该条目
+- **前置条件**: Supabase 需先 `ALTER TABLE market_macro_daily ADD COLUMN IF NOT EXISTS total_amount REAL, ADD COLUMN IF NOT EXISTS amount_ratio REAL`
+- **历史数据**: 执行 `sync_to_supabase.py market_macro_daily` 推 75 天 `total_amount` 到云端
+
+### 部署
+- Vercel Token 方式: `$env:VERCEL_TOKEN="xxx"; node .vercel-tmp\deploy.cjs`（绕过 PowerShell 执行策略）
+- 前端文档新增 §五 Vercel 部署流程
+- GitHub push: `214972f`
+
+### 文档更新
+- `docs/前端设计文档.md`: V2.4→V3.0，布局图改为三Tab，新增 Vercel 部署章节
+- `docs/FEATURE_REGISTRY.md`: 补充三Tab布局、成交量图、sync 修复
+- `docs/核心金融业务逻辑与量化算子白皮书.md`: V3.9+ 版本日志
+
+### 关键决策
+1. **底部导航优于瀑布流**: 减少滚动距离，信息密度更高
+2. **成交额数据早已存在**: `market_radar.py` 每日写入 `total_amount`，仅需修复 sync 丢弃 Bug
+3. **`type: 'inside'` 代替滑动轴**: 更干净，手势操作不占视觉空间
+4. **Y 轴 interval 硬控**: ECharts `splitNumber` 是建议值，`interval` 才是硬约束

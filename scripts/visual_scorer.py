@@ -36,7 +36,6 @@ matplotlib.rcParams['axes.unicode_minus'] = False
 import mplfinance as mpf
 import matplotlib.pyplot as plt
 from config.settings import QWEN_API_KEY, QWEN_BASE_URL, QWEN_VL_MODEL
-from config.settings import DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, DEEPSEEK_MODEL
 
 # ── 常量 ─────────────────────────────────────────────────────
 DB_PATH = _PROJECT / "cache" / "alpha_radar.db"
@@ -64,31 +63,27 @@ SYSTEM_PROMPT = """你是 A 股技术分析助手。你的任务是根据 K 线�
 - ±2~3: 较明显的超额收益/落后
 - 超过 ±4: 极端值，个股与大盘显著背离
 
-## 评分量表（5 档）
-- V1 趋势流畅度: 极佳 / 流畅 / 一般 / 偏弱 / 松散
-- V2 基底形态: 极佳 / 优秀 / 一般 / 存疑 / 可疑
-- V3 量价配合: 极佳 / 配合良好 / 一般 / 偏弱 / 背离
-- V4 风险信号: 极佳 / 干净 / 有瑕疵 / 较多警示 / 明显警示
-- V5 整体观感: 极佳 / 积极 / 中性 / 偏弱 / 很差
+## 你的定位：规则引擎盲区补漏员
+以下信息已被规则引擎量化计算，你不需要重复评价：
+- 均线方向/MA排列、量比、RS相对强度、乖离率
+- VCP波动收敛、威科夫资金比
 
-## 评分校准（重要）
-- 本次评分的股票均已通过基本技术面筛选，整体质量偏高是正常的
-- 但请在"好"的内部做区分。5 个维度全部最高档的情况应极为罕见
-- 每个维度独立评分，不要因为其他维度的好坏而影响当前维度的判断。
+请仅关注规则引擎可能遗漏的信号：
+1. K线组合形态（头肩底/双底/圆弧底/旗形/三角形整理/V形反转）
+2. 跳空缺口（是否存在、缺口是否回补）
+3. 背离信号（价格创新高但均线斜率走平、价格涨但RS走弱、量价背离）
+4. 末端K线实体变化趋势（最后3根：放大还是缩小？是否出现犹豫形态？）
+5. 任何你觉得"不寻常"或"值得注意"的地方
 
 ## 输出格式
 严格按以下 JSON 格式返回，不要 markdown 包裹：
 {
-  "observation": "100字以内的盘面观察",
-  "entry_analysis": "50字以内的介入分析（直接介入/回踩介入/追高风险）",
-  "scores": {
-    "V1_趋势流畅度": "极佳/流畅/一般/偏弱/松散",
-    "V2_基底形态": "极佳/优秀/一般/存疑/可疑",
-    "V3_量价配合": "极佳/配合良好/一般/偏弱/背离",
-    "V4_风险信号": "极佳/干净/有瑕疵/较多警示/明显警示",
-    "V5_整体观感": "极佳/积极/中性/偏弱/很差"
-  }
+  "observation": "100字以内的盘面观察（常规描述，如K线形态、量价关系）",
+  "blind_spot_notes": "盲区补漏笔记（仅记录规则引擎未覆盖的发现；若上述5项均不明显，填'无特殊发现'）",
+  "entry_analysis": "50字以内的介入分析（直接介入/回踩介入/追高风险）"
 }
+
+⚠️ 不要输出 scores 字段，不要给任何维度打分。
 
 ## entry_analysis 说明
 本系统筛选的股票均为"放量突破百日新高"信号，entry_analysis 需判断突破质量：
@@ -96,8 +91,7 @@ SYSTEM_PROMPT = """你是 A 股技术分析助手。你的任务是根据 K 线�
 - 回踩介入：已连涨多日或偏离均线较远，等回踩 MA5/MA10 确认支撑后再关注
 - 追高风险：天量、长上影、一字板后放量等过热信号，短期追入风险较大
 
-给出具体价位参考（如 MA5/MA10 价位），50字内。
-entry_analysis 不在评分量表里，不影响五维度分数。"""
+给出具体价位参考（如 MA5/MA10 价位），50字内。"""
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -199,7 +193,7 @@ def call_qwen_vision(png_path, meta):
         date_str = f"{date_str[:4]}-{date_str[4:6]}-{date_str[6:8]}"
     prompt = f"""股票：{meta['name']}（{meta['ts_code']}），日期 {date_str}。
 
-补充数据：
+补充数据（规则引擎已覆盖，仅供参考，不需要你重复评价）：
   收盘: {meta.get('last_close', 0):.2f}  涨幅: {meta.get('pct_chg', 0) or 0:+.2f}%
   MA5: {meta.get('last_ma5', 0):.2f}  MA10: {meta.get('last_ma10', 0):.2f}  MA20: {meta.get('last_ma20', 0):.2f}
   成交量: {meta.get('last_vol', 0):.0f}手  Vol_MA5: {meta.get('last_vol_ma5', 0):.0f}手  量比: {meta.get('last_vol_ratio', 0):.2f}
@@ -207,16 +201,12 @@ def call_qwen_vision(png_path, meta):
   250日最高: {meta.get('high_250', 0):.2f}  当前回撤: {meta.get('drawdown', 0):.1f}%
   120日最低: {meta.get('low_120', 0):.2f}
 
-请对以下五个维度逐项评分（5 档）：
-  1. 趋势流畅度（极佳/流畅/一般/偏弱/松散）
-  2. 基底形态（极佳/优秀/一般/存疑/可疑）
-  3. 量价配合（极佳/配合良好/一般/偏弱/背离）
-  4. 风险信号（极佳/干净/有瑕疵/较多警示/明显警示）
-  5. 整体观感（极佳/积极/中性/偏弱/很差）
+请完成以下三项输出：
+1. observation: 100字以内的常规盘面观察（K线形态、量价关系等）
+2. blind_spot_notes: 仅关注规则引擎可能遗漏的信号（K线组合/缺口/背离/异常）；若均不明显则填"无特殊发现"
+3. entry_analysis: 50字内判断突破质量（直接介入/回踩介入/追高风险），给出具体价位参考
 
-entry_analysis（50字内）：判断突破质量（直接介入/回踩介入/追高风险），给出具体价位参考。
-
-先写盘面观察，再写 entry_analysis，最后输出评分JSON。只返回JSON，不要其他文字。"""
+只返回JSON，不要其他文字。"""
 
     with open(png_path, "rb") as f:
         image_b64 = base64.b64encode(f.read()).decode("utf-8")
@@ -255,124 +245,6 @@ def _extract_json(raw):
         try: return json.loads(m.group(0))
         except json.JSONDecodeError: pass
     return {"error": "JSON extraction failed"}
-
-
-# ═══════════════════════════════════════════════════════════════
-#  交叉校验 (DeepSeek)
-# ═══════════════════════════════════════════════════════════════
-
-def generate_cross_validation(scoring_json_str: str, visual_json_str: str) -> str:
-    """基于规则引擎 + AI 看图两个独立通道的输出，调用 DeepSeek 生成交叉校验。
-
-    输入:
-      scoring_json_str: scoring_engine 产出的 JSON 字符串
-      visual_json_str:  visual_scorer 产出的 JSON 字符串
-    返回:
-      交叉校验文本（≤150字），失败时返回空字符串
-    """
-    if not DEEPSEEK_API_KEY:
-        return ""
-
-    import urllib.request
-    import urllib.error
-
-    # 解析两个通道的输出
-    try:
-        sj = json.loads(scoring_json_str) if scoring_json_str else {}
-    except (json.JSONDecodeError, TypeError):
-        sj = {}
-    try:
-        vj = json.loads(visual_json_str) if visual_json_str else {}
-    except (json.JSONDecodeError, TypeError):
-        vj = {}
-
-    engine = sj.get("scoring_engine", {})
-    scores = engine.get("scores", {})
-    reasons = engine.get("structural_reasons", {})
-    states = engine.get("engine_states", {})
-
-    # 规则引擎通道摘要
-    rule_summary = (
-        f"总分: {scores.get('total_score', '?')}/100 "
-        f"(技术{scores.get('tech_score', '?')} + 宏观{scores.get('macro_score', '?')} + 情绪{scores.get('sentiment_score', '?')})\n"
-        f"共振: {states.get('resonance_strength', 'none')}\n"
-        f"技术: {reasons.get('tech_reason', '')[:100]}\n"
-        f"宏观: {reasons.get('macro_reason', '')[:100]}\n"
-        f"情绪: {reasons.get('sentiment_reason', '')[:80]}"
-    )
-
-    # 视觉通道摘要
-    v_scores = vj.get("scores", {})
-    visual_total = vj.get("total_score", 0)
-    visual_obs = vj.get("observation", "")
-    visual_entry = vj.get("entry_analysis", "")
-    has_visual = bool(vj and visual_obs)
-
-    if has_visual:
-        visual_summary = (
-            f"视觉总分: {visual_total}/25\n"
-            f"盘面观察: {visual_obs}\n"
-            f"介入分析: {visual_entry}\n"
-            f"V1趋势: {v_scores.get('V1_趋势流畅度', '?')} | "
-            f"V2基底: {v_scores.get('V2_基底形态', '?')} | "
-            f"V3量价: {v_scores.get('V3_量价配合', '?')} | "
-            f"V4风险: {v_scores.get('V4_风险信号', '?')} | "
-            f"V5整体: {v_scores.get('V5_整体观感', '?')}"
-        )
-    else:
-        visual_summary = "视觉评分未执行"
-
-    stock_name = sj.get("stock_name", "?")
-    trade_date = sj.get("trade_date", "?")
-
-    prompt = f"""你是 AlphaRadar 交叉校验引擎。你的任务是比对两个独立通道的判定结果，输出简短校验。
-
-═ 通道 A：规则引擎（数值特征）═
-股票: {stock_name} | 日期: {trade_date}
-{rule_summary}
-
-═ 通道 B：AI 看图（像素特征）═
-{visual_summary}
-
-═ 输出要求 ═
-1. 判断双通道是否一致（共振 / 分歧 / 单通道）
-2. 指出最需要注意的一个风险点或亮点
-3. 一句话定性（不超过 150 字）
-
-若视觉评分未执行，声明"视觉未执行，仅规则引擎分析"，然后基于规则引擎给出一句话定性。
-直接输出文本，不要 JSON，不要 markdown。"""
-
-    url = f"{DEEPSEEK_BASE_URL}/v1/chat/completions"
-    headers = {
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
-    }
-    payload = json.dumps({
-        "model": DEEPSEEK_MODEL,
-        "messages": [
-            {"role": "system", "content": "你是 AlphaRadar 交叉校验引擎。输出简洁、专业、有信息量。"},
-            {"role": "user", "content": prompt},
-        ],
-        "temperature": 0.3,
-        "max_tokens": 256,
-        "thinking": {"type": "disabled"},
-    }).encode("utf-8")
-
-    try:
-        req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            body = json.loads(resp.read().decode("utf-8"))
-        text = body["choices"][0]["message"]["content"].strip()
-        # 清理可能的 markdown 包裹
-        if text.startswith("```"):
-            lines = text.split("\n")
-            text = "\n".join(lines[1:]) if len(lines) > 1 else text[3:]
-            if text.rstrip().endswith("```"):
-                text = text.rstrip()[:-3]
-        return text.strip()
-    except Exception as e:
-        print(f"    [CROSS-VAL] DeepSeek 调用失败: {e}")
-        return ""
 
 
 # ═══════════════════════════════════════════════════════════════
@@ -438,43 +310,21 @@ def run_visual_scorer(date=None, dry_run=False):
                 print(f"JSON FAIL: {str(parsed)[:60]}")
                 fail += 1; continue
 
-            # 生成 visual_score JSON
-            scores = parsed.get("scores", {})
-            score_map = {'极佳':5,'流畅':4,'一般':3,'偏弱':2,'松散':1,
-                         '优秀':4,'存疑':2,'可疑':1,'配合良好':4,'背离':1,
-                         '干净':4,'有瑕疵':3,'较多警示':2,'明显警示':1,
-                         '积极':4,'中性':3,'很差':1}
-            dims = ['V1_趋势流畅度','V2_基底形态','V3_量价配合','V4_风险信号','V5_整体观感']
-            total = sum(score_map.get(scores.get(d,''),0) for d in dims)
-
+            # 生成 visual_score JSON（V3.10: 不再包含评分，仅 observation + blind_spot + entry）
             visual_json = json.dumps({
-                "model": QWEN_VL_MODEL, "date": date, "total_score": total,
+                "model": QWEN_VL_MODEL, "date": date,
                 "observation": parsed.get("observation",""),
-                "entry_analysis": parsed.get("entry_analysis",""),
-                "scores": scores
+                "blind_spot_notes": parsed.get("blind_spot_notes",""),
+                "entry_analysis": parsed.get("entry_analysis","")
             }, ensure_ascii=False)
 
             if not dry_run:
                 conn.execute("UPDATE signals SET visual_score=? WHERE date=? AND ts_code=?",
                              (visual_json, date, code))
 
-                # ── 交叉校验：视觉 + 规则引擎双通道 ──
-                scoring_json_str = sig.get("scoring_json", "") or ""
-                cross_val = generate_cross_validation(scoring_json_str, visual_json)
-                if cross_val:
-                    try:
-                        sj = json.loads(scoring_json_str) if scoring_json_str else {}
-                    except (json.JSONDecodeError, TypeError):
-                        sj = {}
-                    sj["cross_validation"] = cross_val
-                    conn.execute(
-                        "UPDATE signals SET ai_reason=?, scoring_json=? WHERE date=? AND ts_code=?",
-                        (cross_val, json.dumps(sj, ensure_ascii=False), date, code))
-
-            scores_str = " ".join(f"{d.split('_')[0]}={scores.get(d,'?')}" for d in dims)
             entry = parsed.get("entry_analysis","")[:25]
-            cv_tag = " +CV" if (not dry_run and cross_val) else ""
-            print(f"OK [{total}/25] {scores_str}  |  {entry}...{cv_tag}")
+            blind = parsed.get("blind_spot_notes","")[:20]
+            print(f"OK | {entry}... | BSPOT: {blind}...")
             ok += 1
 
         except Exception as e:

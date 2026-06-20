@@ -420,7 +420,7 @@ def build_data_message(signal_data: Dict[str, Any]) -> str:
     mention_count = len(matched_essays) if isinstance(matched_essays, list) else 0
     sentiment_summary = signal_data.get("private_sentiment", "") or ""
 
-    # ── 交叉校验 ──
+    # ── 三维诊断 ──
     ai_evaluation = signal_data.get("ai_reason", "") or ""
 
     # ── 涨跌停状态文本 ──
@@ -493,7 +493,7 @@ def build_data_message(signal_data: Dict[str, Any]) -> str:
 {mention_count > 0 and f'私域提及 {mention_count} 篇' or '近5日无私域提及'}
 {f'核心逻辑: {sentiment_summary}' if sentiment_summary else ''}
 ══ 第四层：参考 ══
-交叉校验（双通道独立判定，可引用但不要复述）:
+三维诊断（技术/宏观/情绪内部诊断，可引用但不要复述）:
 {ai_evaluation}"""
 
     return message

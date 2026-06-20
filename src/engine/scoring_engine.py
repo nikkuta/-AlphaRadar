@@ -21,9 +21,9 @@ AlphaRadar V3.9 — 三维决策打分融合引擎
   - ai_radar_reports 表（主线聚类）
 
 输出:
-  - 严格定型的 V3.9 JSON 结构写入 signals.scoring_json
-  - 同时更新 confidence_score, master_confidence, ai_reason 等兼容字段
-  - 交叉校验由 visual_scorer.py 在视觉评分完成后生成并回写
+  - 严格定型的 V3.10 JSON 结构写入 signals.scoring_json
+  - confidence_score, master_confidence, ai_reason 等兼容字段
+  - consistency_check 三维内部一致性检查（确定性公式）
 """
 
 import sys
@@ -87,10 +87,11 @@ def _update_signal_score(conn, date: str, ts_code: str, result: Dict[str, Any]):
     macro_score = result.get("scoring_engine", {}).get("scores", {}).get("macro_score", 0)
     sent_score = result.get("scoring_engine", {}).get("scores", {}).get("sentiment_score", 0)
 
-    # AI 评价: 公式化摘要（交叉校验由 visual_scorer 生成后写入 ai_reason）
+    # AI 评价: 三维诊断（V3.10 确定性公式）
+    con_check = result.get("consistency_check", "")
     reasons = result.get("scoring_engine", {}).get("structural_reasons", {})
-    ai_reason = (
-        f"[V3.9] 总分{total_score}=技术{tech_score}+宏观{macro_score}+情绪{sent_score}. "
+    ai_reason = con_check if con_check else (
+        f"[V3.10] 总分{total_score}=技术{tech_score}+宏观{macro_score}+情绪{sent_score}. "
         f"技术:{reasons.get('tech_reason', '')[:80]}; "
         f"宏观:{reasons.get('macro_reason', '')[:80]}; "
         f"情绪:{reasons.get('sentiment_reason', '')[:80]}"
@@ -126,6 +127,41 @@ def _update_signal_score(conn, date: str, ts_code: str, result: Dict[str, Any]):
     )
 
 
+def compute_consistency(tech: int, macro: int, sent: int) -> str:
+    """三维诊断：技术·宏观·情绪 内部平衡检查。纯确定性，零 LLM 依赖。
+
+    输入三个 0-100 分数，输出自然语言诊断文本。
+    核心逻辑：三个维度与均值的偏差 → 识别突出/拖累维度。
+    """
+    avg = (tech + macro + sent) / 3
+    t_diff = tech - avg
+    m_diff = macro - avg
+    s_diff = sent - avg
+
+    # 完全一致（所有维度与均值偏差 ≤ 10 分）
+    if max(abs(t_diff), abs(m_diff), abs(s_diff)) <= 10:
+        return "三维高度一致，信号置信度高"
+
+    parts = []
+
+    if t_diff > 15:
+        parts.append(f"技术面突出（+{t_diff:.0f}），个股形态显著强于大盘环境和市场情绪")
+    elif t_diff < -15:
+        parts.append(f"技术面偏弱（{t_diff:.0f}），形态存在瑕疵或突破质量存疑")
+
+    if m_diff > 15:
+        parts.append(f"宏观面突出（+{m_diff:.0f}），大盘/主线/风格均有利，环境加成明显")
+    elif m_diff < -15:
+        parts.append(f"宏观面拖累（{m_diff:.0f}），环境不利，属于'好马配烂路'")
+
+    if s_diff > 15:
+        parts.append(f"情绪面突出（+{s_diff:.0f}），私域共识强烈，但需警惕情绪超前于技术确认")
+    elif s_diff < -15:
+        parts.append(f"情绪面缺失（{s_diff:.0f}），缺乏私域资金关注，属于独立发现")
+
+    return "；".join(parts) if parts else "三维基本均衡，无显著矛盾"
+
+
 def score_single_stock(
     signal_row: Dict[str, Any],
     date: str,
@@ -133,7 +169,7 @@ def score_single_stock(
     sent_batch: Dict[str, Dict[str, Any]] = None,
     macro_batch: Dict[str, Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """对单只股票执行 V3.8 三维融合打分。
+    """对单只股票执行 V3.10 三维融合打分。
 
     Args:
         signal_row: signals 表一行
@@ -143,7 +179,7 @@ def score_single_stock(
         macro_batch: 预加载宏观批量结果 {ts_code: result}
 
     Returns:
-        V3.9 定型 JSON dict（含 scoring_engine 嵌套结构）
+        V3.10 定型 JSON dict（含 scoring_engine + consistency_check）
     """
     from engine.tech_scorer import compute_tech_score
     from engine.sentiment_scorer import compute_sentiment_score
@@ -201,6 +237,8 @@ def score_single_stock(
         phi = 1.0
         resonance_tag = ""
 
+    con_check = compute_consistency(s_tech, s_macro, s_sent)
+
     # ── 融合公式 ────────────────────────────────────────────
     raw_total = (W_TECH * s_tech + W_MACRO * s_macro + W_SENT * s_sent) * phi
     s_total = min(100, round(raw_total))
@@ -257,8 +295,9 @@ def score_single_stock(
         "trade_date": date,
         "sentiment_summary": sentiment_summary,          # Agent D 纯摘要
         "matched_essays": sent_result.get("matched_essays", []),  # 关联小作文原文
+        "consistency_check": con_check,                   # V3.10 三维内部一致性
         "scoring_engine": {
-            "version": "3.9",
+            "version": "3.10",
             "weights": {
                 "w_tech": W_TECH,
                 "w_macro": W_MACRO,
@@ -298,12 +337,12 @@ def score_single_stock(
 
 
 def run_scoring_engine(date: str = None, dry_run: bool = False) -> List[Dict[str, Any]]:
-    """V3.9 打分引擎主入口。
+    """V3.10 打分引擎主入口。
 
     流程:
       1. 从 signals 表读取当日信号
       2. 批量预加载情绪数据 + 宏观市值数据
-      3. 逐只执行三维融合打分
+      3. 逐只执行三维融合打分 + 三维一致性检查
       4. 写入 SQLite（scoring_json + 兼容字段）
 
     Args:
@@ -320,7 +359,7 @@ def run_scoring_engine(date: str = None, dry_run: bool = False) -> List[Dict[str
     conn = get_connection()
 
     print(f"\n{'='*60}")
-    print(f"AlphaRadar V3.9 — 三维决策打分融合引擎")
+    print(f"AlphaRadar V3.10 — 三维决策打分融合引擎")
     print(f"  日期: {date}")
     print(f"  权重: W_tech={W_TECH}, W_macro={W_MACRO}, W_sent={W_SENT}")
     print(f"  共振: 强Φ={RESONANCE_MULTIPLIER} (macro≥{RESONANCE_MACRO_THRESHOLD}&sent≥{RESONANCE_SENT_THRESHOLD}), 弱Φ={WEAK_RESONANCE_MULTIPLIER} (macro≥{WEAK_RESONANCE_MACRO_THRESHOLD}&sent≥{WEAK_RESONANCE_SENT_THRESHOLD})")
@@ -404,7 +443,7 @@ def run_scoring_engine(date: str = None, dry_run: bool = False) -> List[Dict[str
 
         # ── Step 4: 汇总报告 ────────────────────────────────
         print(f"\n{'='*60}")
-        print(f"[SCORING] V3.9 打分完成")
+        print(f"[SCORING] V3.10 打分完成")
         print(f"  成功: {scored} | 失败: {errors} | 总计: {len(signals)}")
 
         if results:

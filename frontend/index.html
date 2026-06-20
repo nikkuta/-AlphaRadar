@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>αRadar V3.9</title>
+    <title>αRadar V3.10</title>
 
     <!-- Tailwind CSS CDN -->
     <script src="https://cdn.tailwindcss.com"></script>
@@ -314,7 +314,6 @@
                         <th class="text-left px-2 sm:px-3 py-2 font-medium w-14">代码</th>
                         <th class="text-left px-2 sm:px-3 py-2 font-medium">名称</th>
                         <th class="text-right px-2 sm:px-3 py-2 font-medium">涨幅</th>
-                        <th id="thVscore" class="text-center px-2 sm:px-3 py-2 font-medium whitespace-nowrap cursor-pointer hover:text-slate-300 transition" onclick="toggleSignalSort('vscore')">图形</th>
                         <th id="thTotal" class="text-center px-2 sm:px-3 py-2 font-medium whitespace-nowrap cursor-pointer hover:text-slate-300 transition" onclick="toggleSignalSort('total')">总分 <span class="sort-arrow">▼</span></th>
                         <th class="text-center px-1 py-2 font-medium text-[10px] sm:text-xs whitespace-nowrap">技术</th>
                         <th class="text-center px-1 py-2 font-medium text-[10px] sm:text-xs whitespace-nowrap">宏观</th>
@@ -408,13 +407,13 @@
 
             <!-- Tab: AI分析 -->
             <div id="tab-ai" class="tab-content space-y-3">
-                <div id="crossValidationCard" class="glass-card rounded-lg p-3 hidden">
-                    <h3 class="text-xs text-cyan-400 font-semibold mb-1.5 uppercase tracking-wider">交叉校验</h3>
-                    <p id="modalCrossValidation" class="text-xs text-slate-300 leading-relaxed">—</p>
-                </div>
                 <div class="glass-card rounded-lg p-3">
                     <h3 class="text-xs text-sky-400 font-semibold mb-1.5 uppercase tracking-wider">AI 看图分析</h3>
                     <p id="modalAiEval" class="text-xs text-slate-300 leading-relaxed">—</p>
+                </div>
+                <div id="consistencyCard" class="glass-card rounded-lg p-3 hidden">
+                    <h3 class="text-xs text-cyan-400 font-semibold mb-1.5 uppercase tracking-wider">三维诊断 · 技术·宏观·情绪</h3>
+                    <p id="modalConsistency" class="text-xs text-slate-300 leading-relaxed">—</p>
                 </div>
                 <div class="glass-card rounded-lg p-3">
                     <h3 class="text-xs text-sky-400 font-semibold mb-2 uppercase tracking-wider">三维打分明细</h3>
@@ -643,7 +642,7 @@ async function fetchSupabaseData(date) {
             strategy: s.strategy,
             total_score: s.total_score,
             visual_score: s.visual_score,
-            _vscore: (() => { try { const v=JSON.parse(s.visual_score||'{}'); return v.total_score!=null ? v.total_score*4 : null; } catch(e) { return null; } })(),
+            _vscore: null, // V3.10: visual_score 不再包含评分
             scoring_json: s.scoring_json,
             ai_evaluation: s.ai_reason || s.technical_commentary,
             private_sentiment: s.private_sentiment,
@@ -713,6 +712,24 @@ function switchMainTab(name) {
         }, 100);
     }
 }
+
+// ── 滑动切换 Tab ──────────────────────────────────────
+(() => {
+    const tabs = ['大盘', '主线', '选股'];
+    let startX = 0, startY = 0;
+    document.querySelector('main').addEventListener('touchstart', e => {
+        startX = e.touches[0].clientX;
+        startY = e.touches[0].clientY;
+    }, { passive: true });
+    document.querySelector('main').addEventListener('touchend', e => {
+        const dx = e.changedTouches[0].clientX - startX;
+        const dy = e.changedTouches[0].clientY - startY;
+        if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy)) return; // 阈值50px 且横向为主
+        const idx = tabs.indexOf(_currentMainTab);
+        if (dx < 0 && idx < tabs.length - 1) switchMainTab(tabs[idx + 1]);       // 左滑 → 下一个
+        else if (dx > 0 && idx > 0) switchMainTab(tabs[idx - 1]);                // 右滑 → 上一个
+    });
+})();
 
 // ── 管线信息 ────────────────────────────────────────────
 function renderPipelineInfo(data) {
@@ -868,7 +885,7 @@ function renderBreadthCharts(breadth, selectedDate) {
         const yInterval = Math.ceil(raw / mag) * mag;
         const yMax = yInterval * 4;
         return {
-        grid: { top: 15, right: 20, bottom: 25, left: 45 },
+        grid: { top: 15, right: 6, bottom: 25, left: 38 },
         xAxis: {
             type: 'category', data: dates,
             axisLine: { lineStyle: { color: '#475569' } },
@@ -1044,7 +1061,7 @@ function renderAmountChart(amountHistory, selectedDate) {
     const zoomStart = Math.max(0, Math.floor((1 - 20 / dataLen) * 100));
 
     chartAmountInstance.setOption({
-        grid: { top: 15, right: 20, bottom: 25, left: 50 },
+        grid: { top: 15, right: 6, bottom: 25, left: 42 },
         xAxis: {
             type: 'category', data: dates,
             axisLine: { lineStyle: { color: '#475569' } },
@@ -1225,13 +1242,12 @@ function toggleClusterStocks(el) {
 
 // ── 3. 底部信号池：筛选 + 表格 + 展开（AI总评+Agent D）──
 let signalFilterState = { minScore: 0 };
-let signalSortField = 'total'; // 'total' | 'vscore'
+let signalSortField = 'total';
 let _allSignals = []; // 保存原始信号数据供排序用
 
 function toggleSignalSort(field) {
     signalSortField = field;
     // 更新箭头指示
-    document.getElementById('thVscore').innerHTML = '图形' + (field === 'vscore' ? ' <span class="sort-arrow active">▼</span>' : '');
     document.getElementById('thTotal').innerHTML = '总分' + (field === 'total' ? ' <span class="sort-arrow active">▼</span>' : '');
     applySignalFilter(_allSignals);
 }
@@ -1262,9 +1278,6 @@ function applySignalFilter(signals) {
 
     // 排序
     filtered = [...filtered].sort((a, b) => {
-        if (signalSortField === 'vscore') {
-            return (b._vscore || 0) - (a._vscore || 0);
-        }
         return (b.total_score || 0) - (a.total_score || 0);
     });
 
@@ -1305,7 +1318,6 @@ function applySignalFilter(signals) {
                 <td class="px-2 sm:px-3 py-2 font-mono text-slate-400 text-[10px] sm:text-xs">${(s.ts_code || '').replace('.SZ','').replace('.SH','')}</td>
                 <td class="px-2 sm:px-3 py-2 font-medium text-slate-200 whitespace-nowrap">${s.name} ${badges.join('')}</td>
                 <td class="px-2 sm:px-3 py-2 text-right font-mono ${pctCls}">${pctSign}${(s.pct_chg || 0).toFixed(2)}%</td>
-                <td class="px-2 sm:px-3 py-2 text-center font-mono text-sm ${(s._vscore||0) >= 80 ? 'text-emerald-400' : (s._vscore||0) >= 60 ? 'text-slate-300' : 'text-slate-500'}">${s._vscore != null ? s._vscore : '-'}</td>
                 <td class="px-2 sm:px-3 py-2 text-center">
                     <div class="flex items-center gap-1.5 justify-center">
                         <span class="font-mono font-bold text-sm ${ts >= 70 ? 'text-sky-300' : ts >= 50 ? 'text-slate-300' : 'text-slate-500'}">${ts}</span>
@@ -1319,7 +1331,7 @@ function applySignalFilter(signals) {
                 <td class="px-2 sm:px-3 py-2 text-slate-400 text-[10px] sm:text-xs whitespace-nowrap">${s.industry || '—'}</td>
             </tr>
             <tr id="${detailId}" class="expand-detail">
-                <td colspan="9" class="px-3 sm:px-4 py-0">
+                <td colspan="8" class="px-3 sm:px-4 py-0">
                     <div class="py-2 sm:py-3 space-y-2 border-t border-slate-700/20">
                         ${s.private_sentiment ? `
                         <div class="bg-violet-500/5 border border-violet-500/15 rounded p-2">
@@ -1465,28 +1477,39 @@ async function openKlineModal(tsCode) {
         chgEl.textContent = '';
     }
 
-    // AI evaluation + Scoring breakdown + Trade plan + 小作文（内存数据，同步渲染）
-    // AI 看图分析：从 visual_score JSON 提取 observation + entry_analysis
+    // AI 看图分析：从 visual_score JSON 提取 observation + blind_spot_notes + entry_analysis
     const vsRaw = signal.visual_score || '{}';
     let vsObj = {};
     try { vsObj = JSON.parse(vsRaw); } catch(e) {}
     const obs = vsObj.observation || '';
+    const blind = vsObj.blind_spot_notes || '';
     const entry = vsObj.entry_analysis || '';
     const aiEvalEl = document.getElementById('modalAiEval');
     if (obs || entry) {
-        aiEvalEl.innerHTML = `<span class="text-slate-300">${obs}</span>` + (entry ? `<br><span class="text-amber-400/80 text-[11px] mt-1 inline-block">▶ ${entry}</span>` : '');
+        let html = `<span class="text-slate-300">${obs}</span>`;
+        if (blind && blind !== '无特殊发现') {
+            html += `<br><span class="text-amber-400/80 text-[11px] mt-1 inline-block">🔍 ${blind}</span>`;
+        }
+        if (entry) {
+            html += `<br><span class="text-emerald-400/80 text-[11px] mt-1 inline-block">▶ ${entry}</span>`;
+        }
+        aiEvalEl.innerHTML = html;
     } else {
         aiEvalEl.textContent = '（AI 看图暂未生成）';
     }
-    renderModalScoring(signal);
-    // 交叉校验渲染
+    // 三维一致性渲染
     let scoringRaw = {};
     try { scoringRaw = JSON.parse(signal.scoring_json || '{}'); } catch(e) {}
-    const cvText = scoringRaw.cross_validation;
-    const cvCard = document.getElementById('crossValidationCard');
-    const cvEl = document.getElementById('modalCrossValidation');
-    if (cvText && scoringRaw.scoring_engine?.version >= '3.9') {
+    renderModalScoring(signal);
+    const cvText = scoringRaw.consistency_check;
+    const cvCard = document.getElementById('consistencyCard');
+    const cvEl = document.getElementById('modalConsistency');
+    if (cvText && scoringRaw.scoring_engine?.version >= '3.10') {
         cvEl.textContent = cvText;
+        cvCard.classList.remove('hidden');
+    } else if (scoringRaw.scoring_engine?.version === '3.9' && scoringRaw.cross_validation) {
+        // 兼容 V3.9 旧数据
+        cvEl.textContent = scoringRaw.cross_validation;
         cvCard.classList.remove('hidden');
     } else {
         cvCard.classList.add('hidden');
