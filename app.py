@@ -261,9 +261,11 @@ SYSTEM_PROMPT = """你是 AlphaRadar 量化系统的 AI 投研分析师。
 【能力范围】
 你有以下数据：
   - 三维打分（技术面/宏观面/情绪面）及其加减分明细
+  - 三维诊断（技术/宏观/情绪三维内部一致性）
+  - 大盘环境摘要（多头/震荡/空头趋势 + 动量剧本 + 操作指令 + 风格方向）
   - 均线位置（MA5/10/20/60）与偏离度
   - VCP 基底结构参数与突破状态
-  - 大盘趋势、动量状态、风格方向、主线匹配
+  - AI 看图盲区补漏笔记（K线组合/缺口/背离等规则引擎未覆盖信号）
   - 飞书私域情绪（小作文提及次数与摘要）
 你没有任何以下数据：
   - 基本面数据（PE/PB/ROE/财报）
@@ -288,7 +290,7 @@ SYSTEM_PROMPT = """你是 AlphaRadar 量化系统的 AI 投研分析师。
 【禁止事项】
 - 禁止使用"庄家""主力""洗盘""诱多/诱空"等阴谋论语汇
 - 禁止在没有成交量数据时评论"放量""缩量"
-- 禁止逐句复述「AI总评」的内容。你可以引用其观点，但必须深化或从不同维度补充
+- 禁止逐句复述「三维诊断」的内容。你可以引用其观点，但必须深化或从不同维度补充
 - 禁止给出"买入/卖出"操作建议。可以讨论风险收益比和关键观察点
 - 每条回复控制在 200-350 字"""
 
@@ -346,7 +348,6 @@ def build_data_message(signal_data: Dict[str, Any]) -> str:
     engine = scoring_json.get("scoring_engine", {})
     scores = engine.get("scores", {})
     states = engine.get("engine_states", {})
-    market_ctx = scoring_json.get("market_context", {})
 
     tech_score = scores.get("tech_score", 0)
     macro_score = scores.get("macro_score", 0)
@@ -374,14 +375,13 @@ def build_data_message(signal_data: Dict[str, Any]) -> str:
     limit_warning = build_limit_warning(ts_code, is_limit_up, pct_chg)
 
     # ── 市场叙述 ──
-    climate = market_ctx.get("traffic_light", "")
-    momentum = market_ctx.get("momentum", "")
-    action = market_ctx.get("action", "")
-    market_style = market_ctx.get("market_style", "")
-    traffic_score = market_ctx.get("traffic_score", 0)
-
+    # V3.10: 从 signal_data 读大盘上下文（前端注入 allData）
+    climate = signal_data.get("market_climate", "")
+    momentum = signal_data.get("market_momentum", "")
+    action = signal_data.get("market_action", "")
+    market_style = signal_data.get("market_style", "")
     market_narrative = build_market_narrative(
-        climate, momentum, action, market_style, traffic_score
+        climate, momentum, action, market_style, 20
     )
 
     # ── 技术面加减分 ──
@@ -402,12 +402,12 @@ def build_data_message(signal_data: Dict[str, Any]) -> str:
 
     # ── 宏观分解 ──
     macro_breakdown = engine.get("macro_breakdown", [])
-    theme_name = market_ctx.get("theme_name", "") or ""
-    theme_similarity = market_ctx.get("theme_similarity", 0) or 0
-    theme_score = market_ctx.get("theme_score", 0) or 0
-    ai_concept = market_ctx.get("ai_concept", "") or ""
-    stock_style = market_ctx.get("market_style", "") or ""
-    style_score = market_ctx.get("style_score", 0) or 0
+    theme_name = signal_data.get("theme_name", "") or ""
+    theme_similarity = 0
+    theme_score = 0
+    ai_concept = engine.get("theme_concept", "") or ""
+    stock_style = market_style
+    style_score = 0
 
     # ── 情绪 ──
     sentiment_breakdown = engine.get("sentiment_breakdown", [])
@@ -423,6 +423,20 @@ def build_data_message(signal_data: Dict[str, Any]) -> str:
     # ── 三维诊断 ──
     ai_evaluation = signal_data.get("ai_reason", "") or ""
 
+    # ── AI 看图分析（V3.10: 盲区补漏笔记） ──
+    vs_raw = signal_data.get("visual_score", "{}")
+    if isinstance(vs_raw, str):
+        try: vs_obj = json.loads(vs_raw)
+        except json.JSONDecodeError: vs_obj = {}
+    else: vs_obj = vs_raw if vs_raw else {}
+    visual_obs = vs_obj.get("observation", "")
+    visual_blind = vs_obj.get("blind_spot_notes", "")
+    visual_entry = vs_obj.get("entry_analysis", "")
+
+    # ── 大盘上下文（V3.10: 前端注入，来自 allData） ──
+    market_climate = signal_data.get("market_climate", "")
+    market_action = signal_data.get("market_action", "")
+
     # ── 涨跌停状态文本 ──
     if is_limit_up:
         limit_status = "涨停"
@@ -430,6 +444,10 @@ def build_data_message(signal_data: Dict[str, Any]) -> str:
         limit_status = "大阳线"
     else:
         limit_status = "正常波动"
+
+    # ── 趋势 emoji + 标签 ──
+    climate_label_map = {"green": "多头", "yellow": "震荡", "red": "空头"}
+    climate_label = climate_label_map.get(market_climate, market_climate or "?")
 
     # ── VCP 突破状态文本 ──
     if breakout_above:
@@ -450,12 +468,6 @@ def build_data_message(signal_data: Dict[str, Any]) -> str:
     elif states.get("resonance_strength") == "weak":
         resonance_line = "共振: 弱共振 Φ=1.08"
 
-    # ── 趋势 emoji ──
-    climate_emoji_map = {"green": "🟢", "yellow": "🟡", "red": "🔴"}
-    climate_emoji = climate_emoji_map.get(climate, "⚪")
-    climate_label_map = {"green": "多头", "yellow": "震荡", "red": "空头"}
-    climate_label = climate_label_map.get(climate, "未知")
-
     # ── 追高风险标签（提取第一段 emoji+关键词） ──
     chase_risk_label = chase_risk.split(" —")[0] if "—" in chase_risk else chase_risk[:30]
 
@@ -467,7 +479,7 @@ def build_data_message(signal_data: Dict[str, Any]) -> str:
 {name}（{ts_code}）| 行业: {industry} | 策略: {strategy}
 日期: {trade_date} | 今日: {limit_status}，涨幅 {pct_chg:.2f}%，收盘 {close:.2f}{limit_warning}
 ══ 第一层：决策摘要 ══
-总分 {total_score}/100 | 追高风险 {chase_risk_label} | 大盘 {climate_emoji}{climate_label}·{action}
+总分 {total_score}/100 | 追高风险 {chase_risk_label} | 大盘 {climate_label}·{market_action}
 {resonance_line}
 ══ 第二层：三维分解 ══
 技术面 {tech_score}/100 | 宏观面 {macro_score}/100 | 情绪面 {sent_score}/100
@@ -483,6 +495,12 @@ def build_data_message(signal_data: Dict[str, Any]) -> str:
   基底上沿: {base_high_str} | 枢轴低点: {pivot_low_str}
   基底深度: {base_depth:.1f}% | 突破状态: {breakout_status}
   ATR20: {atr20:.2f}
+【三维诊断】
+  {ai_evaluation}
+【AI 看图分析】
+{visual_obs and f'  盘面: {visual_obs}' or '  (暂未生成)'}
+{visual_blind and visual_blind != '无特殊发现' and f'  盲区: {visual_blind}' or ''}
+{visual_entry and f'  介入: {visual_entry}' or ''}
 【技术面加减分】
 {tech_detail}
 【宏观面】

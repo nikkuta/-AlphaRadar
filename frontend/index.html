@@ -2081,9 +2081,16 @@ function initModalChat() {
         base_max_depth_pct: signal.base_max_depth_pct || 0,
         total_score: signal.total_score || 0,
         scoring_json: signal.scoring_json || '{}',
-        ai_evaluation: signal.ai_evaluation || '',
+        ai_reason: signal.ai_reason || '',
         private_sentiment: signal.private_sentiment || '',
         matched_essays: signal.matched_essays || '[]',
+        // V3.10: AI 看图分析 + 大盘市场上下文（AI对话需要）
+        visual_score: signal.visual_score || '{}',
+        market_climate: allData?.traffic?.traffic_climate || '',
+        market_momentum: allData?.traffic?.momentum_state || '',
+        market_action: allData?.traffic?.action_instruction || '',
+        market_style: allData?.style?.style_direction || '',
+        theme_name: allData?.theme?.clusters?.[0]?.cluster_name || '',
     };
     chatState.isStreaming = false;
 
