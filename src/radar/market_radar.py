@@ -36,13 +36,15 @@ from datetime import datetime
 # ── 路径设置 ──────────────────────────────────────────────────────────────────
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 _SRC_DIR = str(_PROJECT_ROOT / "src")
-for _p in [_SRC_DIR, str(_PROJECT_ROOT)]:
+_CONFIG_DIR = str(_PROJECT_ROOT / "config")
+for _p in [_SRC_DIR, _CONFIG_DIR, str(_PROJECT_ROOT)]:
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
 import pandas as pd
 from core.db import get_connection, upsert_market_macro_daily
 from core.data_fetcher import get_index_data, INDEX_CACHE_DIR, pro, TUSHARE_API_SLEEP
+from config.settings import LOCAL_DATA_START_DATE
 
 # 默认交易日期
 if len(sys.argv) > 1 and len(sys.argv[1]) == 8 and sys.argv[1].isdigit():
@@ -72,7 +74,7 @@ def analyze_index_ma(index_code: str = "000985.CSI") -> dict:
     cache_file = INDEX_CACHE_DIR / f"{index_code}.csv"
     if not cache_file.exists():
         print(f"[RADAR] 警告: {index_code} 缓存不存在, 尝试拉取...")
-        df = get_index_data(index_code, "20220101", TRADE_DATE)
+        df = get_index_data(index_code, LOCAL_DATA_START_DATE, TRADE_DATE)
     else:
         df = pd.read_csv(cache_file, dtype={"trade_date": str})
         df = df[df["trade_date"] <= TRADE_DATE]

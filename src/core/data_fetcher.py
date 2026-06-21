@@ -154,8 +154,9 @@ def get_daily_data(
         # 缓存未覆盖 end_date → 增量拉取缺失日期
         if cache_max < end_date:
             try:
-                new_df = pro.daily(
+                new_df = ts.pro_bar(
                     ts_code=ts_code,
+                    adj='qfq',
                     start_date=(pd.to_datetime(cache_max) + pd.Timedelta(days=1)).strftime("%Y%m%d"),
                     end_date=end_date,
                 )
@@ -210,9 +211,9 @@ def get_daily_data(
 
     # ── Step 2: 缓存未命中，调用 Tushare API ──────────────────────────────────
     try:
-        df = pro.daily(ts_code=ts_code, start_date=start_date, end_date=end_date)
+        df = ts.pro_bar(ts_code=ts_code, adj='qfq', start_date=start_date, end_date=end_date)
     except Exception as e:
-        print(f"[ERROR] daily({ts_code}) API 调用失败：{e}")
+        print(f"[ERROR] pro_bar({ts_code}) API 调用失败：{e}")
         return pd.DataFrame()
 
     if df is None or df.empty:

@@ -540,18 +540,23 @@ python src/crawlers/feishu_adapter.py --clear-cache    # 清除当日缓存后�
 
 ## 八、数据源与缓存
 
-### 8.1 Tushare 日线数据
+### 8.1 Tushare 日线数据（前复权）
 **文件**: `src/core/data_fetcher.py`
 
 **接口**:
-- `daily`: 日线行情（2000积分，200次/分钟）
+- `pro_bar(adj='qfq')`: 日线行情（前复权）
 - `stock_basic`: 股票列表（限流1次/小时）
 - `index_daily`: 指数日线
 
+**复权策略**:
+- 统一使用 Tushare `ts.pro_bar(adj='qfq')` 获取前复权 OHLC，消除分红/送股/拆股造成的 K 线缺口
+- `src/engine/indicators.py` 不再做本地二次复权，直接使用 `df["close"]`
+
 **缓存策略**:
 - 日线数据缓存至 `cache/daily/{ts_code}.csv`
-- 17:00 后强制重跑（数据更新）
+- 本地数据保留起始日：`config/settings.py` 中 `LOCAL_DATA_START_DATE = "20240501"`
 - 增量更新：只拉取缺失日期
+- 假数据拦截：连续交易日 OHLC 完全相同时丢弃（防止 Tushare 非交易日返回前一日副本）
 
 ### 8.2 新闻数据
 **文件**: `src/crawlers/feishu_adapter.py` — 飞书私域小作文拉取（替代已废弃的知识星球爬虫）。
@@ -577,7 +582,9 @@ python src/crawlers/feishu_adapter.py --clear-cache    # 清除当日缓存后�
 
 **V3.0 新增表**: `daily_indicators`, `rs_daily`（全市场逐日时序数据，前端图表数据源）
 
-> ✅ 历史数据已通过回填脚本补充完毕：SQLite 658K+ 行，Supabase 558K+ 行。前端 K 线图、宽度趋势图均从 Supabase 实时查询，无 Mock 降级。
+> ✅ 历史数据已通过回填脚本补充完毕：SQLite 约 277 万行（2024-05-01 起），Supabase 约 272 万行（最近 250 个交易日）。前端 K 线图、宽度趋势图均从 Supabase 实时查询，无 Mock 降级。
+>
+> **数据保留策略**：本地 SQLite 与 CSV 缓存保留 2024-05-01 之后数据；Supabase Free Plan 限制下，`daily_indicators` / `rs_daily` 只同步最近 250 个交易日，小表（signals / market_breadth 等）全量同步。
 
 **V3.0 新增字段**:
 
@@ -593,6 +600,10 @@ python src/crawlers/feishu_adapter.py --clear-cache    # 清除当日缓存后�
 - 本地 SQLite → Supabase PostgreSQL 同步
 - MD5 强去重
 - 增量同步（只传新增数据）
+- 🆕 2024-06 改造：
+  - `daily_indicators` / `rs_daily` 大表仅同步最近 250 个交易日（控制 Supabase Free Plan 500MB 空间）
+  - 增加指数退避重试，自动处理 `PGRST002` 等瞬断错误
+  - 已迁移到新的 Supabase Project，前端 `frontend/index.html` 同步更新
 - 🆕 V3.9+ 修复：`_LEGACY_DROP` 不再丢弃 `market_macro_daily` 的 `total_amount` / `amount_ratio` 列（需先 ALTER TABLE 加列）
 
 **用法**:
@@ -630,6 +641,15 @@ python scripts/sync_to_supabase.py --check      # 检查差异
 > > ⚠️ **重要**：scan 每次只写**当天**一行/股到 `daily_indicators` / `rs_daily`。新环境首次 scan 后这两个表只有 1 天数据，需执行回填脚本补充历史。
 >
 > 🆕 **V3.0+ 自动回溯**：`scan_market.py` 内置 `market_breadth` 缺口检测。若上次记录日期与本次 END_DATE 之间有交易日缺失，自动从 CSV 缓存补算缺失日期的宽度数据（零 API 调用），确保前端趋势图连续性。
+
+**分批扫描**（全量重建场景）：
+```bash
+python scripts/scan_market.py 20260610 --offset=0 --scan-limit=300    # 第 1 批
+python scripts/scan_market.py 20260610 --offset=300 --scan-limit=300  # 第 2 批
+# ...
+```
+- 分批模式下自动跳过 snapshot、market_breadth、指数摘要等非必需步骤，降低内存与 API 压力
+- 全部批次完成后，再跑一次无 `--scan-limit` 的全量 scan 生成 market_breadth / index_summary / snapshot
 
 **用法**:
 ```bash

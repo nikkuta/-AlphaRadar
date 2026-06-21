@@ -25,11 +25,15 @@ from datetime import datetime
 from pathlib import Path
 from collections import Counter
 
-# ── 将 src/ 加入模块搜索路径 ────────────────────────────────────────────────────
+# ── 将项目根目录和 src/ 加入模块搜索路径 ───────────────────────────────────────
+_PROJECT_ROOT = str(Path(__file__).resolve().parent.parent)
 _SRC_DIR = str(Path(__file__).resolve().parent.parent / "src")
+if _PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, _PROJECT_ROOT)
 if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
 
+from config.settings import LOCAL_DATA_START_DATE  # noqa: E402
 from core.data_fetcher import get_stock_basic, get_daily_data, fetch_all_indices, get_index_data  # noqa: E402
 from engine.strategies import MomentumCoarseFilter  # noqa: E402
 from engine.indicators import compute_indicators, compute_market_breadth, calculate_original_rs  # noqa: E402
@@ -39,7 +43,8 @@ from core.data_fetcher import INDEX_LIST as _INDEX_NAMES  # noqa: E402
 
 # ── 扫描参数 ────────────────────────────────────────────────────────────────────
 SCAN_LIMIT = 0           # 0 = 全量扫描，>0 则只扫前 N 只（调试用）
-START_DATE = "20220101"  # 拉取 K 线起始日期
+OFFSET = 0               # 配合 SCAN_LIMIT 使用，跳过前 OFFSET 只
+START_DATE = LOCAL_DATA_START_DATE  # 拉取 K 线起始日期
 
 # 快照文件路径 (供 theme_radar 读取)
 SNAPSHOT_FILE = Path(__file__).resolve().parent.parent / "cache" / "snapshot_today.csv"
@@ -52,6 +57,8 @@ _date_arg = None
 for _a in sys.argv[1:]:
     if _a.startswith("--scan-limit="):
         SCAN_LIMIT = int(_a.split("=")[1])
+    elif _a.startswith("--offset="):
+        OFFSET = int(_a.split("=")[1])
     elif not _a.startswith("--") and len(_a) == 8 and _a.isdigit():
         _date_arg = _a
 
@@ -94,9 +101,12 @@ def main():
     stock_industry = dict(zip(df_stocks["ts_code"], df_stocks["industry"].fillna("未知")))
     stock_name = dict(zip(df_stocks["ts_code"], df_stocks["name"].fillna("")))
 
-    scan_list = df_stocks if SCAN_LIMIT <= 0 else df_stocks.head(SCAN_LIMIT)
+    if SCAN_LIMIT > 0:
+        scan_list = df_stocks.iloc[OFFSET:OFFSET + SCAN_LIMIT]
+    else:
+        scan_list = df_stocks
     total = len(scan_list)
-    print(f"[INFO] 本次扫描 {total} 只股票\n")
+    print(f"[INFO] 本次扫描 {total} 只股票 (offset={OFFSET}, limit={SCAN_LIMIT})\n")
 
     # ── 提前拉取上证指数（用于通达信 RS 指标计算） ───────────────────────────
     print("[INDEX] 拉取上证指数 (000001.SH) 用于 RS 计算...")
@@ -250,7 +260,9 @@ def main():
                 )
 
     # ── 保存 TOP100 成交额快照 (供 theme_radar 读取) ────────────────────
-    if all_stock_data:
+    # 分批重建时跳过：避免覆盖正确值，等全量扫描最后统一生成
+    snap_df = None
+    if SCAN_LIMIT <= 0 and all_stock_data:
         snapshot_rows = []
         stale_count = 0
         for ts_code, df in all_stock_data:
@@ -281,33 +293,34 @@ def main():
     print("\n[DB] 正在写入 SQLite...")
     conn = get_connection()
     try:
-        # 3a: 市场温度计（含自动缺口回溯）
-        print("[DB] 计算市场温度计 + 宽度指标...")
+        # 3a: 市场温度计（含自动缺口回溯）—— 全量扫描时计算
+        if SCAN_LIMIT <= 0:
+            print("[DB] 计算市场温度计 + 宽度指标...")
 
-        # ── 自动回溯：检测 market_breadth 缺口的交易日并补算 ──
-        cursor = conn.execute("SELECT MAX(date) FROM market_breadth")
-        last_breadth_date = cursor.fetchone()[0]
-        if last_breadth_date and last_breadth_date < END_DATE:
-            # 用上证指数交易日作为样本（指数每日都有数据，比单只股票更稳健）
-            if not sh_index_df.empty:
-                sample_dates = sorted(set(sh_index_df["trade_date"].astype(str).tolist()))
-            else:
-                # 退守: 多只股票取并集（至少前 20 只），避免单只股票 CSV 缺失导致漏补
-                _union = set()
-                for _ts, _df in all_stock_data[:20]:
-                    _union.update(_df["trade_date"].astype(str).tolist())
-                sample_dates = sorted(_union)
-            missing_dates = [d for d in sample_dates if last_breadth_date < d <= END_DATE]
-            if missing_dates:
-                print(f"  [AUTO-FILL] 检测到 {len(missing_dates)} 个缺口: {missing_dates[0]} ~ {missing_dates[-1]}")
-                for fd in missing_dates:
-                    bd = compute_market_breadth(all_stock_data, fd)
-                    upsert_market_breadth(conn, bd)
-                print(f"  [AUTO-FILL] 已补算 {len(missing_dates)} 天")
+            # ── 自动回溯：检测 market_breadth 缺口的交易日并补算 ──
+            cursor = conn.execute("SELECT MAX(date) FROM market_breadth")
+            last_breadth_date = cursor.fetchone()[0]
+            if last_breadth_date and last_breadth_date < END_DATE:
+                # 用上证指数交易日作为样本（指数每日都有数据，比单只股票更稳健）
+                if not sh_index_df.empty:
+                    sample_dates = sorted(set(sh_index_df["trade_date"].astype(str).tolist()))
+                else:
+                    # 退守: 多只股票取并集（至少前 20 只），避免单只股票 CSV 缺失导致漏补
+                    _union = set()
+                    for _ts, _df in all_stock_data[:20]:
+                        _union.update(_df["trade_date"].astype(str).tolist())
+                    sample_dates = sorted(_union)
+                missing_dates = [d for d in sample_dates if last_breadth_date < d <= END_DATE]
+                if missing_dates:
+                    print(f"  [AUTO-FILL] 检测到 {len(missing_dates)} 个缺口: {missing_dates[0]} ~ {missing_dates[-1]}")
+                    for fd in missing_dates:
+                        bd = compute_market_breadth(all_stock_data, fd)
+                        upsert_market_breadth(conn, bd)
+                    print(f"  [AUTO-FILL] 已补算 {len(missing_dates)} 天")
 
-        breadth = compute_market_breadth(all_stock_data, END_DATE)
-        upsert_market_breadth(conn, breadth)
-        print(f"  width_50={breadth['width_50']}% | count_250y={breadth['count_250y']}")
+            breadth = compute_market_breadth(all_stock_data, END_DATE)
+            upsert_market_breadth(conn, breadth)
+            print(f"  width_50={breadth['width_50']}% | count_250y={breadth['count_250y']}")
 
         # 3b: 全市场每日指标 (daily_indicators + rs_daily) — 已在第一遍循环中计算
         upsert_daily_indicators(conn, daily_rows)
@@ -319,31 +332,32 @@ def main():
         print(f"[DB] 写入 {len(signal_rows)} 条信号记录...")
         upsert_signals(conn, signal_rows)
 
-        # 3c: 指数摘要
-        print("[DB] 拉取核心指数...")
-        index_data = fetch_all_indices(START_DATE, END_DATE)
-        index_rows = []
-        for ts_code, idf in index_data.items():
-            if idf.empty:
-                continue
-            ind = compute_indicators(idf)
-            if ind is None:
-                continue
-            ind["date"] = END_DATE
-            ind["ts_code"] = ts_code
-            ind["name"] = _INDEX_NAMES.get(ts_code, ts_code)
-            index_rows.append(ind)
-            pct = ind.get("pct_chg", 0)
-            print(f"  {ind['name']}: {ind.get('close', 0):.2f} ({pct:+.2f}%)")
-        if index_rows:
-            upsert_index_summary(conn, index_rows)
-            print(f"  {len(index_rows)} 条指数摘要已写入")
+        # 3c: 指数摘要 —— 全量扫描时拉取
+        if SCAN_LIMIT <= 0:
+            print("[DB] 拉取核心指数...")
+            index_data = fetch_all_indices(START_DATE, END_DATE)
+            index_rows = []
+            for ts_code, idf in index_data.items():
+                if idf.empty:
+                    continue
+                ind = compute_indicators(idf)
+                if ind is None:
+                    continue
+                ind["date"] = END_DATE
+                ind["ts_code"] = ts_code
+                ind["name"] = _INDEX_NAMES.get(ts_code, ts_code)
+                index_rows.append(ind)
+                pct = ind.get("pct_chg", 0)
+                print(f"  {ind['name']}: {ind.get('close', 0):.2f} ({pct:+.2f}%)")
+            if index_rows:
+                upsert_index_summary(conn, index_rows)
+                print(f"  {len(index_rows)} 条指数摘要已写入")
 
-        # 3e: 打印关键指数摘要
-        _KEY_INDICES = {"000985.CSI": "中证全指", "399303.SZ": "国证2000", "931643.CSI": "科创创业50"}
-        for row in index_rows:
-            if row["ts_code"] in _KEY_INDICES:
-                print(f"  ★ {row['name']}: {row.get('close', 0):.2f} | MA60={row.get('ma60', 'N/A')}")
+            # 3e: 打印关键指数摘要
+            _KEY_INDICES = {"000985.CSI": "中证全指", "399303.SZ": "国证2000", "931643.CSI": "科创创业50"}
+            for row in index_rows:
+                if row["ts_code"] in _KEY_INDICES:
+                    print(f"  ★ {row['name']}: {row.get('close', 0):.2f} | MA60={row.get('ma60', 'N/A')}")
 
         conn.commit()
         print("[DB] SQLite 写入完成。")
@@ -355,7 +369,7 @@ def main():
     # 如果在 DB commit 之前写入，scan 崩溃后 snapshot 已更新但 DB 未更新，
     # 下游 theme_radar 会读到不一致的数据。
     # 放在 DB commit 之后确保 snapshot 和 DB 始终一致。
-    if all_stock_data:
+    if SCAN_LIMIT <= 0 and snap_df is not None:
         snap_df.to_csv(SNAPSHOT_FILE, index=False, encoding="utf-8-sig")
         stale_in_top = snap_df["is_stale"].sum()
         print(f"[SNAP] TOP100 快照已保存: {SNAPSHOT_FILE} ({snap_df['amount'].iloc[-1]:.0f} 千元门槛)")

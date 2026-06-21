@@ -17,6 +17,7 @@ AlphaRadar V1 — Supabase 数据同步脚本
 
 import sys
 import time
+import random
 import sqlite3
 from pathlib import Path
 from datetime import datetime
@@ -43,6 +44,15 @@ TABLES = OVERWRITE_TABLES + UPSERT_TABLES
 
 # 批量写入大小（Supabase 单次请求上限约 1000 行）
 BATCH_SIZE = 500
+
+# 重试配置（用于 PGRST002 等 schema cache / 瞬断错误）
+MAX_RETRIES = 5
+BASE_RETRY_DELAY = 1.0  # 秒
+MAX_RETRY_DELAY = 30.0  # 秒
+BATCH_INTERVAL = 0.3    # 批次间休息秒数（0.3s 为 Free Plan 安全间隔）
+
+# 大表空间控制：只同步最近 N 个交易日（前端 K 线查询 LIMIT 250，约 1 年）
+RECENT_TRADING_DAYS = 250
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -72,6 +82,38 @@ def get_supabase_client():
         return None
 
 
+def _is_retryable_error(e: Exception) -> bool:
+    """判断异常是否值得重试（schema cache / 连接 / 服务端过载）。"""
+    msg = str(e).lower()
+    retry_codes = [
+        "pgrst002",      # Could not query the database for the schema cache
+        "timeout",
+        "connection",
+        "server disconnected",
+        "502", "503", "504",
+    ]
+    return any(code in msg for code in retry_codes)
+
+
+def call_with_retry(callable_fn, label: str = ""):
+    """带指数退避 + 抖动的重试包装器。"""
+    for attempt in range(1, MAX_RETRIES + 1):
+        try:
+            return callable_fn()
+        except Exception as e:
+            if not _is_retryable_error(e):
+                raise
+            if attempt == MAX_RETRIES:
+                raise
+            delay = min(BASE_RETRY_DELAY * (2 ** (attempt - 1)), MAX_RETRY_DELAY)
+            delay = delay * (0.8 + random.random() * 0.4)  # jitter 0.8~1.2x
+            if label:
+                print(f"    [RETRY {attempt}/{MAX_RETRIES}] {label} 失败，{delay:.1f}s 后重试: {e}")
+            else:
+                print(f"    [RETRY {attempt}/{MAX_RETRIES}] {delay:.1f}s 后重试: {e}")
+            time.sleep(delay)
+
+
 # ═══════════════════════════════════════════════════════════════════════════════
 #  数据读取与同步
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -92,15 +134,32 @@ def read_table(table_name: str, date: str = None) -> pd.DataFrame:
     return df
 
 
+def filter_recent_trading_days(df: pd.DataFrame, n_days: int) -> pd.DataFrame:
+    """只保留 df 中最近 N 个交易日的数据（按全局唯一 date 排序）。
+
+    用于 daily_indicators / rs_daily 等大表，避免 Supabase Free Plan 空间爆掉。
+    """
+    if df.empty or "date" not in df.columns:
+        return df
+    unique_dates = df["date"].dropna().unique()
+    if len(unique_dates) <= n_days:
+        return df
+    recent_dates = sorted(unique_dates, reverse=True)[:n_days]
+    return df[df["date"].isin(recent_dates)].copy()
+
+
 def delete_by_dates(client, table_name: str, dates: set):
     """先删除 Supabase 中指定日期的所有行，为全量覆盖做准备。"""
     if not dates:
         return
     for d in sorted(dates):
         try:
-            client.table(table_name).delete().eq("date", d).execute()
+            call_with_retry(
+                lambda: client.table(table_name).delete().eq("date", d).execute(),
+                label=f"清理 {table_name} date={d}"
+            )
         except Exception as e:
-            print(f"  [WARN] 清理 {table_name} date={d} 失败: {e}")
+            print(f"  [WARN] 清理 {table_name} date={d} 最终失败: {e}")
 
 
 def sync_table(client, table_name: str, df: pd.DataFrame, mode: str = "upsert") -> dict:
@@ -160,11 +219,17 @@ def sync_table(client, table_name: str, df: pd.DataFrame, mode: str = "upsert") 
         batch_num = i // BATCH_SIZE + 1
         total_batches = (total + BATCH_SIZE - 1) // BATCH_SIZE
 
+        def _upsert_batch():
+            return client.table(table_name).upsert(batch, on_conflict=None).execute()
+
+        def _insert_batch():
+            return client.table(table_name).insert(batch).execute()
+
         try:
             if use_upsert:
-                client.table(table_name).upsert(batch, on_conflict=None).execute()
+                call_with_retry(_upsert_batch, label=f"{table_name} upsert [{batch_num}/{total_batches}]")
             else:
-                client.table(table_name).insert(batch).execute()
+                call_with_retry(_insert_batch, label=f"{table_name} insert [{batch_num}/{total_batches}]")
             success += len(batch)
             print(f"  [{batch_num}/{total_batches}] {len(batch)} 行 OK")
         except Exception as e:
@@ -173,19 +238,25 @@ def sync_table(client, table_name: str, df: pd.DataFrame, mode: str = "upsert") 
             # 单行重试（定位问题行）
             if len(batch) > 1:
                 for j, row in enumerate(batch):
+                    def _upsert_row():
+                        return client.table(table_name).upsert(row).execute()
+
+                    def _insert_row():
+                        return client.table(table_name).insert(row).execute()
+
                     try:
                         if use_upsert:
-                            client.table(table_name).upsert(row).execute()
+                            call_with_retry(_upsert_row, label=f"{table_name} 行 {i+j+1}")
                         else:
-                            client.table(table_name).insert(row).execute()
+                            call_with_retry(_insert_row, label=f"{table_name} 行 {i+j+1}")
                         success += 1
                         failed -= 1
                     except Exception as row_e:
-                        print(f"    行 {i+j+1} 失败: {row_e}")
+                        print(f"    行 {i+j+1} 最终失败: {row_e}")
 
-        # 限流保护
+        # 限流保护：减慢节奏，降低 Supabase schema cache 压力
         if i + BATCH_SIZE < total:
-            time.sleep(0.3)
+            time.sleep(BATCH_INTERVAL)
 
     return {"success": success, "failed": failed}
 
@@ -260,6 +331,10 @@ def sync_all(date: str = None, table_filter: str = None):
             continue
 
         df = read_table(table_name, date)
+
+        # 大表全量同步时，只保留最近 N 个交易日，控制 Supabase 空间
+        if table_name in UPSERT_TABLES and date is None:
+            df = filter_recent_trading_days(df, RECENT_TRADING_DAYS)
 
         if df.empty:
             print(f"  无数据可同步\n")

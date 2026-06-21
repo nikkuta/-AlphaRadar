@@ -207,7 +207,7 @@ def compute_market_breadth(df_list: list, date: str) -> dict:
     advance = 0
     decline = 0
 
-    # 宽度指标（后复权 + 向量化）
+    # 宽度指标（前复权 + 向量化）
     width_50_count = 0
     count_250y = 0
 
@@ -230,20 +230,8 @@ def compute_market_breadth(df_list: list, date: str) -> dict:
         elif pct < 0:
             decline += 1
 
-        # ── 后复权宽度指标（pre_close 推算法）──
-        close_series = df["close"]
-        use_adj = len(close_series) >= 50 and "pre_close" in df.columns
-        if use_adj:
-            prev_close = close_series.shift(1)
-            ratio = df["pre_close"] / prev_close
-            ex_event = (ratio - 1.0).abs() > 0.005
-            adj_event = ratio.where(ex_event, 1.0)
-            adj_cum = adj_event.cumprod()
-            priced = close_series * adj_cum
-        else:
-            # 兜底：无 pre_close 时用原始收盘价
-            print(f"[WARNING] {ts_code} pre_close 列缺失，宽度计算降级使用原始价格，除权日数据可能失真")
-            priced = close_series
+        # ── 宽度指标（数据源已切换为前复权，直接使用 close）──
+        priced = df["close"]
 
         # width_50: 收盘 > SMA50 (= above_ma50)
         if len(priced) >= 50:

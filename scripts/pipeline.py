@@ -43,7 +43,7 @@ if _CONFIG_DIR not in sys.path:
 if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
 
-from settings import TUSHARE_TOKEN  # noqa: E402
+from settings import TUSHARE_TOKEN, LOCAL_DATA_START_DATE  # noqa: E402
 
 # ── 缺口回填起点 ─────────────────────────────────────────────────────────────
 ANCHOR_DATE = "20260610"  # 数据完整性锚点：只补 0610 之后的数据
@@ -160,10 +160,10 @@ def _backfill_pending_indicators(target_date: str):
 
             # 拉取上证指数用于 RS 计算
             from core.data_fetcher import get_index_data
-            sh_idx = get_index_data("000001.SH", "20220101", pending_date)
+            sh_idx = get_index_data("000001.SH", LOCAL_DATA_START_DATE, pending_date)
 
             for ts_code in stocks:
-                df = get_daily_data(ts_code, "20220101", pending_date)
+                df = get_daily_data(ts_code, LOCAL_DATA_START_DATE, pending_date)
                 if df.empty or df.iloc[-1]["trade_date"] != pending_date:
                     still_pending.append(ts_code)
                     continue

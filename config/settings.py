@@ -91,6 +91,10 @@ QWEN_VL_MODEL: str = os.getenv("QWEN_VL_MODEL", "qwen3.7-plus").strip()
 SUPABASE_URL: str = os.getenv("SUPABASE_URL", "").strip()
 SUPABASE_KEY: str = os.getenv("SUPABASE_KEY", "").strip()
 
+# 本地数据保留起始日期（影响 cache、SQLite、指标计算窗口）
+# 2024-05-01 起保留，覆盖 2024-09-24 大行情及之后走势
+LOCAL_DATA_START_DATE: str = "20240501"
+
 # ── 路径配置 ────────────────────────────────────────────────────────────────────
 
 # 项目根目录
