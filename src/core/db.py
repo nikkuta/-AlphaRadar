@@ -90,6 +90,11 @@ CREATE TABLE IF NOT EXISTS signals (
     -- V3.0 三维打分
     scoring_json            TEXT DEFAULT '{}',
     total_score             REAL DEFAULT 0,
+    -- V3.11 T+10 MA10 动量追踪
+    tracker_status          TEXT DEFAULT NULL,
+    tracker_days            INTEGER DEFAULT 0,
+    tracker_alert           TEXT DEFAULT NULL,
+    tracker_warning         TEXT DEFAULT NULL,
     PRIMARY KEY (date, ts_code)
 );
 """
@@ -262,6 +267,11 @@ def init_db():
             ("rs_strength", "0"),
             # V3.8+ AI 视觉图形评分
             ("visual_score", "'{}'"),
+            # V3.11 T+10 MA10 动量追踪
+            ("tracker_status", "NULL"),
+            ("tracker_days", "0"),
+            ("tracker_alert", "NULL"),
+            ("tracker_warning", "NULL"),
         ]:
             if col not in cols_signals:
                 conn.execute(f"ALTER TABLE signals ADD COLUMN {col} DEFAULT {default}")

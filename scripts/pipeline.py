@@ -9,6 +9,8 @@ AlphaRadar V1 — 全自动管线 (Pipeline)
   Step 3/7: market_radar.py        (大盘趋势 — V3.0 新接入)
   Step 4/7: theme_radar.py         (主线雷达 TOP100+AI聚类 — V3.0 新接入)
   Step 5/7: scoring_engine.py      (V3.0 三维融合打分 — 替代旧 master_agent)
+  Step 5b/7: visual_scorer.py      (AI 视觉图形评分)
+  Step 5c/7: tracker_engine.py     (V3.11 T+10 MA10 动量守恒追踪)
   Step 6/7: sync_to_supabase.py    (Supabase 数据同步)
   Step 7/7: app.py                 (启动对话代理 FastAPI 服务，默认跳过—ECS 已接管；用 --start-chat 启用)
 
@@ -18,6 +20,8 @@ AlphaRadar V1 — 全自动管线 (Pipeline)
     python pipeline.py --skip-radar              # 跳过趋势判定
     python pipeline.py --skip-theme              # 跳过主线雷达
     python pipeline.py --skip-scoring            # 跳过打分（兼容 --skip-master）
+    python pipeline.py --skip-visual             # 跳过 AI 视觉评分
+    python pipeline.py --skip-tracker            # 跳过 T+10 MA10 动量追踪
     python pipeline.py --skip-sync               # 跳过 Supabase 同步
     python pipeline.py --start-chat               # 本地启动对话代理（ECS 已接管，通常无需此步）
     python pipeline.py --scan-limit 100          # 调试: 只扫前100只
@@ -107,6 +111,8 @@ def _fill_pipeline_gaps(target_date: str, **skip_flags):
             skip_radar=skip_flags.get("skip_radar", False),
             skip_theme=skip_flags.get("skip_theme", False),
             skip_scoring=skip_flags.get("skip_scoring", False),
+            skip_visual=skip_flags.get("skip_visual", False),
+            skip_tracker=skip_flags.get("skip_tracker", False),
             skip_sync=skip_flags.get("skip_sync", False),
             _is_gap_fill=True,
         )
@@ -474,6 +480,7 @@ def run_pipeline(
     skip_theme: bool = False,
     skip_scoring: bool = False,
     skip_visual: bool = False,
+    skip_tracker: bool = False,
     skip_sync: bool = False,
     scan_limit: int = 0,
     since_hours: int = None,
@@ -491,6 +498,8 @@ def run_pipeline(
             skip_radar=skip_radar,
             skip_theme=skip_theme,
             skip_scoring=skip_scoring,
+            skip_visual=skip_visual,
+            skip_tracker=skip_tracker,
             skip_sync=skip_sync,
         )
 
@@ -510,7 +519,7 @@ def run_pipeline(
     print(f"\n{'#'*60}")
     print(f"#  AlphaRadar V1 — 盘后全自动管线")
     print(f"#  日期: {date}")
-    print(f"#  选项: skip_feishu={skip_feishu} skip_radar={skip_radar} skip_theme={skip_theme} skip_scoring={skip_scoring} skip_sync={skip_sync}")
+    print(f"#  选项: skip_feishu={skip_feishu} skip_radar={skip_radar} skip_theme={skip_theme} skip_scoring={skip_scoring} skip_visual={skip_visual} skip_tracker={skip_tracker} skip_sync={skip_sync}")
     if scan_limit > 0:
         print(f"#  调试: scan_limit={scan_limit}")
     print(f"{'#'*60}")
@@ -548,7 +557,7 @@ def run_pipeline(
     # ── scan 失败阻断检查：以下所有步骤依赖 scan 产出 ──────────────────────
     if not scan_ok:
         _ABORT_MSG = "Aborted: scan failed"
-        for blocked_step in ["radar", "theme", "scoring", "visual", "sync"]:
+        for blocked_step in ["radar", "theme", "scoring", "visual", "tracker", "sync"]:
             results[blocked_step] = {
                 "success": False, "duration": 0, "message": _ABORT_MSG
             }
@@ -556,6 +565,7 @@ def run_pipeline(
         print(f"[BLOCKED] Step 4/7: 主线雷达 — scan 失败，阻断")
         print(f"[BLOCKED] Step 5/7: 三维打分 — scan 失败，阻断")
         print(f"[BLOCKED] Step 5b/7: 视觉评分 — scan 失败，阻断")
+        print(f"[BLOCKED] Step 5c/7: MA10 动量追踪 — scan 失败，阻断")
         print(f"[BLOCKED] Step 6/7: Supabase 同步 — scan 失败，阻断")
     else:
         # ── Step 3: 大盘趋势 ──────────────────────────────────────────────────
@@ -590,6 +600,14 @@ def run_pipeline(
         else:
             visual_cmd = [sys.executable, "scripts/visual_scorer.py", date]
             results["visual"] = _run_step("Step 5b/7: AI 视觉图形评分", visual_cmd, timeout=1800)
+
+        # ── Step 5c: T+10 MA10 动量守恒追踪 🆕 ───────────────────────────────────
+        if skip_tracker:
+            print(f"\n[SKIP] Step 5c/7: MA10 动量追踪 (--skip-tracker)")
+            results["tracker"] = {"success": True, "duration": 0, "message": "Skipped"}
+        else:
+            tracker_cmd = [sys.executable, "scripts/tracker_engine.py", date]
+            results["tracker"] = _run_step("Step 5c/7: T+10 MA10 动量守恒追踪", tracker_cmd, timeout=600)
 
         # ── Step 6: Supabase 同步 ──────────────────────────────────────────────
         if skip_sync:
@@ -660,6 +678,7 @@ if __name__ == "__main__":
     skip_theme = "--skip-theme" in args
     skip_scoring = "--skip-scoring" in args or "--skip-master" in args
     skip_visual = "--skip-visual" in args
+    skip_tracker = "--skip-tracker" in args
     skip_sync = "--skip-sync" in args
     skip_chat = "--start-chat" not in args  # 默认跳过，ECS 已接管；显式 --start-chat 才启动本地服务
     # 兼容旧参数 --skip-chat（效果同默认）
@@ -695,6 +714,7 @@ if __name__ == "__main__":
         skip_theme=skip_theme,
         skip_scoring=skip_scoring,
         skip_visual=skip_visual,
+        skip_tracker=skip_tracker,
         skip_sync=skip_sync,
         skip_chat=skip_chat,
         scan_limit=scan_limit,
