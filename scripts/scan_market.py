@@ -67,6 +67,34 @@ if _date_arg:
 else:
     END_DATE = datetime.now().strftime("%Y%m%d")
 
+# ── 市值过滤 ────────────────────────────────────────────────────────────────
+# Tushare daily_basic.total_mv 单位为万元，100亿 = 1,000,000 万元
+MIN_MARKET_CAP = 1_000_000  # 万元
+
+def _fetch_large_cap_set(date: str) -> set | None:
+    """从 Tushare daily_basic 拉取当日市值 >= 100亿 的股票集合。
+
+    Returns:
+        set of ts_code — 满足市值门槛的股票代码集合
+        None — API 调用失败，调用方应跳过过滤（全线放行）
+    """
+    try:
+        import tushare as ts
+        from config.settings import TUSHARE_TOKEN
+        ts.set_token(TUSHARE_TOKEN)
+        pro = ts.pro_api()
+        df = pro.daily_basic(trade_date=date, fields='ts_code,total_mv')
+        if df is None or df.empty:
+            print("[CAP-FILTER] daily_basic 返回空数据，跳过市值过滤")
+            return None
+        large = df[df['total_mv'] >= MIN_MARKET_CAP]['ts_code'].tolist()
+        print(f"[CAP-FILTER] 全市场: {len(df)} 只,  >=100亿: {len(large)} 只  "
+              f"(过滤 {len(df) - len(large)} 只小盘股)")
+        return set(large)
+    except Exception as e:
+        print(f"[CAP-FILTER] daily_basic API 失败: {e}，跳过市值过滤（全线放行）")
+        return None
+
 
 def main():
     # ── 交易日校验（周末 + 节假日）- 确保不写入非交易日假数据 ──
@@ -117,13 +145,17 @@ def main():
     else:
         print(f"  [WARN] 上证指数数据为空，RS 指标将跳过\n")
 
+    # ── 市值过滤：拉取当日市值 >= 100亿 的股票集合 ─────────────────────────
+    large_cap_set = _fetch_large_cap_set(END_DATE)
+
     # ── 统计容器 ──────────────────────────────────────────────────────────────
     vcp_hits = []
     breakout_hits = []
     layer_fail_count = Counter()
     no_data_count = 0
     scanned_count = 0
-    pending_stocks = []     # 当日无数据的股票, 记录到 cache/pending/ 供次日回填
+    cap_filtered = 0         # 🆕 市值过滤跳过的小盘股
+    pending_stocks = []       # 当日无数据的股票, 记录到 cache/pending/ 供次日回填
 
     # 收集全量数据用于温度计/板块计算
     all_stock_data = []       # list of (ts_code, df) — 所有有效股票
@@ -218,7 +250,10 @@ def main():
                                 "rs": round(float(row["rs"]), 2),
                             })
 
-        # 喂入策略引擎
+        # 喂入策略引擎（仅 >=100亿 大盘股）
+        if large_cap_set is not None and ts_code not in large_cap_set:
+            cap_filtered += 1
+            continue
         result = MomentumCoarseFilter.scan(df)
 
         # 解析结果
@@ -382,6 +417,8 @@ def main():
     print("\n" + "=" * 60)
     print(f"[DONE] 扫描完成 | 截止日: {END_DATE}")
     print(f"  股票总数: {total} | 有效扫描: {scanned_count} | 无数据: {no_data_count}")
+    if cap_filtered > 0:
+        print(f"  市值过滤(<100亿): {cap_filtered} 只跳过")
     print(f"  信号入库: {len(signal_rows)} 只")
     print(f"  VCP 阵地构筑: {len(vcp_hits)} 只 {vcp_hits if vcp_hits else ''}")
     print(f"  终极突破确立: {len(breakout_hits)} 只 {breakout_hits if breakout_hits else ''}")

@@ -1,7 +1,7 @@
-# AlphaRadar V3.10 — 功能清单与模块地图
+# AlphaRadar V3.12 — 功能清单与模块地图
 
 > **用途**：AI 修改代码前必须先查阅此文档，确认功能已存在及对应文件位置，避免重复开发或误改。
-> **版本**: V3.10 | **更新**: 2026-06-20 — AI 看图从评分员重定位为盲区补漏员；交叉校验改为三维诊断（确定性公式）；前端删图形列
+> **版本**: V3.12 | **更新**: 2026-06-23 — 新增 T+10 MA10 动量追踪器；前端三维打分明细语义转换；市值前置过滤（≥100亿）
 
 ---
 
@@ -22,6 +22,18 @@
 - 首日突破确认：今日高点=100日高点（含今日），且昨日高点<昨日100日高点（排除今日）
 - 关卡4三重条件：实体阳线（body>0）∧ 上影线<实体长度（绝对比较）∧ 涨幅≥3%
 - 量比分母取前一日MA5：vol[-1] / vol_ma5[-2]，避免当日放量抬高分母导致失真
+
+### 1.1-A 前置市值过滤 🆕 V3.12
+**文件**: `scripts/scan_market.py` → `_fetch_large_cap_set()` + 主循环 `if` 跳过
+
+| 条件 | 说明 |
+|------|------|
+| 阈值 | 总市值 ≥ 100亿（`total_mv >= 1,000,000` 万元） |
+| 数据源 | Tushare `daily_basic` 接口，一次性拉取（1 次 API 调用） |
+| 位置 | 在 K 线拉取 + daily_indicators 写入**之后**、`MomentumCoarseFilter.scan()` **之前** |
+| 降级 | API 失败返回 `None` → 全线放行，不阻断管线 |
+
+**关键设计**：小盘股照常拉 K 线、计算 MA/RS、写入 `daily_indicators`/`rs_daily`、参与 `market_breadth` 宽度统计——仅跳过五关筛选。K 线数据和 market_breadth 完全不受影响。
 
 ### 1.2 技术指标计算
 **文件**: `src/engine/indicators.py` → `compute_indicators()`
@@ -356,6 +368,80 @@ Pipeline Step 5b
 python scripts/visual_scorer.py 20260610              # 对当天所有信号股评分
 python scripts/visual_scorer.py 20260610 --dry      # 仅生成图表，不调 API
 ```
+
+---
+
+## 二-B、T+10 MA10 动量守恒追踪器（Tracker Engine）🆕 V3.11
+
+**文件**: `scripts/tracker_engine.py`
+
+**核心定位**: 对 signals 表中的突破信号进行 T+10 盘后持续追踪，识别二次买点与破位风险。MA10 为"动量生死线"。
+
+**执行流程**:
+```
+Pipeline Step 5c
+  → Step 1: 当日新 signals 入池（tracker_status = TRACKING, tracker_days = 0）
+  → Step 2: 查询所有 TRACKING 记录（tracker_days < 10）
+  → Step 3: 批量读取 daily_indicators 近30日 OHLCV
+  → Step 4: 本地实时计算 MA10 / SMA(V,20) / ATR20_pct / 逐只判定
+  → Step 5: 更新 tracker_status / tracker_days / tracker_alert / tracker_warning
+```
+
+**有限状态机**:
+| 状态 | 触发条件 | 说明 |
+|------|----------|------|
+| `TRACKING` | 入池默认 | 逐日判定条件 A/B/C + 买点一/二 |
+| `DEAD` | 条件 A 或 B 触发 | 永久剔除，不再追踪 |
+| `EXPIRED` | tracker_days >= 10 | 10天窗口到期，正常结束 |
+
+**剔除条件**:
+- **条件 A（绝对破位）**: Close < MA10 × 0.97 → DEAD
+- **条件 B（连续弱势+放量）**: 连续两日收盘 < MA10 ∧ max(V_t, V_{t-1}) >= SMA(V,20) × 0.8 → DEAD
+- **条件 C（放量异常波动）**: |PctChg| > 2 × ATR_20_pct ∧ V_t >= SMA(V,20) × 1.0 → tracker_warning = 'DISTRIBUTION'（预警，不改变状态，不向前端展示）
+- **跨日预警**: 昨日 C 预警 + 今日 B 触发 → DEAD
+
+**买点条件**:
+- **买点一（BOUNCE）**: Low <= MA10 × 1.015 ∧ Close > MA10 ∧ ClosingRange >= 55% ∧ V_{t-1} <= SMA(V,20)_{t-1} × 0.9
+- **买点二（POCKET）**: Low <= MA10 × 1.03 ∧ PctChg >= 1.5 × ATR_20_pct ∧ 阳线实体>=60% ∧ V_t > max(V_{t-3..t-1}) ∧ V_{t-1} <= SMA(V,20)_{t-1} × 0.8
+
+**关键约束**:
+- T0 仅入池 + 判定 A/B/C，不判定买点（tracker_days >= 1 才执行）
+- 数据缺失日 skip，tracker_days 不递增
+- 同一只票已有活跃 TRACKING 时不重复入池
+- ATR20 每日从 daily_indicators OHLCV 本地实时计算，不使用 T0 快照
+- upsert_signals() 不覆盖 tracker 字段（scan 重跑安全）
+
+**DB 字段**: `signals` 表新增 `tracker_status`(TEXT) / `tracker_days`(INT) / `tracker_alert`(TEXT) / `tracker_warning`(TEXT)
+
+**前端展示**:
+- 选股 Tab「今日追踪提醒」区块：展示有 tracker_alert 的记录
+- 信号池表格行：追踪状态小徽章（弹跳/口袋/追踪D{N}/失效/过期）
+- K 线弹窗 Header：tracker 状态徽章
+
+**用法**:
+```bash
+python scripts/tracker_engine.py              # 默认今天
+python scripts/tracker_engine.py 20260623     # 指定日期
+```
+
+---
+
+## 二-C、前端三维打分明细语义转换 🆕 V3.12
+
+**文件**: `frontend/index.html` → `renderModalScoring()` 内嵌 `translateScoreReason()`
+
+**核心定位**: 将 K 线弹窗三维打分明细中的后端专业术语翻译为人话，降低阅读门槛。纯前端改造，后端不动。
+
+**翻译规则（19 条）**:
+
+| 类别 | 条数 | 示例 |
+|------|:---:|------|
+| 技术加分 | 6 | `VCP筹码收敛(压缩比0.45,缩量3天)` → `筹码高度集中（波动收窄+缩量洗盘）` |
+| 技术扣分 | 4 | `动力学偏离(Z_ext_20=4.5)` → `短期涨太多（严重偏离均线）` |
+| 宏观风格 | 6 | `市值匹配今日中大市值风格` → `大票行情，你也是大票 ✓` |
+| 主线匹配 | 3 | `与主线【光模块】相似度0.85` → `踩中今日主线【光模块】` |
+
+**不改条目**: 红绿灯（`大盘多头趋势`/`大盘震荡趋势`/`大盘空头趋势`）、情绪提及（`近5日捕捉到{N}篇...`）、Agent D 摘要原文 — 均原样保留。
 
 ---
 
@@ -767,8 +853,9 @@ INDEX_LIST = {
 | 文件 | 功能 | 状态 |
 |------|------|------|
 | `scripts/scan_market.py` | 核心管线入口 | ✅ |
-| `scripts/pipeline.py` | 完整流水线 | ✅ |
+| `scripts/pipeline.py` | 完整流水线（七步→八步） | ✅ |
 | `scripts/visual_scorer.py` | AI 视觉图形评分（Qwen-VL）🆕 V3.8-L | ✅ |
+| `scripts/tracker_engine.py` | T+10 MA10 动量守恒追踪器 🆕 V3.11 | ✅ |
 | `scripts/export.py` | CSV导出工具 | ✅ |
 | `scripts/sync_to_supabase.py` | 云同步 | ✅ |
 | `scripts/backfill_historical_indicators.py` | 历史指标回填（CSV→daily_indicators+rs_daily）🆕 | ✅ |
@@ -794,6 +881,7 @@ INDEX_LIST = {
 | `config/settings.py` | 全局配置 | ✅ |
 | `config/.env` | 环境变量 | ✅ |
 | `app.py` | 对话代理 API（FastAPI + SSE）🆕 V3.7 | ✅ |
+| `frontend/index.html` | 前端单文件（三Tab + Tracker追踪 + 三维打分明细语义转换）🆕 V3.12 | ✅ |
 | ~~`ai_scorer.py`~~ | ~~简化版AI打分~~ | ❌ 已移除 |
 | ~~`src/patterns.py`~~ | ~~青山五阶段~~ | ❌ 已移除 |
 | ~~`alpha_radar_backend/`~~ | ~~旧后端目录~~ | ❌ 已重构 |
