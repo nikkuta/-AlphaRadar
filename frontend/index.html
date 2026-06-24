@@ -1420,9 +1420,9 @@ function renderTrackerAlerts(alerts) {
         <div class="flex items-center justify-between py-1.5 px-2 rounded hover:bg-slate-700/20 cursor-pointer"
              onclick="openTrackerKline('${a.ts_code}', '${a.signal_date}')">
             <div class="flex items-center gap-2 sm:gap-3">
-                <span class="text-[10px] sm:text-xs px-1.5 py-0.5 rounded border ${badgeCls}">${label}</span>
                 <span class="text-xs sm:text-sm font-medium text-slate-200">${a.name || '—'}</span>
                 <span class="text-[10px] sm:text-xs font-mono text-slate-500">${code}</span>
+                <span class="text-[10px] sm:text-xs px-1.5 py-0.5 rounded border ${badgeCls}">${label}</span>
             </div>
             <div class="flex items-center gap-2 sm:gap-3 text-[10px] sm:text-xs text-slate-400">
                 <span>入选第 <span class="font-mono text-slate-300">${days}</span> 天</span>
@@ -1433,10 +1433,8 @@ function renderTrackerAlerts(alerts) {
 }
 
 function openTrackerKline(tsCode, signalDate) {
-    const alert = _trackerAlertMap[`${tsCode}_${signalDate}`];
-    if (alert) {
-        openKlineModal(tsCode, alert, signalDate);
-    }
+    // 不传 tracker_alert_log 瘦数据到 K 线弹窗，让它自己从 Supabase 查完整信号
+    openKlineModal(tsCode, null, signalDate);
 }
 
 function toggleSignalDetail(detailId, rowId) {
