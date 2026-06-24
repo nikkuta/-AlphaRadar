@@ -1417,16 +1417,16 @@ function renderTrackerAlerts(alerts) {
         const code = (a.ts_code || '').replace('.SZ', '').replace('.SH', '');
         const days = a.tracker_days || 0;
         return `
-        <div class="flex items-center justify-between py-1.5 px-2 rounded hover:bg-slate-700/20 cursor-pointer"
+        <div class="grid grid-cols-[1fr_auto] sm:grid-cols-[1fr_auto] items-center py-1.5 px-2 rounded hover:bg-slate-700/20 cursor-pointer"
              onclick="openTrackerKline('${a.ts_code}', '${a.signal_date}')">
-            <div class="flex items-center gap-2 sm:gap-3">
-                <span class="text-xs sm:text-sm font-medium text-slate-200">${a.name || '—'}</span>
-                <span class="text-[10px] sm:text-xs font-mono text-slate-500">${code}</span>
-                <span class="text-[10px] sm:text-xs px-1.5 py-0.5 rounded border ${badgeCls}">${label}</span>
+            <div class="flex items-center gap-2 sm:gap-3 min-w-0">
+                <span class="text-xs sm:text-sm font-medium text-slate-200 truncate">${a.name || '—'}</span>
+                <span class="text-[10px] sm:text-xs font-mono text-slate-500 shrink-0">${code}</span>
+                <span class="text-[10px] sm:text-xs px-1.5 py-0.5 rounded border shrink-0 ${badgeCls}">${label}</span>
             </div>
-            <div class="flex items-center gap-2 sm:gap-3 text-[10px] sm:text-xs text-slate-400">
+            <div class="flex items-center gap-2 sm:gap-3 text-[10px] sm:text-xs text-slate-400 shrink-0">
                 <span>入选第 <span class="font-mono text-slate-300">${days}</span> 天</span>
-                <span class="text-slate-500">${a.signal_date || ''}</span>
+                <span class="text-slate-500 w-16 text-right">${a.signal_date || ''}</span>
             </div>
         </div>`;
     }).join('');
@@ -1535,8 +1535,8 @@ async function openKlineModal(tsCode, signalData = null, signalDate = null) {
     let signal = signalData || (allData?.signals || []).find(s => s.ts_code === tsCode);
     // fallback: 追踪提醒来自历史日期，allData.signals 可能没有，从 Supabase 单独查
     if (!signal && signalDate) {
-        const res = await sbClient.from('signals').select('*').eq('ts_code', tsCode).eq('date', signalDate).single();
-        signal = res.data;
+        const res = await sbClient.from('signals').select('*').eq('ts_code', tsCode).eq('date', signalDate).maybeSingle();
+        if (!res.error && res.data) signal = res.data;
     }
     if (!signal) { _openingKlineTs = null; return; }
 
