@@ -588,7 +588,7 @@ async function fetchSupabaseData(date) {
         sbClient.from('ai_radar_reports').select('market_summary,theme_clusters').eq('date', date).single(),
         sbClient.from('signals').select('*').eq('date', date).eq('is_hidden', false).order('total_score', { ascending: false }),
         sbClient.from('market_macro_daily').select('date,total_amount').order('date', { ascending: false }).limit(120),
-        sbClient.from('signals').select('*').eq('is_hidden', false).not('tracker_alert', 'is', null).order('tracker_days', { ascending: false }).limit(50),
+        sbClient.from('tracker_alert_log').select('date,ts_code,alert,signal_date,name,tracker_days').eq('date', date).order('date', { ascending: false }).limit(50),
     ]);
 
     const macro = macroRes.data;
@@ -1393,10 +1393,10 @@ function renderTrackerAlerts(alerts) {
 
     if (!body || !emptyDiv) return;
 
-    const valid = (alerts || []).filter(a => a.tracker_alert);
+    const valid = (alerts || []).filter(a => a.alert);
     countEl.textContent = valid.length > 0 ? `(${valid.length} 条)` : '';
 
-    _trackerAlertMap = {};  // 每次渲染重置
+    _trackerAlertMap = {};
     if (valid.length === 0) {
         body.innerHTML = '';
         emptyDiv.classList.remove('hidden');
@@ -1405,11 +1405,11 @@ function renderTrackerAlerts(alerts) {
     emptyDiv.classList.add('hidden');
 
     valid.forEach(a => {
-        _trackerAlertMap[`${a.ts_code}_${a.date}`] = a;
+        _trackerAlertMap[`${a.ts_code}_${a.signal_date}`] = a;
     });
 
     body.innerHTML = valid.map(a => {
-        const isBounce = a.tracker_alert === 'BOUNCE';
+        const isBounce = a.alert === 'BOUNCE';
         const label = isBounce ? '网球弹跳' : '口袋支点';
         const badgeCls = isBounce
             ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/25'
@@ -1418,7 +1418,7 @@ function renderTrackerAlerts(alerts) {
         const days = a.tracker_days || 0;
         return `
         <div class="flex items-center justify-between py-1.5 px-2 rounded hover:bg-slate-700/20 cursor-pointer"
-             onclick="openTrackerKline('${a.ts_code}', '${a.date}')">
+             onclick="openTrackerKline('${a.ts_code}', '${a.signal_date}')">
             <div class="flex items-center gap-2 sm:gap-3">
                 <span class="text-[10px] sm:text-xs px-1.5 py-0.5 rounded border ${badgeCls}">${label}</span>
                 <span class="text-xs sm:text-sm font-medium text-slate-200">${a.name || '—'}</span>
@@ -1426,7 +1426,7 @@ function renderTrackerAlerts(alerts) {
             </div>
             <div class="flex items-center gap-2 sm:gap-3 text-[10px] sm:text-xs text-slate-400">
                 <span>入选第 <span class="font-mono text-slate-300">${days}</span> 天</span>
-                <span class="text-slate-500">${a.date || ''}</span>
+                <span class="text-slate-500">${a.signal_date || ''}</span>
             </div>
         </div>`;
     }).join('');

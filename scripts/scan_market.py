@@ -71,6 +71,11 @@ else:
 # Tushare daily_basic.total_mv 单位为万元，100亿 = 1,000,000 万元
 MIN_MARKET_CAP = 1_000_000  # 万元
 
+# SACRED: 市值门槛 ≥ 100亿（total_mv >= 1,000,000 万元）
+# 数据源: Tushare daily_basic.total_mv
+# 设计意图: 不满足门槛仅跳过五关筛选，K线/MA/RS/宽度计算照常
+# 降级: API 失败返回 None → 全线放行，不阻断管线
+
 def _fetch_large_cap_set(date: str) -> set | None:
     """从 Tushare daily_basic 拉取当日市值 >= 100亿 的股票集合。
 
@@ -94,6 +99,20 @@ def _fetch_large_cap_set(date: str) -> set | None:
     except Exception as e:
         print(f"[CAP-FILTER] daily_basic API 失败: {e}，跳过市值过滤（全线放行）")
         return None
+
+
+def is_stale_ohlc(curr: dict, prev: dict, tolerance: float = 0.001) -> bool:
+    """检测 Tushare 返回的假数据：当日 OHLC 与前一日完全一致。
+
+    SACRED: 这是 Tushare 跨周末假数据拦截的二级防御（一级为 trade_cal 校验）。
+    容忍度 < 0.001（0.1分）而非严格 ==，防止浮点误差误判。
+    """
+    return (
+        abs(float(curr["open"]) - float(prev["open"])) < tolerance
+        and abs(float(curr["high"]) - float(prev["high"])) < tolerance
+        and abs(float(curr["low"]) - float(prev["low"])) < tolerance
+        and abs(float(curr["close"]) - float(prev["close"])) < tolerance
+    )
 
 
 def main():
@@ -186,14 +205,11 @@ def main():
             no_data_count += 1
             continue
 
-        # 二次校验：如果 OHLC 与前一交易日完全相同，视为 Tushare 未更新的假数据
+        # SACRED: 二级假数据拦截 — OHLC 全等检测（trade_cal 为一级）
         if len(df) >= 2:
             curr = df.iloc[-1]
             prev = df.iloc[-2]
-            if (abs(float(curr["open"]) - float(prev["open"])) < 0.001
-                    and abs(float(curr["high"]) - float(prev["high"])) < 0.001
-                    and abs(float(curr["low"]) - float(prev["low"])) < 0.001
-                    and abs(float(curr["close"]) - float(prev["close"])) < 0.001):
+            if is_stale_ohlc(curr, prev):
                 print(f"[STALE-DETECT] {ts_code} {name}: {END_DATE}"
                       f" OHLC={curr['open']:.2f}/{curr['high']:.2f}/{curr['low']:.2f}/{curr['close']:.2f}"
                       f" 与前一交易日完全相同，疑似过期数据 -> 跳过，进入 pending 回填队列")
@@ -250,6 +266,7 @@ def main():
                                 "rs": round(float(row["rs"]), 2),
                             })
 
+        # SACRED: 市值过滤仅控制是否进入五关筛选，不影响上方 K线/指标/RS 写入
         # 喂入策略引擎（仅 >=100亿 大盘股）
         if large_cap_set is not None and ts_code not in large_cap_set:
             cap_filtered += 1

@@ -485,6 +485,7 @@ def run_pipeline(
     scan_limit: int = 0,
     since_hours: int = None,
     skip_chat: bool = True,
+    skip_preflight: bool = False,
     _is_gap_fill: bool = False,  # 内部标记：缺口补跑时不递归检测缺口
 ):
     """执行完整的盘后全自动管线: gap-fill → scan → feishu → radar → theme → scoring → sync → chat。"""
@@ -529,6 +530,19 @@ def run_pipeline(
     if not _wait_for_tushare_data(date):
         print(f"[PIPELINE] [WARN] Tushare 数据尚未更新，仍将继续执行（可能使用前一日数据）")
         # 不致命，继续跑——数据可能是非交易日延迟
+
+    # Phase 4: 前置校验
+    if not skip_preflight:
+        print(f"\n[PIPELINE] [PREFLIGHT] 运行管线前置校验...")
+        preflight_cmd = [sys.executable, "scripts/preflight.py", date]
+        preflight_result = subprocess.run(preflight_cmd, capture_output=True, text=True)
+        print(preflight_result.stdout)
+        if preflight_result.returncode != 0:
+            print("[PIPELINE] [PREFLIGHT] ❌ 前置校验失败，管线终止")
+            if preflight_result.stderr:
+                print(preflight_result.stderr)
+            return False
+        print("[PIPELINE] [PREFLIGHT] ✅ 前置校验通过，继续执行\n")
 
     # ── Step 1: 全市场扫描 ────────────────────────────────
     scan_cmd = [sys.executable, "scripts/scan_market.py", date]
@@ -684,6 +698,7 @@ if __name__ == "__main__":
     # 兼容旧参数 --skip-chat（效果同默认）
     if "--skip-chat" in args:
         skip_chat = True
+    skip_preflight = "--skip-preflight" in args
     scan_limit = 0
     since_hours = None
 
@@ -717,6 +732,7 @@ if __name__ == "__main__":
         skip_tracker=skip_tracker,
         skip_sync=skip_sync,
         skip_chat=skip_chat,
+        skip_preflight=skip_preflight,
         scan_limit=scan_limit,
         since_hours=since_hours,
     )

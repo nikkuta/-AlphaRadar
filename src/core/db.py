@@ -95,6 +95,7 @@ CREATE TABLE IF NOT EXISTS signals (
     tracker_days            INTEGER DEFAULT 0,
     tracker_alert           TEXT DEFAULT NULL,
     tracker_warning         TEXT DEFAULT NULL,
+    tracker_eval_date       TEXT DEFAULT NULL,
     PRIMARY KEY (date, ts_code)
 );
 """
@@ -195,6 +196,19 @@ CREATE TABLE IF NOT EXISTS rs_daily (
 );
 """
 
+# V3.12 T+10 MA10 动量追踪 — 每日买点快照表，避免 signals.tracker_alert 被覆盖后历史丢失
+_SQL_TRACKER_ALERT_LOG = """
+CREATE TABLE IF NOT EXISTS tracker_alert_log (
+    date        TEXT NOT NULL,
+    ts_code     TEXT NOT NULL,
+    alert       TEXT NOT NULL,
+    signal_date TEXT NOT NULL,
+    name        TEXT NOT NULL,
+    tracker_days INTEGER DEFAULT 0,
+    PRIMARY KEY (date, ts_code)
+);
+"""
+
 _SQL_INDEXES = """
 CREATE INDEX IF NOT EXISTS idx_signals_date ON signals(date);
 CREATE INDEX IF NOT EXISTS idx_signals_code ON signals(ts_code);
@@ -230,6 +244,7 @@ def init_db():
             + _SQL_AI_RADAR_REPORTS
             + _SQL_DAILY_INDICATORS
             + _SQL_RS_DAILY
+            + _SQL_TRACKER_ALERT_LOG
             + _SQL_INDEXES
         )
         # ── 迁移: 为已存在的表添加新字段 ──
@@ -272,6 +287,7 @@ def init_db():
             ("tracker_days", "0"),
             ("tracker_alert", "NULL"),
             ("tracker_warning", "NULL"),
+            ("tracker_eval_date", "NULL"),
         ]:
             if col not in cols_signals:
                 conn.execute(f"ALTER TABLE signals ADD COLUMN {col} DEFAULT {default}")

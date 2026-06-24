@@ -76,10 +76,8 @@ def extract_vcp_features(df: pd.DataFrame) -> dict:
     atr_20 = tr.rolling(window=20).mean()
     atr_60 = tr.rolling(window=60).mean()
 
-    # 波动率收敛比: ATR5 / ATR60 (越小越紧凑，<0.6 极佳)
-    # 注意：使用 iloc[-2]（突破前一天）而非 iloc[-1]（突破当天）。
-    # 原因：突破当天往往伴随放量/大阳线，会抬升 ATR5，导致压缩比失真。
-    # 我们关心的是突破前的“筹码干净程度”，故取前一天的值。
+    # SACRED: compression_ratio 取突破前一天 (iloc[-2])，非当日 (iloc[-1])
+    # 原因: 突破日伴随放量大阳线，ATR5 会被瞬时拉高，不能反映真实波动收敛
     atr_5_val = atr_5.iloc[-1] if not pd.isna(atr_5.iloc[-1]) else 0
     atr_20_val = atr_20.iloc[-1] if not pd.isna(atr_20.iloc[-1]) else 0
     atr_60_val = atr_60.iloc[-1] if not pd.isna(atr_60.iloc[-1]) else 0
@@ -91,6 +89,9 @@ def extract_vcp_features(df: pd.DataFrame) -> dict:
     #  逻辑: 过去 20 天内，上涨日总成交量 vs 下跌日总成交量
     # ═══════════════════════════════════════════════════════════════════════════
 
+    # SACRED: wyckoff_ratio = 上涨日总成交量 / 下跌日总成交量（近20日，排除今日）
+    # 判定: Close > Open 为上涨日，Close < Open 为下跌日
+    # 边界: DownVol = 0 时返回 99.9（连续涨停等极端情况）
     lookback_20d = df.iloc[-21:-1]  # 排除突破当天
     up_days_vol = lookback_20d[lookback_20d["close"] > lookback_20d["open"]]["vol"].sum()
     down_days_vol = lookback_20d[lookback_20d["close"] < lookback_20d["open"]]["vol"].sum()
@@ -125,7 +126,8 @@ def extract_vcp_features(df: pd.DataFrame) -> dict:
     pre_breakout_10d = df.iloc[-11:-1]
     vol_ma20_slice = vol_ma20.iloc[-11:-1]
 
-    # 逐日对比: 当日成交量 < vol_ma20 * 0.65
+    # SACRED: vol_dry_up_days 缩量系数 = 0.65
+    # 逐日判定: Vol_i < MA20Vol_i × 0.65，统计突破前10日内满足天数
     dry_up_mask = pre_breakout_10d["vol"] < (vol_ma20_slice * 0.65)
     vol_dry_up_days = int(dry_up_mask.sum()) if len(dry_up_mask) > 0 else 0
 

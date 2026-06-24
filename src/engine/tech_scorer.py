@@ -72,8 +72,8 @@ def compute_tech_score(signal_row: Dict[str, Any]) -> Dict[str, Any]:
     rs_strength = _f("rs_strength")
 
     # ── V3.1 动力学偏离度算子 Z_ext_20 ────────────────────────────────
-    # 动态波动率底线：取 ATR20 和 (股价×2.5%) 的最大值，防止 VCP 收敛
-    # 末期 ATR 被压缩后 Z_ext_20 爆炸，误杀完美突破形态
+    # SACRED: Z_ext_20 动力学偏离度 = (Close-MA20) / max(ATR20, Close×2.5%)
+    # 连续化范围 Z∈[2.5,6.0]，涨停豁免动力学超买扣分
     atr20_safe = max(atr20, close * 0.025) if close > 0 else max(atr20, 0.01)
     z_ext_20 = (close - ma20) / atr20_safe if ma20 > 0 else 0.0
 
@@ -83,6 +83,7 @@ def compute_tech_score(signal_row: Dict[str, Any]) -> Dict[str, Any]:
 
     # ── A. 筹码与结构 (最高 +30) ──────────────────────────────────
 
+    # SACRED: VCP 连续化 bonus = 15 × clamp((1-cr)/(1-0.4), 0, 1) × clamp(vol_dry/5, 0, 1)
     # 1. VCP 筹码结构: 压缩比 × 缩量天数 连续乘法 (旧: +15 或 0)
     if compression > 0:
         f_comp = _clamp((1.0 - compression) / (1.0 - 0.40), 0, 1)

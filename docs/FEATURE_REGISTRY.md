@@ -411,7 +411,9 @@ Pipeline Step 5c
 - ATR20 每日从 daily_indicators OHLCV 本地实时计算，不使用 T0 快照
 - upsert_signals() 不覆盖 tracker 字段（scan 重跑安全）
 
-**DB 字段**: `signals` 表新增 `tracker_status`(TEXT) / `tracker_days`(INT) / `tracker_alert`(TEXT) / `tracker_warning`(TEXT)
+**DB 字段**: `signals` 表新增 `tracker_status`(TEXT) / `tracker_days`(INT) / `tracker_alert`(TEXT) / `tracker_warning`(TEXT) / `tracker_eval_date`(TEXT)。
+
+**历史快照**: 新建 `tracker_alert_log` 表（`date`, `ts_code`, `alert`, `signal_date`, `name`, `tracker_days`），按日期独立存储买点快照，前端按选中日期查询，避免 signals.tracker_alert 每日覆盖导致历史数据丢失。
 
 **前端展示**:
 - 选股 Tab「今日追踪提醒」区块：展示有 tracker_alert 的记录

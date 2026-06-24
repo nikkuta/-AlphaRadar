@@ -217,7 +217,9 @@ def _evaluate_single(
         if _condition_c(today):
             warning = "DISTRIBUTION"
 
-    # ── 买点判定（T0 不判定买点）──
+    # SACRED: T0 仅入池+剔除，不判定买点。买点从 T1 开始。
+    # 规则来源: "10天回踩观察期"原始需求
+    # 注意：条件A/B/C的剔除逻辑在上方已执行，此处仅控制买点判定
     if status == "TRACKING" and tracker_days >= 1:
         if _buy_point_bounce(indicators):
             alert = "BOUNCE"
@@ -319,12 +321,16 @@ def main():
         print(f"[POOL] 新入池 {pooled} 只信号")
 
         # ── Step 2: 查询所有 TRACKING 记录 ──
+        # SACRED: tracker_eval_date != date 保证同日幂等——同一交易日多次运行 tracker
+        # 不会重复累积 tracker_days 或提前触发买点判定。删除此条件将导致 T0 股票被
+        # 第二次运行时误判为 T1 而产生虚假买点信号。
         cursor = conn.execute(
-            """SELECT date, ts_code, tracker_days, tracker_warning
+            """SELECT date, ts_code, tracker_days, tracker_warning, name
                FROM signals
                WHERE tracker_status = 'TRACKING' AND tracker_days < ?
+                 AND (tracker_eval_date IS NULL OR tracker_eval_date != ?)
                ORDER BY date, ts_code""",
-            (TRACKING_DAYS_LIMIT,),
+            (TRACKING_DAYS_LIMIT, date),
         )
         tracking = cursor.fetchall()
         if not tracking:
@@ -341,7 +347,7 @@ def main():
         # ── Step 4: 逐只判定 ──
         stats = {"dead": 0, "expired": 0, "bounce": 0, "pocket": 0, "warning": 0, "skip": 0}
 
-        for t0_date, ts_code, tracker_days, yesterday_warning in tracking:
+        for t0_date, ts_code, tracker_days, yesterday_warning, name in tracking:
             code_df = df_all[df_all["ts_code"] == ts_code].copy()
             indicators = _compute_indicators(code_df)
 
@@ -372,15 +378,25 @@ def main():
                 stats["warning"] += 1
 
             # 写入
+            # SACRED: alert 为 None 时不覆盖 tracker_alert——保留历史买点记录。
+            # 删除此 CASE 会导致每日重写所有信号为 NULL，所有日期显示相同数据。
             conn.execute(
                 """UPDATE signals
                    SET tracker_status = ?,
                        tracker_days = ?,
-                       tracker_alert = ?,
-                       tracker_warning = ?
+                       tracker_alert = CASE WHEN ? IS NOT NULL THEN ? ELSE tracker_alert END,
+                       tracker_warning = ?,
+                       tracker_eval_date = ?
                    WHERE date = ? AND ts_code = ?""",
-                (new_status, new_days, alert, warning, t0_date, ts_code),
+                (new_status, new_days, alert, alert, warning, date, t0_date, ts_code),
             )
+            # SACRED: alert_log 按 date+ts_code 去重写入，保证每个交易日仅一条快照
+            # 删除此 INSERT 将导致追踪提醒无法按日期回溯历史买点
+            if alert is not None:
+                conn.execute(
+                    "INSERT OR IGNORE INTO tracker_alert_log (date, ts_code, alert, signal_date, name, tracker_days) VALUES (?, ?, ?, ?, ?, ?)",
+                    (date, t0_date, alert, t0_date, name, new_days),
+                )
 
         conn.commit()
 

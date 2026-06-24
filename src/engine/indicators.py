@@ -51,6 +51,9 @@ def calculate_original_rs(stock_df: pd.DataFrame, sh_index_df: pd.DataFrame) -> 
     if merged.empty:
         return pd.DataFrame(columns=["date", "rs"])
 
+    # SACRED: 通达信原始 RS 公式，禁止修改。
+    # 公式: RS = ((CLOSE/INDEXC) / SMA(RS1,20) - 1) × 10
+    # 审计: 禁止添加 250日新高/行业比较等优化。公式即规范。
     rs1 = merged["stock_close"] / merged["index_close"]
     rss = rs1.rolling(window=20, min_periods=20).mean()
     rs = ((rs1 / rss) - 1.0) * 10.0
@@ -253,3 +256,20 @@ def compute_market_breadth(df_list: list, date: str) -> dict:
         "width_50": round(width_50_count / total_stocks * 100, 2) if total_stocks > 0 else 0,
         "count_250y": count_250y,
     }
+
+
+# ── 圣域自检 ──────────────────────────────────────────────────────────
+if __name__ == "__main__":
+    def _sacred_check_rs_formula():
+        """验证 RS 公式未被篡改：恒定比例输入应输出 RS≈0。"""
+        import pandas as pd
+        closes = pd.DataFrame({"trade_date": ["202401{:02d}".format(i) for i in range(1, 26)], "close": [10.0] * 25})
+        index_closes = pd.DataFrame({"trade_date": ["202401{:02d}".format(i) for i in range(1, 26)], "close": [100.0] * 25})
+        rs_result = calculate_original_rs(closes, index_closes)
+        # 第 20 天起 RS 应接近 0（因比例恒定，SMA=比值本身）
+        valid_rs = rs_result["rs"].dropna().astype(float)
+        assert len(valid_rs) == 6, f"期望 6 个有效 RS 值，实际 {len(valid_rs)}"
+        assert all(abs(v) < 0.01 for v in valid_rs), f"恒定比例下 RS 应≈0，实际 {valid_rs.tolist()}"
+        print("✅ RS 公式圣域自检通过")
+
+    _sacred_check_rs_formula()

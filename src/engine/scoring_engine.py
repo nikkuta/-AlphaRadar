@@ -181,6 +181,10 @@ def score_single_stock(
     Returns:
         V3.10 定型 JSON dict（含 scoring_engine + consistency_check）
     """
+    # SACRED: 三维权重必须满足 W_TECH + W_MACRO + W_SENT == 1.0
+    assert abs(W_TECH + W_MACRO + W_SENT - 1.0) < 0.001, \
+        f"权重总和偏离: {W_TECH + W_MACRO + W_SENT}"
+
     from engine.tech_scorer import compute_tech_score
     from engine.sentiment_scorer import compute_sentiment_score
     from engine.macro_scorer import compute_macro_score

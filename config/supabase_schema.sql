@@ -74,6 +74,7 @@ CREATE TABLE IF NOT EXISTS signals (
     tracker_days            INTEGER DEFAULT 0,
     tracker_alert           TEXT DEFAULT NULL,
     tracker_warning         TEXT DEFAULT NULL,
+    tracker_eval_date       TEXT DEFAULT NULL,
     PRIMARY KEY (date, ts_code)
 );
 
@@ -163,6 +164,7 @@ ALTER TABLE signals ADD COLUMN IF NOT EXISTS tracker_status       TEXT DEFAULT N
 ALTER TABLE signals ADD COLUMN IF NOT EXISTS tracker_days         INTEGER DEFAULT 0;
 ALTER TABLE signals ADD COLUMN IF NOT EXISTS tracker_alert        TEXT DEFAULT NULL;
 ALTER TABLE signals ADD COLUMN IF NOT EXISTS tracker_warning      TEXT DEFAULT NULL;
+ALTER TABLE signals ADD COLUMN IF NOT EXISTS tracker_eval_date    TEXT DEFAULT NULL;
 ALTER TABLE signals ADD COLUMN IF NOT EXISTS vol_ma10             REAL;
 ALTER TABLE signals ADD COLUMN IF NOT EXISTS vol_ma20             REAL;
 ALTER TABLE signals ADD COLUMN IF NOT EXISTS rs_rating            REAL;
@@ -287,4 +289,18 @@ CREATE POLICY "Public read daily_indicators" ON daily_indicators
 
 DROP POLICY IF EXISTS "Public read rs_daily" ON rs_daily;
 CREATE POLICY "Public read rs_daily" ON rs_daily
+    FOR SELECT USING (true);
+
+-- ── 9. tracker_alert_log T+10 每日买点快照 ───────────────────
+CREATE TABLE IF NOT EXISTS tracker_alert_log (
+    date        TEXT NOT NULL,
+    ts_code     TEXT NOT NULL,
+    alert       TEXT NOT NULL,
+    signal_date TEXT NOT NULL,
+    name        TEXT NOT NULL,
+    PRIMARY KEY (date, ts_code)
+);
+ALTER TABLE tracker_alert_log ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Public read tracker_alert_log" ON tracker_alert_log;
+CREATE POLICY "Public read tracker_alert_log" ON tracker_alert_log
     FOR SELECT USING (true);
