@@ -1532,7 +1532,12 @@ async function openKlineModal(tsCode, signalData = null, signalDate = null) {
     // 重入防护：如果正在打开同一只股票，跳过（防止 hashchange 触发重复调用）
     if (_openingKlineTs === tsCode) return;
 
-    const signal = signalData || (allData?.signals || []).find(s => s.ts_code === tsCode);
+    let signal = signalData || (allData?.signals || []).find(s => s.ts_code === tsCode);
+    // fallback: 追踪提醒来自历史日期，allData.signals 可能没有，从 Supabase 单独查
+    if (!signal && signalDate) {
+        const res = await sbClient.from('signals').select('*').eq('ts_code', tsCode).eq('date', signalDate).single();
+        signal = res.data;
+    }
     if (!signal) { _openingKlineTs = null; return; }
 
     // 标记正在打开（后续异步操作会检查此标记，防止被覆盖）
