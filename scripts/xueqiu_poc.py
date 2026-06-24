@@ -144,10 +144,25 @@ def parse_cookie_str(s: str) -> list[dict]:
 #  单条动态解析
 # ═══════════════════════════════════════════════════════════════════════════════
 
-# 雪球互动摘要格式: "9分钟前 · 转发 1 · 讨论 32 · 赞 84"
+# 格式 1: 原发动态的互动行 "9分钟前 · 转发 1 · 讨论 32 · 赞 84"
 _STATS_RE = re.compile(
     r"(?:(\d+\s*分钟前|\d+\s*小时前|刚刚))?\s*[·•]?\s*转发\s*(\d+)\s*[·•]\s*讨论\s*(\d+)\s*[·•]\s*赞\s*(\d+)"
 )
+
+# 格式 2: 评论/回复的互动行 "转发191204"（紧凑格式）
+# 雪球 PC 端用 Unicode 控制符分隔：=转发 =评论 =赞 =收藏
+_COMPACT_STATS_RE = re.compile(r"转发\s*(\d+)?\s*\s*(\d+)?\s*\s*(\d+)?\s*")
+
+# 格式 3: 引用动态的互动行 "56分钟前 · 讨论 17 · 赞 65"（引用块底部）
+_QUOTED_STATS_RE = re.compile(
+    r"(\d+\s*分钟前|\d+\s*小时前|刚刚)?\s*[·•]\s*讨论\s*(\d+)\s*[·•]\s*赞\s*(\d+)"
+)
+
+# 用户名+时间行: "metalslime16分钟前· 来自Android"
+_USER_TIME_RE = re.compile(r"^(\S+?)(\d+\s*分钟前|\d+\s*小时前|刚刚|\d+\s*天前|\d+\s*周前|昨天|前天)")
+
+# 引用分隔符: "查看对话" 或 "@用户名：" 开头的引用块
+_QUOTE_SEP_RE = re.compile(r"^查看对话$|^@[\S]+：?$")
 
 # 噪音关键词
 _NOISE_LINES = {"收起", "展开", "投诉", "举报"}
@@ -155,6 +170,11 @@ _NOISE_LINES = {"收起", "展开", "投诉", "举报"}
 
 def parse_timeline_item(item, user_id: str, fetch_date: str) -> dict | None:
     """解析单个 timeline__item DOM 元素，提取结构化数据。
+
+    关键改进：
+    1. 区分原创内容与引用内容（转发/评论中被引用的别人原文）
+    2. 三种互动数据格式全覆盖（原发·格式、评论紧凑格式、引用块·格式）
+    3. 用户名+时间混合行拆分
 
     Returns:
         dict 或 None（置顶/空内容时返回 None）
@@ -167,16 +187,62 @@ def parse_timeline_item(item, user_id: str, fetch_date: str) -> dict | None:
 
     relative_time = "(未提取)"
     stats = {"repost": 0, "comment": 0, "like": 0}
-    body_lines = []
+    own_lines = []      # 大V自己说的话
+    quoted_lines = []   # 引用的别人的话
+    in_quote = False     # 是否进入了引用区
 
     for ln in lines:
-        # 匹配 "时间 · 转发 X · 讨论 X · 赞 X" 格式
+        # ── 互动数据提取（三种格式）──
+
+        # 格式 1: "时间 · 转发 X · 讨论 X · 赞 X"
         m = _STATS_RE.search(ln)
         if m:
             relative_time = (m.group(1) or "").strip() or relative_time
             stats["repost"] = int(m.group(2) or 0)
             stats["comment"] = int(m.group(3) or 0)
             stats["like"] = int(m.group(4) or 0)
+            continue
+
+        # 格式 2: "转发191204" 紧凑格式（评论/回复类型）
+        m = _COMPACT_STATS_RE.search(ln)
+        if m:
+            if m.group(1):
+                stats["repost"] = int(m.group(1))
+            if m.group(2):
+                stats["comment"] = int(m.group(2))
+            if m.group(3):
+                stats["like"] = int(m.group(3))
+            continue
+
+        # 格式 3: "时间 · 讨论 X · 赞 X"（引用块底部的互动数据）
+        # 注意：这是引用原文的互动数据，不是大V自己的
+        m = _QUOTED_STATS_RE.search(ln)
+        if m and in_quote:
+            # 引用块里的互动数据，不覆盖大V自己的 stats
+            continue
+
+        # ── 用户名+时间混合行拆分 ──
+        # "metalslime16分钟前· 来自Android" → 提取时间，去掉用户名
+        m = _USER_TIME_RE.match(ln)
+        if m:
+            extracted_time = m.group(2).strip()
+            if relative_time == "(未提取)" or len(extracted_time) > len(relative_time):
+                relative_time = extracted_time
+            # 提取纯正文部分（去掉用户名和时间戳前缀）
+            rest = ln[m.end():]
+            rest = re.sub(r"^·?\s*来自\s*\S+\s*", "", rest).strip()
+            if rest and rest not in _NOISE_LINES:
+                if in_quote:
+                    quoted_lines.append(rest)
+                else:
+                    own_lines.append(rest)
+            continue
+
+        # ── 引用块边界检测 ──
+        # "查看对话" 标记引用开始
+        # "@用户名：" 标记引用的原文开始
+        if _QUOTE_SEP_RE.match(ln):
+            in_quote = True
             continue
 
         # 独立时间行: "9分钟前"
@@ -196,9 +262,14 @@ def parse_timeline_item(item, user_id: str, fetch_date: str) -> dict | None:
         if ln in _NOISE_LINES or "举报" in ln or "收起" in ln or "展开" in ln:
             continue
 
-        body_lines.append(ln)
+        # 正文归入对应区
+        if in_quote:
+            quoted_lines.append(ln)
+        else:
+            own_lines.append(ln)
 
-    body_text = "\n".join(body_lines).strip()
+    own_text = "\n".join(own_lines).strip()
+    quoted_text = "\n".join(quoted_lines).strip()
 
     # 跳过置顶
     is_pinned = "置顶" in raw_text
@@ -206,14 +277,15 @@ def parse_timeline_item(item, user_id: str, fetch_date: str) -> dict | None:
         return None
 
     # 跳过空内容（纯图片/纯链接/系统消息）
-    if len(body_text) < 10:
+    if len(own_text) < 5 and len(quoted_text) < 10:
         return None
 
     # 解析绝对日期
     abs_date = parse_relative_time(relative_time, fetch_date)
 
-    # content_hash（与 feishu 统一去重键）
-    content_hash = hashlib.md5(body_text.encode("utf-8")).hexdigest()
+    # content_hash 基于 own_text（大V自己说的话），与 feishu 统一去重键
+    content_for_hash = own_text if own_text else quoted_text
+    content_hash = hashlib.md5(content_for_hash.encode("utf-8")).hexdigest()
 
     # 尝试提取 post_id（从 item 的 data-id 属性或子链接）
     post_id = ""
@@ -224,8 +296,17 @@ def parse_timeline_item(item, user_id: str, fetch_date: str) -> dict | None:
     except Exception:
         pass
     if not post_id:
-        # 兜底：用 content_hash 作为伪 ID
         post_id = f"{user_id}_{content_hash[:12]}"
+
+    # 判断动态类型
+    post_type = "original"
+    if quoted_text:
+        if own_text and re.search(r"^回复@", own_text):
+            post_type = "reply"       # 回复别人
+        elif own_text:
+            post_type = "comment"     # 评论+引用
+        else:
+            post_type = "repost"      # 纯转发
 
     return {
         "user_id": user_id,
@@ -233,13 +314,16 @@ def parse_timeline_item(item, user_id: str, fetch_date: str) -> dict | None:
         "post_id": post_id,
         "relative_time": relative_time,
         "datetime": abs_date,
-        "content": body_text,
+        "content": own_text,          # 大V自己说的话
+        "quoted_content": quoted_text, # 引用的别人的话
+        "post_type": post_type,        # original/reply/comment/repost
         "content_hash": content_hash,
         "like_count": stats["like"],
         "comment_count": stats["comment"],
         "repost_count": stats["repost"],
         "post_url": f"https://xueqiu.com/u/{user_id}",
         "fetched_at": datetime.now().isoformat(),
+
     }
 
 
@@ -593,16 +677,29 @@ def main():
                 print(f"\n👤 {name} ({uid}) — {len(user_posts)} 条")
                 print("─" * 70)
                 for i, p in enumerate(user_posts, 1):
+                    post_type = p.get("post_type", "original")
+                    type_label = {"original": "原发", "reply": "回复", "comment": "评论", "repost": "转发"}.get(post_type, "")
                     print(
-                        f"  [{i}] {p['relative_time']} → {p['datetime']}    "
+                        f"  [{i}] [{type_label}] {p['relative_time']} → {p['datetime']}    "
                         f"赞 {p['like_count']} | 讨论 {p['comment_count']} | 转发 {p['repost_count']}"
                     )
-                    # 正文预览（前 200 字）
-                    preview = p["content"][:200]
-                    if len(p["content"]) > 200:
-                        preview += "..."
-                    for line in preview.split("\n"):
-                        print(f"      {line}")
+                    # 大V自己的正文
+                    if p["content"]:
+                        preview = p["content"][:300]
+                        if len(p["content"]) > 300:
+                            preview += "..."
+                        for line in preview.split("\n"):
+                            print(f"      {line}")
+                    # 引用的别人原文
+                    quoted = p.get("quoted_content", "")
+                    if quoted:
+                        q_preview = quoted[:200]
+                        if len(quoted) > 200:
+                            q_preview += "..."
+                        print(f"      ┌─ 引用 ─")
+                        for line in q_preview.split("\n"):
+                            print(f"      │ {line}")
+                        print(f"      └───────")
                     print()
 
             # 保存 JSON
