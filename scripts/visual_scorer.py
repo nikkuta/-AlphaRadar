@@ -35,7 +35,10 @@ matplotlib.rcParams['axes.unicode_minus'] = False
 
 import mplfinance as mpf
 import matplotlib.pyplot as plt
-from config.settings import QWEN_API_KEY, QWEN_BASE_URL, QWEN_VL_MODEL
+from config.settings import (
+    QWEN_API_KEY, QWEN_BASE_URL, QWEN_VL_MODEL,
+    KIMI_API_KEY, KIMI_BASE_URL, KIMI_VL_MODEL,
+)
 
 # ── 常量 ─────────────────────────────────────────────────────
 DB_PATH = _PROJECT / "cache" / "alpha_radar.db"
@@ -181,17 +184,16 @@ def render_chart(df, rs_df, meta, out_path):
 
 
 # ═══════════════════════════════════════════════════════════════
-#  Qwen API 调用
+#  视觉模型 API 调用（Qwen 主模型 + Kimi fallback）
 # ═══════════════════════════════════════════════════════════════
 
-def call_qwen_vision(png_path, meta):
-    if not QWEN_API_KEY:
-        return {"error": "QWEN_API_KEY not configured"}
+def _build_vision_prompt(meta):
+    """构造视觉分析 prompt（模型无关）。"""
     rs_str = f"RS: {meta.get('last_rs', 0):+.2f}" if meta.get('last_rs') is not None else "RS: N/A"
     date_str = meta['date']
     if len(date_str) == 8 and date_str.isdigit():
         date_str = f"{date_str[:4]}-{date_str[4:6]}-{date_str[6:8]}"
-    prompt = f"""股票：{meta['name']}（{meta['ts_code']}），日期 {date_str}。
+    return f"""股票：{meta['name']}（{meta['ts_code']}），日期 {date_str}。
 
 补充数据（规则引擎已覆盖，仅供参考，不需要你重复评价）：
   收盘: {meta.get('last_close', 0):.2f}  涨幅: {meta.get('pct_chg', 0) or 0:+.2f}%
@@ -208,11 +210,18 @@ def call_qwen_vision(png_path, meta):
 
 只返回JSON，不要其他文字。"""
 
+
+def _call_vision_api(png_path, meta, api_key, base_url, model, timeout=120):
+    """通用多模态 API 调用（OpenAI 兼容格式）。"""
+    if not api_key:
+        return {"error": f"API key not configured for {model}"}
+
+    prompt = _build_vision_prompt(meta)
     with open(png_path, "rb") as f:
         image_b64 = base64.b64encode(f.read()).decode("utf-8")
 
     payload = json.dumps({
-        "model": QWEN_VL_MODEL, "temperature": 0, "max_tokens": 800,
+        "model": model, "temperature": 0, "max_tokens": 800,
         "messages": [{"role": "system", "content": SYSTEM_PROMPT},
                       {"role": "user", "content": [
                           {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{image_b64}"}},
@@ -220,15 +229,33 @@ def call_qwen_vision(png_path, meta):
     }).encode("utf-8")
 
     import urllib.request, urllib.error
-    req = urllib.request.Request(f"{QWEN_BASE_URL}/chat/completions", data=payload,
-        headers={"Content-Type": "application/json", "Authorization": f"Bearer {QWEN_API_KEY}"}, method="POST")
+    req = urllib.request.Request(
+        f"{base_url}/chat/completions",
+        data=payload,
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
+        method="POST",
+    )
     try:
-        with urllib.request.urlopen(req, timeout=120) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             body = json.loads(resp.read().decode("utf-8"))
-        return {"raw": body["choices"][0]["message"]["content"].strip(),
-                "parsed": _extract_json(body["choices"][0]["message"]["content"].strip())}
+        content = body["choices"][0]["message"]["content"].strip()
+        return {
+            "raw": content,
+            "parsed": _extract_json(content),
+            "model": model,
+        }
     except Exception as e:
-        return {"error": str(e)}
+        return {"error": str(e), "model": model}
+
+
+def call_qwen_vision(png_path, meta):
+    """调用 Qwen-VL 主模型。"""
+    return _call_vision_api(png_path, meta, QWEN_API_KEY, QWEN_BASE_URL, QWEN_VL_MODEL, timeout=120)
+
+
+def call_kimi_vision(png_path, meta):
+    """调用 Kimi-VL fallback 模型。"""
+    return _call_vision_api(png_path, meta, KIMI_API_KEY, KIMI_BASE_URL, KIMI_VL_MODEL, timeout=120)
 
 
 def _extract_json(raw):
@@ -251,7 +278,16 @@ def _extract_json(raw):
 #  主流程
 # ═══════════════════════════════════════════════════════════════
 
-def run_visual_scorer(date=None, dry_run=False):
+def run_visual_scorer(date=None, dry_run=False, model="auto", fallback=True):
+    """执行视觉盲区补漏分析。
+
+    参数:
+        model: "auto" | "qwen" | "kimi"
+            auto:  优先 Qwen，失败/超时自动 fallback 到 Kimi
+            qwen:  只用 Qwen
+            kimi:  只用 Kimi
+        fallback: 当 model=auto 时，是否启用 Kimi fallback
+    """
     if date is None:
         date = datetime.now().strftime("%Y%m%d")
 
@@ -262,7 +298,8 @@ def run_visual_scorer(date=None, dry_run=False):
         "SELECT * FROM signals WHERE date = ? ORDER BY ts_code", (date,)
     ).fetchall()
     signals = [dict(r) for r in signals]
-    print(f"[VISUAL] {date}: {len(signals)} 只信号待评分 | 模型: {QWEN_VL_MODEL}\n")
+    print(f"[VISUAL] {date}: {len(signals)} 只信号待评分 | 主模型: {QWEN_VL_MODEL} | "
+          f"fallback: {KIMI_VL_MODEL if fallback else 'disabled'}\n")
 
     ok = 0; fail = 0; consecutive_fails = 0
 
@@ -294,7 +331,20 @@ def run_visual_scorer(date=None, dry_run=False):
 
             png_path = OUTPUT_DIR / f"{code}_{date}.png"
             render_chart(df, rs_df, sig, png_path)
-            resp = call_qwen_vision(str(png_path), sig)
+
+            # 模型调用：auto → Qwen → Kimi fallback
+            used_model = None
+            if model == "kimi":
+                resp = call_kimi_vision(str(png_path), sig)
+                used_model = KIMI_VL_MODEL
+            else:
+                resp = call_qwen_vision(str(png_path), sig)
+                used_model = QWEN_VL_MODEL
+                if ("error" in resp and resp.get("parsed") is None
+                        and fallback and KIMI_API_KEY):
+                    print(f"Qwen fail, trying Kimi...", end=" ", flush=True)
+                    resp = call_kimi_vision(str(png_path), sig)
+                    used_model = KIMI_VL_MODEL if "error" not in resp else QWEN_VL_MODEL
 
             if "error" in resp and resp.get("parsed") is None:
                 print(f"API FAIL: {resp['error'][:80]}")
@@ -310,9 +360,14 @@ def run_visual_scorer(date=None, dry_run=False):
                 print(f"JSON FAIL: {str(parsed)[:60]}")
                 fail += 1; continue
 
+            is_fallback = (used_model == KIMI_VL_MODEL and model == "auto")
+
             # 生成 visual_score JSON（V3.10: 不再包含评分，仅 observation + blind_spot + entry）
             visual_json = json.dumps({
-                "model": QWEN_VL_MODEL, "date": date,
+                "model": used_model,
+                "fallback": is_fallback,
+                "original_model": QWEN_VL_MODEL if is_fallback else None,
+                "date": date,
                 "observation": parsed.get("observation",""),
                 "blind_spot_notes": parsed.get("blind_spot_notes",""),
                 "entry_analysis": parsed.get("entry_analysis","")
@@ -324,7 +379,8 @@ def run_visual_scorer(date=None, dry_run=False):
 
             entry = parsed.get("entry_analysis","")[:25]
             blind = parsed.get("blind_spot_notes","")[:20]
-            print(f"OK | {entry}... | BSPOT: {blind}...")
+            fb_marker = " [FB]" if is_fallback else ""
+            print(f"OK{fb_marker} | {entry}... | BSPOT: {blind}...")
             ok += 1
 
         except Exception as e:
@@ -347,8 +403,13 @@ def run_visual_scorer(date=None, dry_run=False):
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    date = None; dry = "--dry" in args
-    for a in args:
+    date = None
+    dry = "--dry" in args
+    no_fallback = "--no-fallback" in args
+    model = "auto"
+    for i, a in enumerate(args):
         if len(a) == 8 and a.isdigit():
-            date = a; break
-    run_visual_scorer(date=date, dry_run=dry)
+            date = a
+        elif a == "--model" and i + 1 < len(args):
+            model = args[i + 1]
+    run_visual_scorer(date=date, dry_run=dry, model=model, fallback=not no_fallback)

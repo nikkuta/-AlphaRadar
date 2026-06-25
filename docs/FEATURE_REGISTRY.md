@@ -1,7 +1,7 @@
 # AlphaRadar V3.12 — 功能清单与模块地图
 
 > **用途**：AI 修改代码前必须先查阅此文档，确认功能已存在及对应文件位置，避免重复开发或误改。
-> **版本**: V3.12 | **更新**: 2026-06-23 — 新增 T+10 MA10 动量追踪器；前端三维打分明细语义转换；市值前置过滤（≥100亿）
+> **版本**: V3.12 | **更新**: 2026-06-25 — 新增 T+10 MA10 动量追踪器；前端三维打分明细语义转换；市值前置过滤（≥100亿）；pipeline signals 全量同步兜底；K 线弹窗同票多信号支持；Pending 回填年龄限制 + 归档；Visual Scorer 新增 Kimi fallback
 
 ---
 
@@ -338,6 +338,8 @@ DNS:
 
 **V3.10 变更**: 删除五维评分（实测 8/9 同分 76/100，无区分度）；删除交叉校验 DeepSeek 调用；新增 `blind_spot_notes` 字段。交叉校验改为三维诊断（确定性公式），由 scoring_engine 独立完成。
 
+**V3.12 变更**: 新增 **Kimi-VL fallback**。当 Qwen-VL（qwen3.7-plus）超时或返回错误时，自动切换到 Kimi-VL（`kimi-latest`）完成分析；支持 `--model` 和 `--no-fallback` 参数。`visual_score` JSON 新增 `fallback` / `original_model` 字段标记模型来源。
+
 **执行流程**:
 ```
 Pipeline Step 5b
@@ -345,6 +347,7 @@ Pipeline Step 5b
   → 查 daily_indicators (120天OHLCV+MA) + rs_daily (RS时序)
   → mplfinance 渲染三区K线图 (1200x800 PNG)
   → 调用 Qwen-VL API 传入 base64 图片 + 盲区补漏 Prompt
+  → Qwen 失败/超时 → 自动 fallback 到 Kimi-VL
   → 解析 JSON: observation + blind_spot_notes + entry_analysis
   → UPDATE signals SET visual_score = '{...}'
 ```
@@ -365,8 +368,10 @@ Pipeline Step 5b
 
 **用法**:
 ```bash
-python scripts/visual_scorer.py 20260610              # 对当天所有信号股评分
-python scripts/visual_scorer.py 20260610 --dry      # 仅生成图表，不调 API
+python scripts/visual_scorer.py 20260610                 # 默认 Qwen，失败自动 fallback Kimi
+python scripts/visual_scorer.py 20260610 --dry          # 仅生成图表，不调 API
+python scripts/visual_scorer.py 20260610 --model kimi   # 强制使用 Kimi
+python scripts/visual_scorer.py 20260610 --no-fallback  # 禁用 fallback，只用主模型
 ```
 
 ---
@@ -744,20 +749,27 @@ python scripts/scan_market.py 20260610 --offset=300 --scan-limit=300  # 第 2 �
 python scripts/scan_market.py 20260610
 ```
 
-### 10.2 pipeline.py（完整七步流水线 V3.8-L）
+### 10.2 pipeline.py（完整七步流水线 V3.8-L → V3.12）
 **文件**: `scripts/pipeline.py`
 
-**执行流程** (V3.8-L 七步):
+**执行流程**:
 1. `scan_market.py` — 全市场 Tushare 扫描 + 策略筛选
 2. `feishu_adapter.py` — 飞书私域小作文拉取
 3. `market_radar.py` — 大盘趋势（V3.0 新接入管线）
 4. `theme_radar.py` — 主线雷达 TOP100+AI聚类（V3.0 新接入管线）
 5. `scoring_engine.py` — V3.0 三维融合打分（替代旧 master_agent）
-5b. `visual_scorer.py` — 🆕 AI 视觉图形评分（Qwen-VL 看图打分）
+5b. `visual_scorer.py` — 🆕 AI 视觉图形评分（Qwen-VL + Kimi fallback）
+5c. `tracker_engine.py` — 🆕 T+10 MA10 动量守恒追踪
 6. `sync_to_supabase.py` — Supabase 数据同步
 6b. `sync_to_supabase.py --table signals` — signals 表全量同步兜底
-   → `tracker_engine.py` 会更新历史信号日的 `tracker_days` / `tracker_alert` 等字段，仅同步当天 date 会漏掉历史记录。
-7. `app.py` — 🆕 后台启动对话代理服务（FastAPI + SSE）
+7. `app.py` — 后台启动对话代理服务（FastAPI + SSE）
+
+**V3.12 Pending 回填优化**:
+- 默认只处理最近 **3 个交易日**的 pending，避免历史僵尸 pending 无限拖累管线
+- 超期 pending 自动归档到 `cache/pending/archive/`，不删除、可恢复
+- 单只股票最大重试 **5 次**，超过后归档为永久失败
+- 每个 pending 文件独立开/关连接，并执行 WAL checkpoint，避免锁竞争
+- 管理脚本: `scripts/pending_archive.py`
 
 **用法**:
 ```bash
@@ -766,10 +778,20 @@ python scripts/pipeline.py 20260610 --skip-feishu              # 跳过飞书拉
 python scripts/pipeline.py 20260610 --skip-radar               # 跳过趋势判定
 python scripts/pipeline.py 20260610 --skip-theme               # 跳过主线雷达
 python scripts/pipeline.py 20260610 --skip-scoring             # 跳过打分
-python scripts/pipeline.py 20260610 --skip-visual              # 🆕 跳过视觉评分
+python scripts/pipeline.py 20260610 --skip-visual              # 跳过视觉评分
 python scripts/pipeline.py 20260610 --skip-sync                # 跳过云同步（含 6b）
 python scripts/pipeline.py 20260610 --skip-chat                # 跳过对话代理启动
+python scripts/pipeline.py 20260610 --skip-backfill            # 跳过 pending 历史回填
+python scripts/pipeline.py 20260610 --backfill-days 5          # 只回填最近 5 个交易日 pending
+python scripts/pipeline.py 20260610 --visual-model kimi        # 视觉评分强制用 Kimi
+python scripts/pipeline.py 20260610 --no-visual-fallback       # 禁用视觉评分 fallback
 python scripts/pipeline.py 20260610 --scan-limit 100           # 调试: 只扫前100只
+
+# pending 归档管理
+python scripts/pending_archive.py --list                       # 查看归档
+python scripts/pending_archive.py --retry-all                  # 全部恢复重试
+python scripts/pending_archive.py --retry 20260610             # 恢复指定日期
+python scripts/pending_archive.py --purge --days 30            # 删除 30 天前归档
 ```
 
 ### 10.3 backfill_historical_indicators.py（历史指标回填）🆕

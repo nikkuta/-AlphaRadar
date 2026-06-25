@@ -24,6 +24,10 @@ AlphaRadar V1 — 全自动管线 (Pipeline)
     python pipeline.py --skip-visual             # 跳过 AI 视觉评分
     python pipeline.py --skip-tracker            # 跳过 T+10 MA10 动量追踪
     python pipeline.py --skip-sync               # 跳过 Supabase 同步
+    python pipeline.py --skip-backfill           # 跳过 pending 历史回填
+    python pipeline.py --backfill-days 5         # 只回填最近 5 个交易日的 pending
+    python pipeline.py --visual-model kimi       # 视觉评分指定使用 Kimi
+    python pipeline.py --no-visual-fallback      # 视觉评分禁用 Qwen → Kimi fallback
     python pipeline.py --start-chat               # 本地启动对话代理（ECS 已接管，通常无需此步）
     python pipeline.py --scan-limit 100          # 调试: 只扫前100只
 """
@@ -49,6 +53,12 @@ if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
 
 from settings import TUSHARE_TOKEN, LOCAL_DATA_START_DATE  # noqa: E402
+
+# ── Pending 回填策略 ──────────────────────────────────────────────────────────
+# 默认只处理最近 N 个交易日的 pending，避免历史僵尸 pending 无限拖累管线速度
+MAX_BACKFILL_AGE_DAYS = int(os.getenv("MAX_BACKFILL_AGE_DAYS", "3"))
+# 单只 pending 股票最大回填重试次数，超过则归档为永久失败
+MAX_BACKFILL_RETRIES = int(os.getenv("MAX_BACKFILL_RETRIES", "5"))
 
 # ── 缺口回填起点 ─────────────────────────────────────────────────────────────
 ANCHOR_DATE = "20260610"  # 数据完整性锚点：只补 0610 之后的数据
@@ -123,15 +133,52 @@ def _fill_pipeline_gaps(target_date: str, **skip_flags):
 #  待补数据自动回填 (pending 机制)
 # ═══════════════════════════════════════════════════════════════════════════════
 
-def _backfill_pending_indicators(target_date: str):
+def _load_pending_file(pf: Path) -> dict:
+    """读取 pending 文件，兼容旧版纯数组格式。"""
+    import json
+    with open(pf, "r", encoding="utf-8") as f:
+        payload = json.load(f)
+    if isinstance(payload, list):
+        return {"version": 1, "retries": 0, "stocks": payload}
+    if isinstance(payload, dict):
+        return {
+            "version": payload.get("version", 2),
+            "retries": payload.get("retries", 0),
+            "stocks": payload.get("stocks", []),
+        }
+    return {"version": 2, "retries": 0, "stocks": []}
+
+
+def _trading_day_distance(target_date: str, pending_date: str) -> int:
+    """计算两个日期之间（含端点）的交易日数量差。
+
+    优先使用 000001.SZ 缓存的交易日历；缓存不可用时退化为日历日差。
+    """
+    trading_days = _get_trading_days_from_cache(target_date)
+    if trading_days and pending_date in trading_days and target_date in trading_days:
+        start_idx = trading_days.index(pending_date)
+        end_idx = trading_days.index(target_date)
+        return max(0, end_idx - start_idx)
+    # 退化：日历日差（仅作为兜底）
+    from datetime import datetime as _dt
+    d1 = _dt.strptime(pending_date, "%Y%m%d")
+    d2 = _dt.strptime(target_date, "%Y%m%d")
+    return abs((d2 - d1).days)
+
+
+def _backfill_pending_indicators(target_date: str, max_age_days: int = None, max_retries: int = None):
     """回填历史交易日缺失的 daily_indicators 和 rs_daily 数据。
 
-    检查 cache/pending/ 目录下早于 target_date 的待补文件，
-    对其中每只股票尝试从 Tushare 拉取当日数据并写入 SQLite。
-    全部补齐则删除 pending 文件，部分补齐则更新为剩余清单。
+    - 只处理距 target_date 不超过 max_age_days 个交易日的 pending 文件
+    - 超过 age 限制或重试次数的 pending 移动到 cache/pending/archive/
+    - 每个 pending 文件独立开/关连接，并执行 WAL checkpoint
     """
     import json
+    from datetime import datetime as _dt
     from pathlib import Path
+
+    max_age_days = max_age_days if max_age_days is not None else MAX_BACKFILL_AGE_DAYS
+    max_retries = max_retries if max_retries is not None else MAX_BACKFILL_RETRIES
 
     pending_dir = PROJECT_ROOT / "cache" / "pending"
     if not pending_dir.exists():
@@ -146,27 +193,45 @@ def _backfill_pending_indicators(target_date: str):
 
     print(f"\n[PENDING-BACKFILL] ========================================")
     print(f"[PENDING-BACKFILL] 发现 {len(old_files)} 个历史待补文件")
+    print(f"[PENDING-BACKFILL] 策略: 只处理最近 {max_age_days} 个交易日内的 pending, "
+          f"单票最大重试 {max_retries} 次")
 
-    from core.data_fetcher import get_daily_data
+    archive_dir = pending_dir / "archive"
+    archive_dir.mkdir(parents=True, exist_ok=True)
+
+    from core.data_fetcher import get_daily_data, get_index_data
     from engine.indicators import calculate_original_rs
-    from core.db import get_connection, upsert_daily_indicators, upsert_rs_daily
+    from core.db import get_connection, upsert_daily_indicators, upsert_rs_daily, wal_checkpoint
 
-    conn = get_connection()
+    for pf in old_files:
+        pending_date = pf.stem
+        meta = _load_pending_file(pf)
+        stocks = meta["stocks"]
+        retries = meta.get("retries", 0)
 
-    try:
-        for pf in old_files:
-            pending_date = pf.stem
-            with open(pf, "r", encoding="utf-8") as f:
-                stocks = json.load(f)
+        age_days = _trading_day_distance(target_date, pending_date)
+        if age_days > max_age_days:
+            archive_name = f"{pending_date}_age_{age_days}d_v{meta.get('version', 2)}.json"
+            archive_path = archive_dir / archive_name
+            pf.rename(archive_path)
+            print(f"\n[PENDING-BACKFILL] {pending_date}: 超期 {age_days} 个交易日, "
+                  f"已归档到 {archive_path.name}")
+            continue
 
-            print(f"\n[PENDING-BACKFILL] {pending_date}: {len(stocks)} 只待补")
+        if not stocks:
+            pf.unlink()
+            print(f"\n[PENDING-BACKFILL] {pending_date}: 空列表, 已删除")
+            continue
 
+        print(f"\n[PENDING-BACKFILL] {pending_date}: {len(stocks)} 只待补 (已重试 {retries} 次)")
+
+        conn = get_connection()
+        try:
             daily_rows = []
             rs_rows = []
             still_pending = []
 
             # 拉取上证指数用于 RS 计算
-            from core.data_fetcher import get_index_data
             sh_idx = get_index_data("000001.SH", LOCAL_DATA_START_DATE, pending_date)
 
             for ts_code in stocks:
@@ -176,7 +241,6 @@ def _backfill_pending_indicators(target_date: str):
                     continue
 
                 # 二次校验：OHLC 全等检测（与 scan_market.py Layer 2 对齐）
-                # 防止 Tushare 回填仍返回假数据时被直接写入 daily_indicators
                 if len(df) >= 2:
                     curr = df.iloc[-1]
                     prev = df.iloc[-2]
@@ -185,11 +249,11 @@ def _backfill_pending_indicators(target_date: str):
                             and abs(float(curr["low"]) - float(prev["low"])) < 0.001
                             and abs(float(curr["close"]) - float(prev["close"])) < 0.001):
                         print(f"  [STALE-DETECT] {ts_code}: {pending_date}"
-                              f" OHLC 与前一交易日全等，跳过回填，保留 pending")
+                              f" OHLC 与前一交易日全等，保留 pending")
                         still_pending.append(ts_code)
                         continue
 
-                # 只取 pending_date 这一行
+                # 只取 pending_date 及之前数据
                 df = df[df["trade_date"] <= pending_date]
                 if len(df) < 5:
                     still_pending.append(ts_code)
@@ -238,18 +302,38 @@ def _backfill_pending_indicators(target_date: str):
                 print(f"  rs_daily: 回填 {len(rs_rows)} 行")
 
             conn.commit()
+            wal_checkpoint(conn)
 
             # 更新或删除 pending 文件
             if still_pending:
-                with open(pf, "w", encoding="utf-8") as f:
-                    json.dump(still_pending, f, ensure_ascii=False)
-                print(f"  [WARN] 仍有 {len(still_pending)} 只未补齐, 已更新 {pf.name}")
+                retries += 1
+                if retries >= max_retries:
+                    archive_name = f"{pending_date}_retries_{retries}.json"
+                    archive_path = archive_dir / archive_name
+                    with open(archive_path, "w", encoding="utf-8") as f:
+                        json.dump({
+                            "version": 2,
+                            "retries": retries,
+                            "stocks": still_pending,
+                            "archived_at": _dt.now().isoformat(),
+                            "reason": "max_retries_exceeded",
+                        }, f, ensure_ascii=False)
+                    pf.unlink()
+                    print(f"  [ARCHIVE] 重试 {retries} 次仍未补齐, 已归档 {archive_path.name}")
+                else:
+                    with open(pf, "w", encoding="utf-8") as f:
+                        json.dump({
+                            "version": 2,
+                            "retries": retries,
+                            "stocks": still_pending,
+                        }, f, ensure_ascii=False)
+                    print(f"  [WARN] 仍有 {len(still_pending)} 只未补齐, 已更新 {pf.name} (retries={retries})")
             else:
                 pf.unlink()
                 print(f"  [OK] {pending_date} 全部补齐, 已删除 {pf.name}")
 
-    finally:
-        conn.close()
+        finally:
+            conn.close()
 
     print(f"[PENDING-BACKFILL] ========================================\n")
 
@@ -487,6 +571,10 @@ def run_pipeline(
     since_hours: int = None,
     skip_chat: bool = True,
     skip_preflight: bool = False,
+    skip_backfill: bool = False,
+    backfill_days: int = None,
+    visual_model: str = "auto",
+    visual_fallback: bool = True,
     _is_gap_fill: bool = False,  # 内部标记：缺口补跑时不递归检测缺口
 ):
     """执行完整的盘后全自动管线: gap-fill → scan → feishu → radar → theme → scoring → sync → chat。"""
@@ -512,8 +600,10 @@ def run_pipeline(
         since_hours = 0  # 缺口补跑不等待 Tushare 数据就绪
 
     # ── 待补数据回填：补齐历史交易日缺失的 daily_indicators / rs_daily ──
-    if not _is_gap_fill:
-        _backfill_pending_indicators(date)
+    if not _is_gap_fill and not skip_backfill:
+        _backfill_pending_indicators(date, max_age_days=backfill_days)
+    elif skip_backfill:
+        print(f"\n[SKIP] Pending 回填 (--skip-backfill)")
 
     total_start = time.time()
     results = {}
@@ -521,7 +611,10 @@ def run_pipeline(
     print(f"\n{'#'*60}")
     print(f"#  AlphaRadar V1 — 盘后全自动管线")
     print(f"#  日期: {date}")
-    print(f"#  选项: skip_feishu={skip_feishu} skip_radar={skip_radar} skip_theme={skip_theme} skip_scoring={skip_scoring} skip_visual={skip_visual} skip_tracker={skip_tracker} skip_sync={skip_sync}")
+    print(f"#  选项: skip_feishu={skip_feishu} skip_radar={skip_radar} skip_theme={skip_theme} "
+          f"skip_scoring={skip_scoring} skip_visual={skip_visual} skip_tracker={skip_tracker} "
+          f"skip_sync={skip_sync} skip_backfill={skip_backfill} backfill_days={backfill_days} "
+          f"visual_model={visual_model} visual_fallback={visual_fallback}")
     if scan_limit > 0:
         print(f"#  调试: scan_limit={scan_limit}")
     print(f"{'#'*60}")
@@ -544,6 +637,17 @@ def run_pipeline(
                 print(preflight_result.stderr)
             return False
         print("[PIPELINE] [PREFLIGHT] ✅ 前置校验通过，继续执行\n")
+
+    # ── WAL checkpoint: 确保前序 backfill/gap-fill 连接已完全释放 ──
+    # 避免 scan 子进程在 Windows 下因 WAL 未刷盘而写库被锁 (database is locked)
+    try:
+        import sqlite3 as _sqlite3
+        _wal_conn = _sqlite3.connect(str(PROJECT_ROOT / "cache" / "alpha_radar.db"))
+        _wal_conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+        _wal_conn.close()
+        print("[PIPELINE] [WAL] checkpoint 完成，DB 已刷新")
+    except Exception as _e:
+        print(f"[PIPELINE] [WAL] checkpoint 跳过: {_e}")
 
     # ── Step 1: 全市场扫描 ────────────────────────────────
     scan_cmd = [sys.executable, "scripts/scan_market.py", date]
@@ -613,7 +717,9 @@ def run_pipeline(
             print(f"\n[SKIP] Step 5b/7: AI 视觉评分 (--skip-visual)")
             results["visual"] = {"success": True, "duration": 0, "message": "Skipped"}
         else:
-            visual_cmd = [sys.executable, "scripts/visual_scorer.py", date]
+            visual_cmd = [sys.executable, "scripts/visual_scorer.py", date, f"--model={visual_model}"]
+            if not visual_fallback:
+                visual_cmd.append("--no-fallback")
             results["visual"] = _run_step("Step 5b/7: AI 视觉图形评分", visual_cmd, timeout=1800)
 
         # ── Step 5c: T+10 MA10 动量守恒追踪 🆕 ───────────────────────────────────
@@ -704,6 +810,10 @@ if __name__ == "__main__":
     if "--skip-chat" in args:
         skip_chat = True
     skip_preflight = "--skip-preflight" in args
+    skip_backfill = "--skip-backfill" in args
+    backfill_days = None
+    visual_model = "auto"
+    visual_fallback = "--no-visual-fallback" not in args
     scan_limit = 0
     since_hours = None
 
@@ -720,6 +830,16 @@ if __name__ == "__main__":
             except ValueError:
                 print(f"[ERROR] --since 需要整数参数，收到: {args[i]}")
                 sys.exit(1)
+        elif arg == "--backfill-days" and i + 1 < len(args):
+            i += 1
+            try:
+                backfill_days = int(args[i])
+            except ValueError:
+                print(f"[ERROR] --backfill-days 需要整数参数，收到: {args[i]}")
+                sys.exit(1)
+        elif arg == "--visual-model" and i + 1 < len(args):
+            i += 1
+            visual_model = args[i]
         elif arg in ("--help", "-h"):
             print(__doc__)
             sys.exit(0)
@@ -738,6 +858,10 @@ if __name__ == "__main__":
         skip_sync=skip_sync,
         skip_chat=skip_chat,
         skip_preflight=skip_preflight,
+        skip_backfill=skip_backfill,
+        backfill_days=backfill_days,
+        visual_model=visual_model,
+        visual_fallback=visual_fallback,
         scan_limit=scan_limit,
         since_hours=since_hours,
     )

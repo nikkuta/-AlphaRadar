@@ -193,7 +193,11 @@ def main():
             print(f"--- 进度: {i}/{total} ({pct}%) | VCP: {len(vcp_hits)} | 突破: {len(breakout_hits)} ---")
 
         # ── 拉取日 K 线 ──
-        df = get_daily_data(ts_code, start_date=START_DATE, end_date=END_DATE)
+        try:
+            df = get_daily_data(ts_code, start_date=START_DATE, end_date=END_DATE)
+        except Exception as e:
+            print(f"[FATAL] {ts_code} {name}: get_daily_data 异常: {e}")
+            raise
 
         if df.empty:
             no_data_count += 1
@@ -459,14 +463,19 @@ def main():
         bar = "#" * int(pct / 2)
         print(f"  {label}: {count} 只 ({pct}%) {bar}")
 
-    # ── 记录无数据股票到 pending 文件，供次日自动回填 ──────────────────────
+    # ── 记录无数据股票到 pending 文件，供后续自动回填 ───────────────────────
     if pending_stocks:
         PENDING_DIR.mkdir(parents=True, exist_ok=True)
         pending_file = PENDING_DIR / f"{END_DATE}.json"
+        pending_payload = {
+            "version": 2,
+            "retries": 0,
+            "stocks": pending_stocks,
+        }
         with open(pending_file, "w", encoding="utf-8") as f:
-            json.dump(pending_stocks, f, ensure_ascii=False)
+            json.dump(pending_payload, f, ensure_ascii=False)
         print(f"\n[PENDING] {len(pending_stocks)} 只股票无 {END_DATE} 数据, 已记录到 {pending_file}")
-        print(f"  (次日管线运行时会自动回填)")
+        print(f"  (后续管线运行时会自动回填，超期/重试耗尽后归档)")
     print()
 
 

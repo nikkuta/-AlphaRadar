@@ -87,6 +87,14 @@ QWEN_BASE_URL: str = os.getenv(
 ).strip()
 QWEN_VL_MODEL: str = os.getenv("QWEN_VL_MODEL", "qwen3.7-plus").strip()
 
+# Kimi 多模态 API（Qwen-VL 超时/失败时的 fallback）
+# 获取地址：https://platform.moonshot.cn/
+KIMI_API_KEY: str = os.getenv("KIMI_API_KEY", "").strip()
+KIMI_BASE_URL: str = os.getenv(
+    "KIMI_BASE_URL", "https://api.moonshot.cn/v1"
+).strip()
+KIMI_VL_MODEL: str = os.getenv("KIMI_VL_MODEL", "kimi-latest").strip()
+
 # Supabase 云数据库配置（阶段三：数据同步 + 前端读取）
 SUPABASE_URL: str = os.getenv("SUPABASE_URL", "").strip()
 SUPABASE_KEY: str = os.getenv("SUPABASE_KEY", "").strip()

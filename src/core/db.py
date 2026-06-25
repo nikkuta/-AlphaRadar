@@ -19,6 +19,13 @@ _DB_DIR = Path(__file__).resolve().parent.parent.parent / "cache"
 _DB_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = _DB_DIR / "alpha_radar.db"
 
+
+def _configure_connection(conn: sqlite3.Connection) -> sqlite3.Connection:
+    """统一配置连接参数（WAL 模式 + 合理同步级别）。"""
+    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA synchronous=NORMAL;")
+    return conn
+
 # ── 建表 SQL ────────────────────────────────────────────────────────────────────
 
 _SQL_MARKET_BREADTH = """
@@ -224,11 +231,16 @@ CREATE INDEX IF NOT EXISTS idx_macro_date ON market_macro_daily(date);
 
 
 def get_connection() -> sqlite3.Connection:
-    """获取数据库连接（单例），启用 WAL 模式提升并发写入性能。"""
-    conn = sqlite3.connect(str(DB_PATH))
-    conn.execute("PRAGMA journal_mode=WAL;")
-    conn.execute("PRAGMA synchronous=NORMAL;")
-    return conn
+    """获取数据库连接（每次新建并配置 WAL 模式）。
+
+    调用方负责关闭连接。如需长连接或 checkpoint 控制，可在外部持有该连接。
+    """
+    return _configure_connection(sqlite3.connect(str(DB_PATH)))
+
+
+def wal_checkpoint(conn: sqlite3.Connection, mode: str = "TRUNCATE") -> None:
+    """对指定连接执行 WAL checkpoint，减少 -wal/-shm 文件堆积。"""
+    conn.execute(f"PRAGMA wal_checkpoint({mode});")
 
 
 def init_db():
