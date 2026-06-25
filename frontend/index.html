@@ -171,6 +171,7 @@
         .cluster-toggle { cursor: pointer; color: #475569; transition: color 0.15s; user-select: none; font-size: 1.3rem; line-height: 1; padding: 0 0.2rem; }
         .cluster-toggle:hover { color: #94a3b8; }
         .cluster-stocks.collapsed { display: none; }
+        .section-body.collapsed { display: none; }
     </style>
 </head>
 <body class="bg-[#0b1120] text-slate-200 min-h-screen">
@@ -294,11 +295,26 @@
 <div id="tab-选股" class="tab-panel">
 <section id="layer-tracker" class="space-y-3 sm:space-y-4 mb-5 sm:mb-6">
     <div class="flex items-center justify-between flex-wrap gap-2">
-        <h2 class="text-sm sm:text-base font-bold text-slate-200">🔔 今日追踪提醒 <span id="trackerCount" class="text-slate-500 font-normal text-xs"></span></h2>
+        <div class="flex items-center gap-1">
+            <h2 class="text-sm sm:text-base font-bold text-slate-200">🔔 今日追踪提醒 <span id="trackerCount" class="text-slate-500 font-normal text-xs"></span></h2>
+            <span class="cluster-toggle" onclick="toggleSection('tracker')" title="折叠/展开">▾</span>
+        </div>
     </div>
-    <div id="trackerAlertsCard" class="glass-card rounded-xl overflow-hidden">
-        <div id="trackerAlertsBody" class="p-2 sm:p-3">
-            <!-- JS 动态渲染 -->
+    <div id="trackerAlertsCard" class="glass-card rounded-xl overflow-hidden section-body">
+        <div class="overflow-x-auto">
+            <table class="w-full text-xs sm:text-sm" id="trackerTable">
+                <thead>
+                    <tr class="text-slate-500 border-b border-slate-700/50">
+                        <th class="text-left px-2 sm:px-3 py-2 font-medium w-14">代码</th>
+                        <th class="text-left px-2 sm:px-3 py-2 font-medium w-20">名称</th>
+                        <th class="text-center px-2 sm:px-3 py-2 font-medium w-20">买点</th>
+                        <th class="text-right px-2 sm:px-3 py-2 font-medium">追踪</th>
+                    </tr>
+                </thead>
+                <tbody id="trackerAlertsBody">
+                    <!-- JS 动态渲染 -->
+                </tbody>
+            </table>
         </div>
         <div id="trackerAlertsEmpty" class="hidden p-6 text-center text-slate-500 text-sm">
             今日无追踪买点提醒
@@ -307,10 +323,13 @@
 </section>
 <section id="layer-signals" class="space-y-3 sm:space-y-4">
     <div class="flex items-center justify-between flex-wrap gap-2">
-        <h2 class="text-sm sm:text-base font-bold text-slate-200">🎯 信号池 · 选股成果 <span id="signalCount" class="text-slate-500 font-normal text-xs"></span></h2>
+        <div class="flex items-center gap-1">
+            <h2 class="text-sm sm:text-base font-bold text-slate-200">🎯 信号池 · 选股成果 <span id="signalCount" class="text-slate-500 font-normal text-xs"></span></h2>
+            <span class="cluster-toggle" onclick="toggleSection('signals')" title="折叠/展开">▾</span>
+        </div>
     </div>
     <!-- 筛选器 -->
-    <div class="glass-card rounded-xl p-2 sm:p-3 flex flex-wrap items-center gap-2 sm:gap-3">
+    <div class="glass-card rounded-xl p-2 sm:p-3 flex flex-wrap items-center gap-2 sm:gap-3 section-body signals-body">
         <div class="flex items-center gap-1.5 text-xs text-slate-400">
             <span>总分 ≥</span>
             <input type="range" id="filterScore" min="0" max="100" value="0" class="w-16 sm:w-24 accent-sky-500">
@@ -319,7 +338,7 @@
         <button id="filterReset" class="text-xs text-slate-500 hover:text-slate-300 transition">重置</button>
     </div>
     <!-- 信号表格 -->
-    <div class="glass-card rounded-xl overflow-hidden">
+    <div class="glass-card rounded-xl overflow-hidden section-body signals-body">
         <div class="overflow-x-auto">
             <table class="w-full text-xs sm:text-sm" id="signalTable">
                 <thead>
@@ -1276,6 +1295,16 @@ function toggleClusterStocks(el) {
     el.textContent = stocks.classList.contains('collapsed') ? '▸' : '▾';
 }
 
+function toggleSection(name) {
+    const bodies = name === 'tracker'
+        ? document.querySelectorAll('#trackerAlertsCard.section-body')
+        : document.querySelectorAll('.signals-body');
+    const toggle = event.currentTarget;
+    const isCollapsed = bodies.length > 0 && bodies[0].classList.contains('collapsed');
+    bodies.forEach(b => b.classList.toggle('collapsed'));
+    toggle.textContent = isCollapsed ? '▾' : '▸';
+}
+
 // ── 3. 底部信号池：筛选 + 表格 + 展开（AI总评+Agent D）──
 let signalFilterState = { minScore: 0 };
 let signalSortField = 'total';
@@ -1355,7 +1384,7 @@ function applySignalFilter(signals) {
         const rowId = `row-${i}`;
 
         return `<tbody class="signal-group">
-            <tr class="signal-row border-b border-slate-700/30" id="${rowId}" onclick="toggleSignalDetail('${detailId}','${rowId}'); openKlineModal('${s.ts_code}')">
+            <tr class="signal-row border-b border-slate-700/30" id="${rowId}" onclick="_klineSource='signals'; toggleSignalDetail('${detailId}','${rowId}'); openKlineModal('${s.ts_code}')">
                 <td class="px-2 sm:px-3 py-2 font-mono text-slate-400 text-[10px] sm:text-xs">${(s.ts_code || '').replace('.SZ','').replace('.SH','')}</td>
                 <td class="px-2 sm:px-3 py-2 font-medium text-slate-200 whitespace-nowrap">${s.name} ${badges.join('')}</td>
                 <td class="px-2 sm:px-3 py-2 text-right font-mono ${pctCls}">${pctSign}${(s.pct_chg || 0).toFixed(2)}%</td>
@@ -1412,28 +1441,22 @@ function renderTrackerAlerts(alerts) {
         const isBounce = a.alert === 'BOUNCE';
         const label = isBounce ? '网球弹跳' : '口袋支点';
         const badgeCls = isBounce
-            ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/25'
-            : 'bg-sky-500/15 text-sky-400 border-sky-500/25';
+            ? 'bg-emerald-500/20 text-emerald-400'
+            : 'bg-sky-500/20 text-sky-400';
         const code = (a.ts_code || '').replace('.SZ', '').replace('.SH', '');
         const days = a.tracker_days || 0;
         return `
-        <div class="grid grid-cols-[1fr_auto] sm:grid-cols-[1fr_auto] items-center py-1.5 px-2 rounded hover:bg-slate-700/20 cursor-pointer"
-             onclick="openTrackerKline('${a.ts_code}', '${a.signal_date}')">
-            <div class="flex items-center gap-2 sm:gap-3 min-w-0">
-                <span class="text-xs sm:text-sm font-medium text-slate-200 truncate">${a.name || '—'}</span>
-                <span class="text-[10px] sm:text-xs font-mono text-slate-500 shrink-0">${code}</span>
-                <span class="text-[10px] sm:text-xs px-1.5 py-0.5 rounded border shrink-0 ${badgeCls}">${label}</span>
-            </div>
-            <div class="flex items-center gap-2 sm:gap-3 text-[10px] sm:text-xs text-slate-400 shrink-0">
-                <span>入选第 <span class="font-mono text-slate-300">${days}</span> 天</span>
-                <span class="text-slate-500 w-16 text-right">${a.signal_date || ''}</span>
-            </div>
-        </div>`;
+        <tr class="signal-row border-b border-slate-700/30" onclick="openTrackerKline('${a.ts_code}', '${a.signal_date}')">
+            <td class="px-2 sm:px-3 py-2 font-mono text-slate-400 text-[10px] sm:text-xs">${code}</td>
+            <td class="px-2 sm:px-3 py-2 font-medium text-slate-200 whitespace-nowrap">${a.name || '—'}</td>
+            <td class="px-2 sm:px-3 py-2 text-center"><span class="text-[10px] sm:text-xs px-1.5 py-0.5 rounded ${badgeCls}">${label}</span></td>
+            <td class="px-2 sm:px-3 py-2 text-right text-[10px] sm:text-xs text-slate-400 whitespace-nowrap">入选第 <span class="font-mono text-slate-300">${days}</span> 天</td>
+        </tr>`;
     }).join('');
 }
 
 function openTrackerKline(tsCode, signalDate) {
-    // 不传 tracker_alert_log 瘦数据到 K 线弹窗，让它自己从 Supabase 查完整信号
+    _klineSource = 'tracker';
     openKlineModal(tsCode, null, signalDate);
 }
 
@@ -1525,6 +1548,7 @@ async function fetchKlineFromSupabase(tsCode) {
 // ── Modal 打开 / 关闭 ───────────────────────────────────
 let modalCharts = {};
 let _openingKlineTs = null;  // 重入防护：记录正在打开的 ts_code
+let _klineSource = 'signals'; // 'signals' | 'tracker' — 滑动切换用不同列表
 
 async function openKlineModal(tsCode, signalData = null, signalDate = null) {
     // 清除全屏状态
@@ -1557,22 +1581,9 @@ async function openKlineModal(tsCode, signalData = null, signalDate = null) {
 
     const priceEl = document.getElementById('modalStockPrice');
     const chgEl = document.getElementById('modalStockChange');
-    if (signal.close != null) {
-        priceEl.textContent = signal.close.toFixed(2);
-        const pct = signal.pct_chg;
-        if (pct != null) {
-            const prevClose = signal.close / (1 + pct / 100);
-            const chgAmt = signal.close - prevClose;
-            const sign = pct >= 0 ? '+' : '';
-            chgEl.textContent = `${sign}${chgAmt.toFixed(2)} (${sign}${pct.toFixed(2)}%)`;
-            chgEl.className = 'text-sm font-mono ' + (pct >= 0 ? 'text-up' : 'text-down');
-        } else {
-            chgEl.textContent = '';
-        }
-    } else {
-        priceEl.textContent = '';
-        chgEl.textContent = '';
-    }
+    // 价格/涨跌先留空，等 K 线数据加载后用最新一天填充
+    priceEl.textContent = '—';
+    chgEl.textContent = '';
 
     // ── Tracker 状态徽章 ──
     const trackerStatusEl = document.getElementById('modalTrackerStatus');
@@ -1580,7 +1591,13 @@ async function openKlineModal(tsCode, signalData = null, signalDate = null) {
         const alertLabel = signal.tracker_alert === 'BOUNCE' ? '· 网球弹跳'
             : signal.tracker_alert === 'POCKET' ? '· 口袋支点' : '';
         const daysText = signal.tracker_days != null ? `D${signal.tracker_days}` : '';
-        trackerStatusEl.textContent = `${signal.tracker_status} ${daysText} ${alertLabel}`.trim();
+        if (signal.tracker_status === 'DEAD') {
+            trackerStatusEl.textContent = '失效';
+        } else if (signal.tracker_status === 'EXPIRED') {
+            trackerStatusEl.textContent = '过期';
+        } else {
+            trackerStatusEl.textContent = `${alertLabel ? daysText + ' ' + alertLabel : daysText}`.trim();
+        }
         trackerStatusEl.classList.remove('hidden');
         if (signal.tracker_status === 'DEAD') {
             trackerStatusEl.className = 'text-[11px] font-mono px-1.5 py-0.5 rounded bg-red-500/15 text-red-400 border border-red-500/25';
@@ -1672,6 +1689,20 @@ async function openKlineModal(tsCode, signalData = null, signalDate = null) {
         // 失败时清除锁，允许重试
         _openingKlineTs = null;
     } else {
+        // 用最新一天 K 线数据更新价格/涨跌
+        const lastIdx = kd.klines.length - 1;
+        const lastClose = kd.klines[lastIdx][1];  // [open, close, low, high]
+        const prevClose = lastIdx > 0 ? kd.klines[lastIdx - 1][1] : kd.klines[lastIdx][0];
+        const priceEl = document.getElementById('modalStockPrice');
+        const chgEl = document.getElementById('modalStockChange');
+        if (lastClose != null) {
+            priceEl.textContent = lastClose.toFixed(2);
+            const chgAmt = lastClose - prevClose;
+            const pct = prevClose !== 0 ? (chgAmt / prevClose) * 100 : 0;
+            const sign = pct >= 0 ? '+' : '';
+            chgEl.textContent = `${sign}${chgAmt.toFixed(2)} (${sign}${pct.toFixed(2)}%)`;
+            chgEl.className = 'text-sm font-mono ' + (pct >= 0 ? 'text-up' : 'text-down');
+        }
         requestAnimationFrame(() => {
             // 再次检查：渲染时可能已被覆盖
             if (_openingKlineTs !== tsCode) return;
@@ -1716,11 +1747,16 @@ function closeKlineModal() {
         const dx = e.changedTouches[0].clientX - swipeX;
         const dy = e.changedTouches[0].clientY - swipeY;
         if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy)) return;
-        const signals = (allData?.signals || []).slice().sort((a, b) => (b.total_score || 0) - (a.total_score || 0));
-        if (signals.length < 2) return;
-        const idx = signals.findIndex(s => s.ts_code === _openingKlineTs);
+        let swipeList;
+        if (_klineSource === 'tracker') {
+            swipeList = (allData?.trackerAlerts || []).slice();
+        } else {
+            swipeList = (allData?.signals || []).slice().sort((a, b) => (b.total_score || 0) - (a.total_score || 0));
+        }
+        if (swipeList.length < 2) return;
+        const idx = swipeList.findIndex(s => s.ts_code === _openingKlineTs);
         if (idx < 0) return;
-        const next = dx < 0 ? (idx + 1) % signals.length : (idx - 1 + signals.length) % signals.length;  // ← 低分，→ 高分
+        const next = dx < 0 ? (idx + 1) % swipeList.length : (idx - 1 + swipeList.length) % swipeList.length;
         // 滑动动画
         panel.style.transition = 'transform 0.2s ease-out';
         panel.style.transform = 'translateX(' + (dx < 0 ? '-60px' : '60px') + ')';
@@ -1729,7 +1765,7 @@ function closeKlineModal() {
             panel.style.transition = 'none';
             panel.style.transform = '';
             panel.style.opacity = '';
-            openKlineModal(signals[next].ts_code);
+            openKlineModal(swipeList[next].ts_code);
         }, 180);
     });
 })();
