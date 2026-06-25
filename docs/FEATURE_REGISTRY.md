@@ -755,17 +755,19 @@ python scripts/scan_market.py 20260610
 5. `scoring_engine.py` — V3.0 三维融合打分（替代旧 master_agent）
 5b. `visual_scorer.py` — 🆕 AI 视觉图形评分（Qwen-VL 看图打分）
 6. `sync_to_supabase.py` — Supabase 数据同步
+6b. `sync_to_supabase.py --table signals` — signals 表全量同步兜底
+   → `tracker_engine.py` 会更新历史信号日的 `tracker_days` / `tracker_alert` 等字段，仅同步当天 date 会漏掉历史记录。
 7. `app.py` — 🆕 后台启动对话代理服务（FastAPI + SSE）
 
 **用法**:
 ```bash
-python scripts/pipeline.py 20260610                            # 完整七步管线
+python scripts/pipeline.py 20260610                            # 完整管线（含 6b signals 全量同步）
 python scripts/pipeline.py 20260610 --skip-feishu              # 跳过飞书拉取
 python scripts/pipeline.py 20260610 --skip-radar               # 跳过趋势判定
 python scripts/pipeline.py 20260610 --skip-theme               # 跳过主线雷达
 python scripts/pipeline.py 20260610 --skip-scoring             # 跳过打分
 python scripts/pipeline.py 20260610 --skip-visual              # 🆕 跳过视觉评分
-python scripts/pipeline.py 20260610 --skip-sync                # 跳过云同步
+python scripts/pipeline.py 20260610 --skip-sync                # 跳过云同步（含 6b）
 python scripts/pipeline.py 20260610 --skip-chat                # 跳过对话代理启动
 python scripts/pipeline.py 20260610 --scan-limit 100           # 调试: 只扫前100只
 ```

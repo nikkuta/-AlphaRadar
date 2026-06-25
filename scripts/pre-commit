@@ -1,0 +1,32 @@
+#!/bin/sh
+# AlphaRadar Git Pre-commit Hook
+# ================================
+# 在每次 commit 前自动运行冒烟测试和快速前置校验。
+# 安装方式: copy scripts\pre-commit .git\hooks\pre-commit (Windows)
+#           cp scripts/pre-commit .git/hooks/pre-commit   (Unix)
+
+echo "[HOOK] Running AlphaRadar pre-commit checks..."
+
+# 获取项目根目录（hook 运行时的当前目录通常是项目根）
+PROJECT_ROOT=$(pwd)
+
+# L4: 冒烟测试（快速模式）
+echo "[HOOK] L4: Smoke test (quick)..."
+python tests/smoke_test.py --quick
+if [ $? -ne 0 ]; then
+    echo "[HOOK] ❌ Smoke test failed. Commit aborted."
+    echo "[HOOK] Run 'python tests/smoke_test.py' for details."
+    exit 1
+fi
+
+# L0: 前置校验（快速模式）
+echo "[HOOK] L0: Preflight (quick)..."
+python scripts/preflight.py --quick
+if [ $? -ne 0 ]; then
+    echo "[HOOK] ❌ Preflight failed. Commit aborted."
+    echo "[HOOK] Run 'python scripts/preflight.py' for details."
+    exit 1
+fi
+
+echo "[HOOK] ✅ All checks passed. Proceeding with commit."
+exit 0

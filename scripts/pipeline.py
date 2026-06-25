@@ -12,6 +12,7 @@ AlphaRadar V1 — 全自动管线 (Pipeline)
   Step 5b/7: visual_scorer.py      (AI 视觉图形评分)
   Step 5c/7: tracker_engine.py     (V3.11 T+10 MA10 动量守恒追踪)
   Step 6/7: sync_to_supabase.py    (Supabase 数据同步)
+  Step 6b/7: sync_to_supabase.py --table signals  (signals 全量同步 — tracker 会更新历史信号日)
   Step 7/7: app.py                 (启动对话代理 FastAPI 服务，默认跳过—ECS 已接管；用 --start-chat 启用)
 
 用法:
@@ -630,6 +631,10 @@ def run_pipeline(
         else:
             sync_cmd = [sys.executable, "scripts/sync_to_supabase.py", date]
             results["sync"] = _run_step("Step 6/7: Supabase 数据同步", sync_cmd, timeout=600)
+            # tracker_engine 会更新历史信号日的 tracker 字段，必须全量同步 signals 表兜底
+            if results["sync"]["success"]:
+                signals_sync_cmd = [sys.executable, "scripts/sync_to_supabase.py", "--table", "signals"]
+                results["sync_signals"] = _run_step("Step 6b/7: Supabase signals 全量同步", signals_sync_cmd, timeout=300)
 
     # ── Step 7: 对话代理服务（默认跳过，ECS 已接管；--start-chat 启用本地服务）──
     if skip_chat:

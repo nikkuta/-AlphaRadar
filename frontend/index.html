@@ -1575,18 +1575,30 @@ async function openKlineModal(tsCode, signalData = null, signalDate = null) {
     // 重入防护：如果正在打开同一只股票，跳过（防止 hashchange 触发重复调用）
     if (_openingKlineTs === tsCode) return;
 
-    let signal = signalData || (allData?.signals || []).find(s => s.ts_code === tsCode);
-    // fallback: 追踪提醒来自历史日期，allData.signals 可能没有，从 Supabase 单独查
-    if (!signal && signalDate) {
-        const res = await sbClient.from('signals').select('*').eq('ts_code', tsCode).eq('date', signalDate).maybeSingle();
+    let signal = signalData || null;
+    // 统一 signalDate 格式为 YYYYMMDD
+    const normSignalDateParam = signalDate ? signalDate.replace(/-/g, '') : null;
+    // 有 signalDate 时优先按 code+date 精确匹配（支持同票多信号，如追踪池历史日期）
+    if (!signal && normSignalDateParam) {
+        signal = (allData?.signals || []).find(s => s.ts_code === tsCode && s.date === normSignalDateParam) || null;
+    }
+    // allData 只加载当前日期，历史信号必须走 Supabase 精确查询
+    if (!signal && normSignalDateParam) {
+        const res = await sbClient.from('signals').select('*').eq('ts_code', tsCode).eq('date', normSignalDateParam).maybeSingle();
         if (!res.error && res.data) signal = res.data;
+    }
+    // 兜底：按 code 匹配首个信号（信号池场景 / 无 signalDate 的 hash 进入）
+    if (!signal) {
+        signal = (allData?.signals || []).find(s => s.ts_code === tsCode) || null;
     }
     if (!signal) { _openingKlineTs = null; return; }
 
     // 标记正在打开（后续异步操作会检查此标记，防止被覆盖）
     _openingKlineTs = tsCode;
-    const effectiveSignalDate = signalDate || signal.date || document.getElementById('datePicker').value;  // 信号触发日
-    const currentDate = document.getElementById('datePicker').value;
+    // 信号触发日统一归一化为 YYYYMMDD（Supabase 可能返回 YYYY-MM-DD 或 YYYYMMDD）
+    const rawSignalDate = signalDate || signal.date || document.getElementById('datePicker').value;
+    const effectiveSignalDate = rawSignalDate ? rawSignalDate.replace(/-/g, '') : '';
+    const currentDate = document.getElementById('datePicker').value.replace(/-/g, '');
     // 追踪池进入且信号日≠当日时，显示提示
     const hintEl = document.getElementById('signalDateHint');
     if (_klineSource === 'tracker' && effectiveSignalDate !== currentDate) {
@@ -1602,9 +1614,9 @@ async function openKlineModal(tsCode, signalData = null, signalDate = null) {
     // 全屏信息条同步填充
     document.getElementById('fsStockName').textContent = signal.name;
     document.getElementById('fsStockCode').textContent = tsCode;
-    document.getElementById('fsStockDate').textContent = effectiveSignalDate;
+    document.getElementById('fsStockDate').textContent = effectiveSignalDate.slice(0,4) + '-' + effectiveSignalDate.slice(4,6) + '-' + effectiveSignalDate.slice(6,8);
     const sdEl = document.getElementById('modalSignalDate');
-    sdEl.textContent = '⚡信号日 ' + effectiveSignalDate.slice(5);
+    sdEl.textContent = '⚡信号日 ' + effectiveSignalDate.slice(4,6) + '-' + effectiveSignalDate.slice(6,8);
     sdEl.classList.remove('hidden');
 
     const priceEl = document.getElementById('modalStockPrice');
@@ -1684,8 +1696,12 @@ async function openKlineModal(tsCode, signalData = null, signalDate = null) {
     document.getElementById('klineModal').classList.remove('hidden');
     document.body.style.overflow = 'hidden';
     // 在 modal 显示后再设 hash（避免 hashchange 在 modal 隐藏时触发重复 openKlineModal）
-    if (window.location.hash !== '#kline=' + tsCode) {
-        window.location.hash = '#kline=' + tsCode;
+    // 多信号股票必须在 hash 里带上 signalDate，否则刷新后会丢失历史信号日上下文
+    const hashStr = effectiveSignalDate
+        ? '#kline=' + encodeURIComponent(tsCode) + '&date=' + encodeURIComponent(effectiveSignalDate)
+        : '#kline=' + encodeURIComponent(tsCode);
+    if (window.location.hash !== hashStr) {
+        window.location.hash = hashStr;
     }
     const container = document.getElementById('tvStockChart');
     container.innerHTML = '<div class="flex items-center justify-center h-64"><div class="animate-pulse text-slate-500 text-sm">K线加载中...</div></div>';
@@ -1833,8 +1849,9 @@ function renderStockChart(kd, signalDate, trackerAlerts = []) {
     const vols  = kd.volumes;
     const rs    = kd.rsValues;
 
-    // 信号日标记
-    const sigDate = signalDate ? signalDate.slice(0,4)+'-'+signalDate.slice(4,6)+'-'+signalDate.slice(6,8) : null;
+    // 信号日标记（兼容 YYYYMMDD / YYYY-MM-DD 两种输入）
+    const normSignalDate = signalDate ? signalDate.replace(/-/g, '') : null;
+    const sigDate = normSignalDate ? normSignalDate.slice(0,4)+'-'+normSignalDate.slice(4,6)+'-'+normSignalDate.slice(6,8) : null;
     const sigIdx  = sigDate ? dates.indexOf(sigDate) : -1;
 
     const chart = echarts.init(container, null, { renderer: 'canvas' });
@@ -1844,9 +1861,9 @@ function renderStockChart(kd, signalDate, trackerAlerts = []) {
         backgroundColor: '#0f172a',
         textStyle: { color: '#94a3b8', fontSize: 10 },
         grid: [
-            { left: 12, right: 12, top: 12,  height: '40%' },
-            { left: 12, right: 12, top: '47%', height: '13%' },
-            { left: 12, right: 12, top: '62%', bottom: 30 },
+            { left: 12, right: 12, top: 12,  height: '55%' },
+            { left: 12, right: 12, top: '60%', height: '12%' },
+            { left: 12, right: 12, top: '75%', height: '12%' },
         ],
         xAxis: [
             { gridIndex: 0, type: 'category', data: dates, axisLine: { lineStyle: { color: '#334155' } },
@@ -1858,7 +1875,7 @@ function renderStockChart(kd, signalDate, trackerAlerts = []) {
         ],
         yAxis: [
             // K-line 价格轴：inside=true 标签内嵌左侧
-            { gridIndex: 0, type: 'value', scale: true, position: 'left',
+            { gridIndex: 0, type: 'value', scale: true, position: 'left', splitNumber: 4,
               splitLine: { lineStyle: { color: '#1e293b' } },
               axisLabel: { inside: true, color: '#94a3b8', fontSize: 10,
                 formatter: v => v.toFixed(v >= 10 ? 1 : 2) },
@@ -1883,25 +1900,29 @@ function renderStockChart(kd, signalDate, trackerAlerts = []) {
         tooltip: { trigger: 'axis', show: false },
         series: [
             // K线
-            { name: 'K线', type: 'candlestick', xAxisIndex: 0, yAxisIndex: 0, data: ohlc,
+            { name: 'K线', type: 'candlestick', xAxisIndex: 0, yAxisIndex: 0, data: ohlc, clip: false,
               itemStyle: { color: '#ef4444', color0: '#22c55e', borderColor: '#ef4444', borderColor0: '#22c55e' },
               markPoint: (() => {
                   const pts = [];
                   // 信号日标记
                   if (sigIdx >= 0) {
                       pts.push({ name: '信号', coord: [sigIdx, ohlc[sigIdx][1]],
+                          symbol: 'pin', symbolSize: 20, z: 10,
                           itemStyle: { color: '#f59e0b' },
                           label: { show: true, position: 'top', color: '#f59e0b', fontSize: 10, formatter: '信号' } });
+                  } else if (normSignalDate) {
+                      console.warn('[AlphaRadar] 信号日标记未找到:', normSignalDate, '可用日期范围:', dates[0], '...', dates[dates.length-1]);
                   }
                   // 追踪买点标记（网球弹跳 / 口袋支点）
                   for (const ta of trackerAlerts) {
-                      const taDate = ta.date.slice(0,4)+'-'+ta.date.slice(4,6)+'-'+ta.date.slice(6,8);
-                      const taIdx = dates.indexOf(taDate);
+                      const taDateRaw = (ta.date || '').replace(/-/g, '');
+                      const taDate = taDateRaw ? taDateRaw.slice(0,4)+'-'+taDateRaw.slice(4,6)+'-'+taDateRaw.slice(6,8) : '';
+                      const taIdx = taDate ? dates.indexOf(taDate) : -1;
                       if (taIdx < 0) continue;
                       const isBounce = ta.alert === 'BOUNCE';
                       pts.push({ name: isBounce ? '网球' : '支点',
                           coord: [taIdx, ohlc[taIdx][3]],  // 标在最高价上方
-                          symbol: 'pin', symbolSize: 18,
+                          symbol: 'pin', symbolSize: 18, z: 10,
                           itemStyle: { color: isBounce ? '#22c55e' : '#38bdf8' },
                           label: { show: true, position: 'top', color: isBounce ? '#22c55e' : '#38bdf8', fontSize: 9,
                               formatter: isBounce ? '网球' : '支点' } });
@@ -2274,10 +2295,12 @@ async function init() {
     const data = await loadData(currentDate);
     if (data) {
         renderAll(data);
-        // 页面加载时检查 hash：支持直接访问 #kline=XXXXXX
-        const hashMatch = window.location.hash.match(/^#kline=(.+)$/);
+        // 页面加载时检查 hash：支持直接访问 #kline=XXXXXX[&date=YYYYMMDD]
+        const hashMatch = window.location.hash.match(/^#kline=([^&]+)(?:&date=(.+))?$/);
         if (hashMatch) {
-            setTimeout(() => openKlineModal(hashMatch[1]), 200);
+            const hashTsCode = decodeURIComponent(hashMatch[1]);
+            const hashDate = hashMatch[2] ? decodeURIComponent(hashMatch[2]) : null;
+            setTimeout(() => openKlineModal(hashTsCode, null, hashDate), 200);
         }
     }
 }
@@ -2286,14 +2309,15 @@ init();
 
 // ── 浏览器前进/后退 → K线开/关 ──────────────────────────
 window.addEventListener('hashchange', () => {
-    const hashMatch = window.location.hash.match(/^#kline=(.+)$/);
+    const hashMatch = window.location.hash.match(/^#kline=([^&]+)(?:&date=(.+))?$/);
     if (hashMatch) {
-        const tsCode = hashMatch[1];
-        // 如果正在打开同一只股票（由 openKlineModal 自身设置的 hash），跳过
+        const tsCode = decodeURIComponent(hashMatch[1]);
+        const hashDate = hashMatch[2] ? decodeURIComponent(hashMatch[2]) : null;
+        // 如果正在打开同一只股票且同信号日（由 openKlineModal 自身设置的 hash），跳过
         if (_openingKlineTs === tsCode) return;
         // 从仪表盘进入 K 线（例如点前进按钮回到之前的 K 线页）
         if (document.getElementById('klineModal').classList.contains('hidden')) {
-            openKlineModal(tsCode);
+            openKlineModal(tsCode, null, hashDate);
         }
     } else {
         // hash 被清空 → 关闭 K 线，回到仪表盘
