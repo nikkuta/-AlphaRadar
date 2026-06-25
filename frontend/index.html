@@ -425,7 +425,7 @@
                         <span id="tvDateLabel" class="text-[11px] text-slate-600 font-mono"></span>
                     </div>
                 </div>
-                <div id="tvChartLegend" class="text-[11px] text-slate-300 font-mono mb-1 px-1 py-0.5 bg-slate-800/50 rounded">
+                <div id="tvChartLegend" class="text-[11px] text-slate-300 font-mono mb-1 px-1 py-0.5 bg-slate-800/50 rounded overflow-hidden" style="height:2.4em;line-height:1.2em">
                     <div id="tvLegendRow1"></div>
                     <div id="tvLegendRow2"></div>
                 </div>
@@ -1703,20 +1703,7 @@ async function openKlineModal(tsCode, signalData = null, signalDate = null) {
         // 失败时清除锁，允许重试
         _openingKlineTs = null;
     } else {
-        // 用最新一天 K 线数据更新价格/涨跌
-        const lastIdx = kd.klines.length - 1;
-        const lastClose = kd.klines[lastIdx][1];  // [open, close, low, high]
-        const prevClose = lastIdx > 0 ? kd.klines[lastIdx - 1][1] : kd.klines[lastIdx][0];
-        const priceEl = document.getElementById('modalStockPrice');
-        const chgEl = document.getElementById('modalStockChange');
-        if (lastClose != null) {
-            priceEl.textContent = lastClose.toFixed(2);
-            const chgAmt = lastClose - prevClose;
-            const pct = prevClose !== 0 ? (chgAmt / prevClose) * 100 : 0;
-            const sign = pct >= 0 ? '+' : '';
-            chgEl.textContent = `${sign}${chgAmt.toFixed(2)} (${sign}${pct.toFixed(2)}%)`;
-            chgEl.className = 'text-sm font-mono ' + (pct >= 0 ? 'text-up' : 'text-down');
-        }
+        // 价格/涨跌由 renderStockChart → setLegend(lastIdx) 统一更新
         requestAnimationFrame(() => {
             // 再次检查：渲染时可能已被覆盖
             if (_openingKlineTs !== tsCode) return;
@@ -1947,24 +1934,36 @@ function renderStockChart(kd, signalDate) {
         const closeCls = c[1] >= c[0] ? 'text-up' : 'text-down';
         const chgAmt = c[1] - prevClose;
         const amtStr = (chgAmt >= 0 ? '+' : '') + chgAmt.toFixed(2);
+        // Row1: 开高低（收盘/涨跌在顶部标题栏显示）
         let row1 = `开 <span class="text-white">${c[0].toFixed(2)}</span>  `;
         row1 += `高 <span class="text-up">${c[3].toFixed(2)}</span>  `;
-        row1 += `低 <span class="text-down">${c[2].toFixed(2)}</span>  `;
-        row1 += `收 <span class="${closeCls}">${c[1].toFixed(2)}</span>`;
-        row1 += ` <span class="${pctCls}">${amtStr} (${pctStr})</span>`;
+        row1 += `低 <span class="text-down">${c[2].toFixed(2)}</span>`;
+        // Row2: 均线+量+RS
         let row2 = '';
         if (kd.ma5[idx] != null)  row2 += `MA5 <span class="text-amber-400">${kd.ma5[idx].toFixed(2)}</span>  `;
         if (kd.ma10[idx] != null) row2 += `MA10 <span class="text-violet-400">${kd.ma10[idx].toFixed(2)}</span>  `;
         if (kd.ma20[idx] != null) row2 += `MA20 <span class="text-sky-400">${kd.ma20[idx].toFixed(2)}</span>`;
         if (kd.volumes[idx] != null) row2 += `  量 <span class="text-slate-400">${(kd.volumes[idx]/10000).toFixed(1)}万</span>`;
         if (kd.rsValues[idx] != null) row2 += `  RS <span class="text-pink-400">${kd.rsValues[idx].toFixed(2)}</span>`;
-        return { row1, row2 };
+        return { row1, row2, close: c[1], closeCls, chgAmt, amtStr, pctStr, pctCls };
     }
     function setLegend(idx) {
-        const { row1, row2 } = fmtLegend(idx);
-        legendEl1.innerHTML = row1; legendEl2.innerHTML = row2;
+        const data = fmtLegend(idx);
+        legendEl1.innerHTML = data.row1; legendEl2.innerHTML = data.row2;
         const dateLabel = document.getElementById('tvDateLabel');
         if (dateLabel) dateLabel.textContent = kd.dates[idx].slice(0,4) + '-' + kd.dates[idx].slice(4,6) + '-' + kd.dates[idx].slice(6,8);
+        // 顶部标题：收盘价 + 涨跌额/涨跌幅 跟随十字光标
+        const priceEl = document.getElementById('modalStockPrice');
+        const chgEl = document.getElementById('modalStockChange');
+        if (priceEl && chgEl) {
+            priceEl.textContent = data.close.toFixed(2);
+            priceEl.className = 'text-lg font-bold font-mono ' + (data.closeCls === 'text-up' ? 'text-up' : 'text-down');
+            chgEl.textContent = `${data.amtStr} (${data.pctStr})`;
+            chgEl.className = 'text-sm font-mono ' + data.pctCls;
+        }
+        // 全屏信息条同步
+        const fsName = document.getElementById('fsStockName');
+        if (fsName) fsName.textContent = `${document.getElementById('modalStockName').textContent}  ${data.close.toFixed(2)}  ${data.amtStr} (${data.pctStr})`;
     }
     setLegend(lastIdx);
 }
