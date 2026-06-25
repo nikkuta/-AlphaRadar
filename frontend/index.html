@@ -1763,7 +1763,7 @@ function closeKlineModal() {
         if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy)) return;
         let swipeList;
         if (_klineSource === 'tracker') {
-            swipeList = (allData?.trackerAlerts || []).slice();
+            swipeList = (allData?.trackerAlerts || []).filter(a => a.alert);
         } else {
             swipeList = (allData?.signals || []).slice().sort((a, b) => (b.total_score || 0) - (a.total_score || 0));
         }
@@ -1771,7 +1771,11 @@ function closeKlineModal() {
         const idx = swipeList.findIndex(s => s.ts_code === _openingKlineTs);
         if (idx < 0) return;
         const next = dx < 0 ? (idx + 1) % swipeList.length : (idx - 1 + swipeList.length) % swipeList.length;
-        // 滑动动画
+        const nextItem = swipeList[next];
+        // 追踪池需要传 signalDate，否则查不到历史信号数据
+        const sd = _klineSource === 'tracker' ? (nextItem.signal_date || null) : null;
+        // 滑动动画：先清除重入锁，确保 openKlineModal 不会被拦截
+        _openingKlineTs = null;
         panel.style.transition = 'transform 0.2s ease-out';
         panel.style.transform = 'translateX(' + (dx < 0 ? '-60px' : '60px') + ')';
         panel.style.opacity = '0.4';
@@ -1779,7 +1783,7 @@ function closeKlineModal() {
             panel.style.transition = 'none';
             panel.style.transform = '';
             panel.style.opacity = '';
-            openKlineModal(swipeList[next].ts_code);
+            openKlineModal(nextItem.ts_code, null, sd);
         }, 180);
     });
 })();
