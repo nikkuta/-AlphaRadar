@@ -305,11 +305,11 @@
             <table class="w-full text-xs sm:text-sm" id="trackerTable">
                 <thead>
                         <tr class="text-slate-500 border-b border-slate-700/50">
-                            <th class="text-left px-2 sm:px-3 py-2 font-medium w-14">代码</th>
-                            <th class="text-left px-1 sm:px-2 py-2 font-medium">名称</th>
-                            <th class="text-right px-1 sm:px-2 py-2 font-medium w-16">涨幅</th>
-                            <th class="text-center px-1 sm:px-2 py-2 font-medium w-14 pl-2">买点</th>
-                            <th class="text-left px-2 sm:px-3 py-2 font-medium w-14">追踪</th>
+                            <th class="text-center px-1 sm:px-3 py-2 font-medium w-1/5 sm:w-14 sm:text-left">代码</th>
+                            <th class="text-center px-1 sm:px-2 py-2 font-medium w-1/5 sm:w-auto sm:text-left">名称</th>
+                            <th class="text-center px-1 sm:px-2 py-2 font-medium w-1/5 sm:w-16 sm:text-right">涨幅</th>
+                            <th class="text-center px-1 sm:px-2 py-2 font-medium w-1/5 sm:w-14">买点</th>
+                            <th class="text-center px-1 sm:px-3 py-2 font-medium w-1/5 sm:w-14 sm:text-left">追踪</th>
                         </tr>
                     </thead>
                 <tbody id="trackerAlertsBody">
@@ -1497,11 +1497,11 @@ function renderTrackerAlerts(alerts) {
         const pctText = pctVal != null ? `${pctVal >= 0 ? '+' : ''}${pctVal.toFixed(2)}%` : '—';
         return `
         <tr class="signal-row border-b border-slate-700/30" onclick="openTrackerKline('${a.ts_code}', '${a.signal_date}')">
-            <td class="px-2 sm:px-3 py-2 font-mono text-slate-400 text-[10px] sm:text-xs">${code}</td>
-            <td class="px-1 sm:px-2 py-2 font-medium text-slate-200 whitespace-nowrap">${a.name || '—'}</td>
-            <td class="px-1 sm:px-2 py-2 text-right font-mono text-[10px] sm:text-xs ${pctCls} whitespace-nowrap">${pctText}</td>
+            <td class="px-1 sm:px-3 py-2 text-center sm:text-left font-mono text-slate-400 text-[10px] sm:text-xs">${code}</td>
+            <td class="px-1 sm:px-2 py-2 text-center sm:text-left font-medium text-slate-200 whitespace-nowrap">${a.name || '—'}</td>
+            <td class="px-1 sm:px-2 py-2 text-center sm:text-right font-mono text-[10px] sm:text-xs ${pctCls} whitespace-nowrap">${pctText}</td>
             <td class="px-1 sm:px-2 py-2 text-center pl-2"><span class="text-[10px] sm:text-xs px-1.5 py-0.5 rounded ${badgeCls}">${label}</span></td>
-            <td class="px-2 sm:px-3 py-2 text-left text-[10px] sm:text-xs text-slate-400 whitespace-nowrap"><span class="font-mono text-slate-300">D${days}</span></td>
+            <td class="px-1 sm:px-3 py-2 text-center sm:text-left text-[10px] sm:text-xs text-slate-400 whitespace-nowrap"><span class="font-mono text-slate-300">D${days}</span></td>
         </tr>`;
     }).join('');
 }
