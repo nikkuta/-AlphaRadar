@@ -1550,6 +1550,20 @@ async function fetchKlineFromSupabase(tsCode) {
     return { dates, klines, volumes, rsValues, ma5, ma10, ma20, volMa5, fromSupabase: true };
 }
 
+// ── 从 Supabase 获取追踪买点记录 ──
+async function _fetchTrackerAlerts(tsCode) {
+    if (!useSupabase || !sbClient) return [];
+    try {
+        const res = await sbClient.from('tracker_alert_log')
+            .select('date,alert,tracker_days')
+            .eq('ts_code', tsCode)
+            .order('date', { ascending: true });
+        return res.data || [];
+    } catch (e) {
+        return [];
+    }
+}
+
 // ── Modal 打开 / 关闭 ───────────────────────────────────
 let modalCharts = {};
 let _openingKlineTs = null;  // 重入防护：记录正在打开的 ts_code
@@ -1599,18 +1613,16 @@ async function openKlineModal(tsCode, signalData = null, signalDate = null) {
     priceEl.textContent = '—';
     chgEl.textContent = '';
 
-    // ── Tracker 状态徽章 ──
+    // ── Tracker 状态徽章（只显示 D天数，买点信息在 K 线图上标记）──
     const trackerStatusEl = document.getElementById('modalTrackerStatus');
     if (signal.tracker_status) {
-        const alertLabel = signal.tracker_alert === 'BOUNCE' ? '· 网球弹跳'
-            : signal.tracker_alert === 'POCKET' ? '· 口袋支点' : '';
         const daysText = signal.tracker_days != null ? `D${signal.tracker_days}` : '';
         if (signal.tracker_status === 'DEAD') {
             trackerStatusEl.textContent = '失效';
         } else if (signal.tracker_status === 'EXPIRED') {
             trackerStatusEl.textContent = '过期';
         } else {
-            trackerStatusEl.textContent = `${alertLabel ? daysText + ' ' + alertLabel : daysText}`.trim();
+            trackerStatusEl.textContent = daysText;
         }
         trackerStatusEl.classList.remove('hidden');
         if (signal.tracker_status === 'DEAD') {
@@ -1680,10 +1692,14 @@ async function openKlineModal(tsCode, signalData = null, signalDate = null) {
     document.getElementById('tvLegendRow1').textContent = '';
     document.getElementById('tvLegendRow2').textContent = '';
 
-    // ── 异步加载 K 线数据 ──
+    // ── 异步加载 K 线数据 + 追踪买点 ──
     let kd = null;
+    let trackerAlerts = [];
     try {
-        kd = await fetchKlineFromSupabase(tsCode);
+        [kd, trackerAlerts] = await Promise.all([
+            fetchKlineFromSupabase(tsCode),
+            _fetchTrackerAlerts(tsCode),
+        ]);
     } catch (e) {
         console.warn('[AlphaRadar] fetchKlineFromSupabase 异常:', e.message);
     }
@@ -1707,7 +1723,7 @@ async function openKlineModal(tsCode, signalData = null, signalDate = null) {
         requestAnimationFrame(() => {
             // 再次检查：渲染时可能已被覆盖
             if (_openingKlineTs !== tsCode) return;
-            renderStockChart(kd, effectiveSignalDate);
+            renderStockChart(kd, effectiveSignalDate, trackerAlerts);
         });
     }
 }
@@ -1807,7 +1823,7 @@ function toggleKlineFs() {
 }
 
 // ── 统一 K 线图渲染（ECharts）──────────────────────────────
-function renderStockChart(kd, signalDate) {
+function renderStockChart(kd, signalDate, trackerAlerts = []) {
     const container = document.getElementById('tvStockChart');
     container.innerHTML = '';
     if (modalCharts.tvChart) { try { modalCharts.tvChart.dispose(); } catch(e) {} }
@@ -1869,11 +1885,29 @@ function renderStockChart(kd, signalDate) {
             // K线
             { name: 'K线', type: 'candlestick', xAxisIndex: 0, yAxisIndex: 0, data: ohlc,
               itemStyle: { color: '#ef4444', color0: '#22c55e', borderColor: '#ef4444', borderColor0: '#22c55e' },
-              markPoint: sigIdx >= 0 ? { symbol: 'pin', symbolSize: 20,
-                  data: [{ name: '信号', coord: [sigIdx, ohlc[sigIdx][1]],
-                    itemStyle: { color: '#f59e0b' } }],
-                  label: { show: true, position: 'top', color: '#f59e0b', fontSize: 10, formatter: '信号' }
-              } : undefined },
+              markPoint: (() => {
+                  const pts = [];
+                  // 信号日标记
+                  if (sigIdx >= 0) {
+                      pts.push({ name: '信号', coord: [sigIdx, ohlc[sigIdx][1]],
+                          itemStyle: { color: '#f59e0b' },
+                          label: { show: true, position: 'top', color: '#f59e0b', fontSize: 10, formatter: '信号' } });
+                  }
+                  // 追踪买点标记（网球弹跳 / 口袋支点）
+                  for (const ta of trackerAlerts) {
+                      const taDate = ta.date.slice(0,4)+'-'+ta.date.slice(4,6)+'-'+ta.date.slice(6,8);
+                      const taIdx = dates.indexOf(taDate);
+                      if (taIdx < 0) continue;
+                      const isBounce = ta.alert === 'BOUNCE';
+                      pts.push({ name: isBounce ? '网球' : '支点',
+                          coord: [taIdx, ohlc[taIdx][3]],  // 标在最高价上方
+                          symbol: 'pin', symbolSize: 18,
+                          itemStyle: { color: isBounce ? '#22c55e' : '#38bdf8' },
+                          label: { show: true, position: 'top', color: isBounce ? '#22c55e' : '#38bdf8', fontSize: 9,
+                              formatter: isBounce ? '网球' : '支点' } });
+                  }
+                  return pts.length > 0 ? { symbol: 'pin', symbolSize: 20, data: pts } : undefined;
+              })() },
             // MA5
             { name: 'MA5', type: 'line', xAxisIndex: 0, yAxisIndex: 0,
               data: kd.ma5, lineStyle: { color: '#f59e0b', width: 1 }, symbol: 'none', silent: true },

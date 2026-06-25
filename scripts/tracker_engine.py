@@ -118,6 +118,20 @@ def _pool_new_signals(conn, date: str) -> int:
     return inserted
 
 
+def _calc_trading_days(conn, ts_code: str, signal_date: str, eval_date: str) -> int:
+    """计算信号日到评估日之间的交易日数（含评估日，不含信号日）。
+
+    从 daily_indicators 统计该股票在 (signal_date, eval_date] 范围内的数据行数，
+    由于 daily_indicators 只在交易日写入且已被假数据防护保证，行数即交易日数。
+    """
+    cursor = conn.execute(
+        "SELECT COUNT(*) FROM daily_indicators "
+        "WHERE ts_code = ? AND date > ? AND date <= ?",
+        (ts_code, signal_date, eval_date),
+    )
+    return cursor.fetchone()[0]
+
+
 def _load_daily_data(conn, date: str, ts_codes: list) -> pd.DataFrame:
     """从 daily_indicators 读取指定标的近 30 日 OHLCV（含 date 当日）。"""
     if not ts_codes:
@@ -360,7 +374,8 @@ def main():
                 stats["skip"] += 1
                 continue
 
-            new_days = tracker_days + 1
+            # 交易日数：从 daily_indicators 计算（信号日之后到当日的交易日数）
+            new_days = _calc_trading_days(conn, ts_code, t0_date, date)
 
             # 满 10 天到期
             if new_days >= TRACKING_DAYS_LIMIT and new_status == "TRACKING":
