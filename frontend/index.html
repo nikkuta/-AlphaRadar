@@ -296,7 +296,7 @@
 <section id="layer-tracker" class="space-y-3 sm:space-y-4 mb-5 sm:mb-6">
     <div class="flex items-center justify-between flex-wrap gap-2">
         <div class="flex items-center gap-1">
-            <h2 class="text-sm sm:text-base font-bold text-slate-200">🔔 今日追踪提醒 <span id="trackerCount" class="text-slate-500 font-normal text-xs"></span></h2>
+            <h2 class="text-sm sm:text-base font-bold text-slate-200">🎯 今日买点 <span id="trackerCount" class="text-slate-500 font-normal text-xs"></span></h2>
             <span class="cluster-toggle" onclick="toggleSection('tracker')" title="折叠/展开">▾</span>
         </div>
     </div>
@@ -318,7 +318,7 @@
             </table>
         </div>
         <div id="trackerAlertsEmpty" class="hidden p-6 text-center text-slate-500 text-sm">
-            今日无追踪买点提醒
+            今日无买点
         </div>
     </div>
 </section>
@@ -1423,9 +1423,9 @@ function applySignalFilter(signals) {
         if (s.is_big_yang && !s.is_limit_up) badges.push('<span class="text-[10px] bg-orange-500/20 text-orange-400 px-1 rounded">大阳</span>');
         if (s.tracker_alert === 'BOUNCE') badges.push('<span class="text-[10px] bg-emerald-500/20 text-emerald-400 px-1 rounded">网球</span>');
         else if (s.tracker_alert === 'POCKET') badges.push('<span class="text-[10px] bg-sky-500/20 text-sky-400 px-1 rounded">支点</span>');
-        else if (s.tracker_status === 'TRACKING') badges.push('<span class="text-[10px] bg-amber-500/20 text-amber-400 px-1 rounded">D' + (s.tracker_days || 0) + '</span>');
         else if (s.tracker_status === 'DEAD') badges.push('<span class="text-[10px] bg-slate-600/20 text-slate-400 px-1 rounded">失效</span>');
         else if (s.tracker_status === 'EXPIRED') badges.push('<span class="text-[10px] bg-slate-600/20 text-slate-400 px-1 rounded">过期</span>');
+        else if (s.tracker_status === 'TRACKING' && (s.tracker_days || 0) >= 1) badges.push('<span class="text-[10px] bg-amber-500/20 text-amber-400 px-1 rounded">D' + (s.tracker_days || 0) + '</span>');
 
         const detailId = `detail-${i}`;
         const rowId = `row-${i}`;
@@ -1645,9 +1645,9 @@ async function openKlineModal(tsCode, signalData = null, signalDate = null) {
     const rawSignalDate = signalDate || signal.date || document.getElementById('datePicker').value;
     const effectiveSignalDate = rawSignalDate ? rawSignalDate.replace(/-/g, '') : '';
     const currentDate = document.getElementById('datePicker').value.replace(/-/g, '');
-    // 追踪池进入且信号日≠当日时，显示提示
+    // 信号日≠当日时，显示提示（不管从哪个池子进入）
     const hintEl = document.getElementById('signalDateHint');
-    if (_klineSource === 'tracker' && effectiveSignalDate !== currentDate) {
+    if (effectiveSignalDate && effectiveSignalDate !== currentDate) {
         hintEl.textContent = `以下为 ${effectiveSignalDate.slice(4,6)}/${effectiveSignalDate.slice(6,8)} 信号日分析内容，非当日`;
         hintEl.classList.remove('hidden');
     } else {
@@ -1671,27 +1671,31 @@ async function openKlineModal(tsCode, signalData = null, signalDate = null) {
     priceEl.textContent = '—';
     chgEl.textContent = '';
 
-    // ── Tracker 状态徽章（只显示 D天数，买点信息在 K 线图上标记）──
+    // ── Tracker 状态徽章（统一优先级：网球/支点 > 失效/过期 > D{N}(N>=1)）──
     const trackerStatusEl = document.getElementById('modalTrackerStatus');
-    if (signal.tracker_status) {
-        const daysText = signal.tracker_days != null ? `D${signal.tracker_days}` : '';
-        if (signal.tracker_status === 'DEAD') {
-            trackerStatusEl.textContent = '失效';
-        } else if (signal.tracker_status === 'EXPIRED') {
-            trackerStatusEl.textContent = '过期';
-        } else {
-            trackerStatusEl.textContent = daysText;
-        }
+    const trackerDays = signal.tracker_days != null ? parseInt(signal.tracker_days, 10) : null;
+    let trackerLabel = null;
+    let trackerCls = '';
+    if (signal.tracker_alert === 'BOUNCE') {
+        trackerLabel = '网球';
+        trackerCls = 'text-[11px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/25';
+    } else if (signal.tracker_alert === 'POCKET') {
+        trackerLabel = '支点';
+        trackerCls = 'text-[11px] font-mono px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-400 border border-sky-500/25';
+    } else if (signal.tracker_status === 'DEAD') {
+        trackerLabel = '失效';
+        trackerCls = 'text-[11px] font-mono px-1.5 py-0.5 rounded bg-red-500/15 text-red-400 border border-red-500/25';
+    } else if (signal.tracker_status === 'EXPIRED') {
+        trackerLabel = '过期';
+        trackerCls = 'text-[11px] font-mono px-1.5 py-0.5 rounded bg-slate-500/15 text-slate-400 border border-slate-500/25';
+    } else if (signal.tracker_status === 'TRACKING' && trackerDays != null && trackerDays >= 1) {
+        trackerLabel = `D${trackerDays}`;
+        trackerCls = 'text-[11px] font-mono px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/25';
+    }
+    if (trackerLabel) {
+        trackerStatusEl.textContent = trackerLabel;
+        trackerStatusEl.className = trackerCls;
         trackerStatusEl.classList.remove('hidden');
-        if (signal.tracker_status === 'DEAD') {
-            trackerStatusEl.className = 'text-[11px] font-mono px-1.5 py-0.5 rounded bg-red-500/15 text-red-400 border border-red-500/25';
-        } else if (signal.tracker_alert) {
-            trackerStatusEl.className = 'text-[11px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/25';
-        } else if (signal.tracker_status === 'EXPIRED') {
-            trackerStatusEl.className = 'text-[11px] font-mono px-1.5 py-0.5 rounded bg-slate-500/15 text-slate-400 border border-slate-500/25';
-        } else {
-            trackerStatusEl.className = 'text-[11px] font-mono px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/25';
-        }
     } else {
         trackerStatusEl.classList.add('hidden');
     }

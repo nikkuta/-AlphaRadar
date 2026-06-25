@@ -421,10 +421,11 @@ Pipeline Step 5c
 **历史快照**: 新建 `tracker_alert_log` 表（`date`, `ts_code`, `alert`, `signal_date`, `name`, `tracker_days`, `pct_chg`），按日期独立存储买点快照并记录触发日涨幅，前端按选中日期查询，避免 signals.tracker_alert 每日覆盖导致历史数据丢失。该表由 `sync_to_supabase.py` 同步到 Supabase。V3.12 修复 `tracker_engine.py` 写入 `tracker_alert_log` 时 `ts_code` 错填为 `signal_date` 的 BUG；V3.12+ 新增 `pct_chg` 字段并在前端追踪池表格展示。
 
 **前端展示**:
-- 选股 Tab「今日追踪提醒」区块：展示有 tracker_alert 的记录，表格新增「触发日」涨幅列
-- 信号池表格行：追踪状态小徽章（网球/支点/D{N}/失效/过期）
-- K 线弹窗 Header：tracker 状态徽章
-- K 线默认显示最近 2/3 数据，强化近期走势
+- 选股 Tab「今日买点」区块：展示有 tracker_alert 的记录（BOUNCE / POCKET），表格新增「涨幅」列
+- 信号池表格行：追踪状态小徽章，统一优先级为 `网球/支点 > 失效/过期 > D{N}(N>=1)`；T0（tracker_days=0）刚入选未判买点，不显示徽章
+- K 线弹窗 Header：tracker 状态徽章，优先级与信号池一致；T0 不显示 D0
+- K 线弹窗提示条：只要打开的信号日不等于当前日期就显示「以下为 XX/XX 信号日分析内容，非当日」，不再区分进入来源
+- K 线默认显示最近 1/3 数据，聚焦近期走势
 
 **用法**:
 ```bash
@@ -699,7 +700,7 @@ python src/crawlers/feishu_adapter.py --clear-cache    # 清除当日缓存后�
   - 增加指数退避重试，自动处理 `PGRST002` 等瞬断错误
   - 已迁移到新的 Supabase Project，前端 `frontend/index.html` 同步更新
 - 🆕 V3.9+ 修复：`_LEGACY_DROP` 不再丢弃 `market_macro_daily` 的 `total_amount` / `amount_ratio` 列（需先 ALTER TABLE 加列）
-- 🆕 V3.12 修复：`sync_to_supabase.py` 同步表列表追加 `tracker_alert_log`，确保前端"今日追踪提醒"能读到云端买点快照；并修复 `tracker_engine.py` 写入 `tracker_alert_log` 时 `ts_code` 被错填为 `signal_date` 的 BUG。
+- 🆕 V3.12 修复：`sync_to_supabase.py` 同步表列表追加 `tracker_alert_log`，确保前端"今日买点"能读到云端买点快照；并修复 `tracker_engine.py` 写入 `tracker_alert_log` 时 `ts_code` 被错填为 `signal_date` 的 BUG。
 
 **用法**:
 ```bash
