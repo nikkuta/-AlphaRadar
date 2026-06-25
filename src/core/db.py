@@ -212,6 +212,7 @@ CREATE TABLE IF NOT EXISTS tracker_alert_log (
     signal_date TEXT NOT NULL,
     name        TEXT NOT NULL,
     tracker_days INTEGER DEFAULT 0,
+    pct_chg     REAL,
     PRIMARY KEY (date, ts_code)
 );
 """

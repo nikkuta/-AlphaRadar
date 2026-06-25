@@ -307,7 +307,8 @@
                     <tr class="text-slate-500 border-b border-slate-700/50">
                         <th class="text-left px-2 sm:px-3 py-2 font-medium w-14">代码</th>
                         <th class="text-left px-2 sm:px-3 py-2 font-medium w-20">名称</th>
-                        <th class="text-center px-2 sm:px-3 py-2 font-medium w-20">买点</th>
+                        <th class="text-right px-2 sm:px-3 py-2 font-medium w-16">触发日</th>
+                        <th class="text-center px-2 sm:px-3 py-2 font-medium w-16">买点</th>
                         <th class="text-right px-2 sm:px-3 py-2 font-medium">追踪</th>
                     </tr>
                 </thead>
@@ -612,7 +613,7 @@ async function fetchSupabaseData(date) {
         sbClient.from('ai_radar_reports').select('market_summary,theme_clusters').eq('date', date).single(),
         sbClient.from('signals').select('*').eq('date', date).eq('is_hidden', false).order('total_score', { ascending: false }),
         sbClient.from('market_macro_daily').select('date,total_amount').order('date', { ascending: false }).limit(120),
-        sbClient.from('tracker_alert_log').select('date,ts_code,alert,signal_date,name,tracker_days').eq('date', date).order('date', { ascending: false }).limit(50),
+        sbClient.from('tracker_alert_log').select('date,ts_code,alert,signal_date,name,tracker_days,pct_chg').eq('date', date).order('date', { ascending: false }).limit(50),
     ]);
 
     const macro = macroRes.data;
@@ -1379,9 +1380,9 @@ function applySignalFilter(signals) {
         const badges = [];
         if (s.is_limit_up) badges.push('<span class="text-[10px] bg-red-500/20 text-red-400 px-1 rounded">涨停</span>');
         if (s.is_big_yang && !s.is_limit_up) badges.push('<span class="text-[10px] bg-orange-500/20 text-orange-400 px-1 rounded">大阳</span>');
-        if (s.tracker_alert === 'BOUNCE') badges.push('<span class="text-[10px] bg-emerald-500/20 text-emerald-400 px-1 rounded">弹跳</span>');
-        else if (s.tracker_alert === 'POCKET') badges.push('<span class="text-[10px] bg-sky-500/20 text-sky-400 px-1 rounded">口袋</span>');
-        else if (s.tracker_status === 'TRACKING') badges.push('<span class="text-[10px] bg-amber-500/20 text-amber-400 px-1 rounded">追踪D' + (s.tracker_days || 0) + '</span>');
+        if (s.tracker_alert === 'BOUNCE') badges.push('<span class="text-[10px] bg-emerald-500/20 text-emerald-400 px-1 rounded">网球</span>');
+        else if (s.tracker_alert === 'POCKET') badges.push('<span class="text-[10px] bg-sky-500/20 text-sky-400 px-1 rounded">支点</span>');
+        else if (s.tracker_status === 'TRACKING') badges.push('<span class="text-[10px] bg-amber-500/20 text-amber-400 px-1 rounded">D' + (s.tracker_days || 0) + '</span>');
         else if (s.tracker_status === 'DEAD') badges.push('<span class="text-[10px] bg-slate-600/20 text-slate-400 px-1 rounded">失效</span>');
         else if (s.tracker_status === 'EXPIRED') badges.push('<span class="text-[10px] bg-slate-600/20 text-slate-400 px-1 rounded">过期</span>');
 
@@ -1444,18 +1445,22 @@ function renderTrackerAlerts(alerts) {
 
     body.innerHTML = valid.map(a => {
         const isBounce = a.alert === 'BOUNCE';
-        const label = isBounce ? '网球弹跳' : '口袋支点';
+        const label = isBounce ? '网球' : '支点';
         const badgeCls = isBounce
             ? 'bg-emerald-500/20 text-emerald-400'
             : 'bg-sky-500/20 text-sky-400';
         const code = (a.ts_code || '').replace('.SZ', '').replace('.SH', '');
         const days = a.tracker_days || 0;
+        const pctVal = a.pct_chg != null ? parseFloat(a.pct_chg) : null;
+        const pctCls = pctVal > 0 ? 'text-red-400' : pctVal < 0 ? 'text-green-400' : 'text-slate-400';
+        const pctText = pctVal != null ? `${pctVal >= 0 ? '+' : ''}${pctVal.toFixed(2)}%` : '—';
         return `
         <tr class="signal-row border-b border-slate-700/30" onclick="openTrackerKline('${a.ts_code}', '${a.signal_date}')">
             <td class="px-2 sm:px-3 py-2 font-mono text-slate-400 text-[10px] sm:text-xs">${code}</td>
             <td class="px-2 sm:px-3 py-2 font-medium text-slate-200 whitespace-nowrap">${a.name || '—'}</td>
+            <td class="px-2 sm:px-3 py-2 text-right font-mono text-[10px] sm:text-xs ${pctCls} whitespace-nowrap">${pctText}</td>
             <td class="px-2 sm:px-3 py-2 text-center"><span class="text-[10px] sm:text-xs px-1.5 py-0.5 rounded ${badgeCls}">${label}</span></td>
-            <td class="px-2 sm:px-3 py-2 text-right text-[10px] sm:text-xs text-slate-400 whitespace-nowrap">入选第 <span class="font-mono text-slate-300">${days}</span> 天</td>
+            <td class="px-2 sm:px-3 py-2 text-right text-[10px] sm:text-xs text-slate-400 whitespace-nowrap">D<span class="font-mono text-slate-300">${days}</span></td>
         </tr>`;
     }).join('');
 }
@@ -1888,8 +1893,8 @@ function renderStockChart(kd, signalDate, trackerAlerts = []) {
               axisLine: { show: false }, axisTick: { show: false } },
         ],
         dataZoom: [
-            { type: 'inside', xAxisIndex: [0,1,2], start: ((()=>{const n=kd.dates.length;const v=Math.min(100,n);return Math.round((n-v)/n*100);}))(), end: 100, minSpan: 10, moveOnMouseMove: false, moveOnMouseWheel: false },
-            { type: 'slider', xAxisIndex: [0,1,2], start: ((()=>{const n=kd.dates.length;const v=Math.min(100,n);return Math.round((n-v)/n*100);}))(), end: 100, minSpan: 10,
+            { type: 'inside', xAxisIndex: [0,1,2], start: 33.33, end: 100, minSpan: 10, moveOnMouseMove: false, moveOnMouseWheel: false },
+            { type: 'slider', xAxisIndex: [0,1,2], start: 33.33, end: 100, minSpan: 10,
               height: 18, bottom: 0, borderColor: 'transparent', backgroundColor: '#1e293b',
               fillerColor: 'rgba(56,189,248,0.15)', handleStyle: { color: '#38bdf8', borderColor: '#38bdf8' },
               moveHandleStyle: { color: '#475569' }, emphasis: { handleStyle: { color: '#38bdf8' }, moveHandleStyle: { color: '#64748b' } },
@@ -1913,7 +1918,7 @@ function renderStockChart(kd, signalDate, trackerAlerts = []) {
                   } else if (normSignalDate) {
                       console.warn('[AlphaRadar] 信号日标记未找到:', normSignalDate, '可用日期范围:', dates[0], '...', dates[dates.length-1]);
                   }
-                  // 追踪买点标记（网球弹跳 / 口袋支点）
+                  // 追踪买点标记（网球 / 支点）
                   for (const ta of trackerAlerts) {
                       const taDateRaw = (ta.date || '').replace(/-/g, '');
                       const taDate = taDateRaw ? taDateRaw.slice(0,4)+'-'+taDateRaw.slice(4,6)+'-'+taDateRaw.slice(6,8) : '';

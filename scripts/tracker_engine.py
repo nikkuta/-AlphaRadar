@@ -377,6 +377,9 @@ def main():
             # 交易日数：从 daily_indicators 计算（信号日之后到当日的交易日数）
             new_days = _calc_trading_days(conn, ts_code, t0_date, date)
 
+            # 触发日涨幅
+            today_pct_chg = float(indicators.iloc[-1]["pct_chg"]) if not indicators.empty else None
+
             # 满 10 天到期
             if new_days >= TRACKING_DAYS_LIMIT and new_status == "TRACKING":
                 new_status = "EXPIRED"
@@ -409,8 +412,8 @@ def main():
             # 删除此 INSERT 将导致追踪提醒无法按日期回溯历史买点
             if alert is not None:
                 conn.execute(
-                    "INSERT OR IGNORE INTO tracker_alert_log (date, ts_code, alert, signal_date, name, tracker_days) VALUES (?, ?, ?, ?, ?, ?)",
-                    (date, ts_code, alert, t0_date, name, new_days),
+                    "INSERT OR IGNORE INTO tracker_alert_log (date, ts_code, alert, signal_date, name, tracker_days, pct_chg) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (date, ts_code, alert, t0_date, name, new_days, today_pct_chg),
                 )
 
         conn.commit()
