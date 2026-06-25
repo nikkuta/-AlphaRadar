@@ -432,6 +432,11 @@
                 <div id="tvStockChart"></div>
             </div>
 
+            <!-- 信号日内容提示（仅追踪池进入时显示） -->
+            <div id="signalDateHint" class="hidden text-center text-[11px] text-slate-500 mb-1.5 tracking-wide">
+                以下为信号日分析内容，非当日
+            </div>
+
             <!-- 分析 Tab 切换 -->
             <div class="flex gap-1 mb-3">
                 <button id="tabBtnAi" class="tab-btn active" onclick="switchTab('ai')">📊 分析</button>
@@ -1567,6 +1572,15 @@ async function openKlineModal(tsCode, signalData = null, signalDate = null) {
     // 标记正在打开（后续异步操作会检查此标记，防止被覆盖）
     _openingKlineTs = tsCode;
     const effectiveSignalDate = signalDate || signal.date || document.getElementById('datePicker').value;  // 信号触发日
+    const currentDate = document.getElementById('datePicker').value;
+    // 追踪池进入且信号日≠当日时，显示提示
+    const hintEl = document.getElementById('signalDateHint');
+    if (_klineSource === 'tracker' && effectiveSignalDate !== currentDate) {
+        hintEl.textContent = `以下为 ${effectiveSignalDate.slice(4,6)}/${effectiveSignalDate.slice(6,8)} 信号日分析内容，非当日`;
+        hintEl.classList.remove('hidden');
+    } else {
+        hintEl.classList.add('hidden');
+    }
 
     // ── 静态内容立即填充（数据已在内存） ──
     document.getElementById('modalStockName').textContent = signal.name;
@@ -1823,9 +1837,9 @@ function renderStockChart(kd, signalDate) {
         backgroundColor: '#0f172a',
         textStyle: { color: '#94a3b8', fontSize: 10 },
         grid: [
-            { left: 12, right: 12, top: 12,  height: '42%' },
-            { left: 12, right: 12, top: '49%', height: '14%' },
-            { left: 12, right: 12, top: '65%', bottom: 16 },
+            { left: 12, right: 12, top: 12,  height: '40%' },
+            { left: 12, right: 12, top: '47%', height: '13%' },
+            { left: 12, right: 12, top: '62%', bottom: 30 },
         ],
         xAxis: [
             { gridIndex: 0, type: 'category', data: dates, axisLine: { lineStyle: { color: '#334155' } },
@@ -1850,7 +1864,14 @@ function renderStockChart(kd, signalDate) {
               axisLine: { show: false }, axisTick: { show: false } },
         ],
         dataZoom: [
-            { type: 'inside', xAxisIndex: [0,1,2], start: ((()=>{const n=kd.dates.length;const v=Math.min(100,n);return Math.round((n-v)/n*100);}))(), end: 100, minSpan: 10 },
+            { type: 'inside', xAxisIndex: [0,1,2], start: ((()=>{const n=kd.dates.length;const v=Math.min(100,n);return Math.round((n-v)/n*100);}))(), end: 100, minSpan: 10, moveOnMouseMove: false, moveOnMouseWheel: false },
+            { type: 'slider', xAxisIndex: [0,1,2], start: ((()=>{const n=kd.dates.length;const v=Math.min(100,n);return Math.round((n-v)/n*100);}))(), end: 100, minSpan: 10,
+              height: 18, bottom: 0, borderColor: 'transparent', backgroundColor: '#1e293b',
+              fillerColor: 'rgba(56,189,248,0.15)', handleStyle: { color: '#38bdf8', borderColor: '#38bdf8' },
+              moveHandleStyle: { color: '#475569' }, emphasis: { handleStyle: { color: '#38bdf8' }, moveHandleStyle: { color: '#64748b' } },
+              dataBackground: { lineStyle: { color: '#334155' }, areaStyle: { color: '#1e293b' } },
+              selectedDataBackground: { lineStyle: { color: '#38bdf8' }, areaStyle: { color: 'rgba(56,189,248,0.1)' } },
+              textStyle: { color: '#64748b', fontSize: 9 } },
         ],
         tooltip: { trigger: 'axis', show: false },
         series: [
