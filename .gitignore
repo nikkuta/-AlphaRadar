@@ -29,5 +29,10 @@ _*.txt
 test*.txt
 *.png
 
+# 雪球爬虫调试文件
+scripts/xueqiu_debug*.json
+scripts/xueqiu_debug*.html
+scripts/xueqiu_*_site.html
+
 # Vercel 部署临时文件
 .vercel-tmp/
