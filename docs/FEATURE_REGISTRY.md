@@ -418,7 +418,7 @@ Pipeline Step 5c
 
 **DB 字段**: `signals` 表新增 `tracker_status`(TEXT) / `tracker_days`(INT) / `tracker_alert`(TEXT) / `tracker_warning`(TEXT) / `tracker_eval_date`(TEXT)。
 
-**历史快照**: 新建 `tracker_alert_log` 表（`date`, `ts_code`, `alert`, `signal_date`, `name`, `tracker_days`），按日期独立存储买点快照，前端按选中日期查询，避免 signals.tracker_alert 每日覆盖导致历史数据丢失。
+**历史快照**: 新建 `tracker_alert_log` 表（`date`, `ts_code`, `alert`, `signal_date`, `name`, `tracker_days`），按日期独立存储买点快照，前端按选中日期查询，避免 signals.tracker_alert 每日覆盖导致历史数据丢失。该表由 `sync_to_supabase.py` 同步到 Supabase。V3.12 修复 `tracker_engine.py` 写入 `tracker_alert_log` 时 `ts_code` 错填为 `signal_date` 的 BUG。
 
 **前端展示**:
 - 选股 Tab「今日追踪提醒」区块：展示有 tracker_alert 的记录
@@ -677,7 +677,7 @@ python src/crawlers/feishu_adapter.py --clear-cache    # 清除当日缓存后�
 
 > ✅ 历史数据已通过回填脚本补充完毕：SQLite 约 277 万行（2024-05-01 起），Supabase 约 272 万行（最近 250 个交易日）。前端 K 线图、宽度趋势图均从 Supabase 实时查询，无 Mock 降级。
 >
-> **数据保留策略**：本地 SQLite 与 CSV 缓存保留 2024-05-01 之后数据；Supabase Free Plan 限制下，`daily_indicators` / `rs_daily` 只同步最近 250 个交易日，小表（signals / market_breadth 等）全量同步。
+> **数据保留策略**：本地 SQLite 与 CSV 缓存保留 2024-05-01 之后数据；Supabase Free Plan 限制下，`daily_indicators` / `rs_daily` 只同步最近 250 个交易日，小表（`signals` / `market_breadth` / `index_summary` / `market_macro_daily` / `top_100_history` / `ai_radar_reports` / `tracker_alert_log`）全量同步。
 
 **V3.0 新增字段**:
 
@@ -698,12 +698,13 @@ python src/crawlers/feishu_adapter.py --clear-cache    # 清除当日缓存后�
   - 增加指数退避重试，自动处理 `PGRST002` 等瞬断错误
   - 已迁移到新的 Supabase Project，前端 `frontend/index.html` 同步更新
 - 🆕 V3.9+ 修复：`_LEGACY_DROP` 不再丢弃 `market_macro_daily` 的 `total_amount` / `amount_ratio` 列（需先 ALTER TABLE 加列）
+- 🆕 V3.12 修复：`sync_to_supabase.py` 同步表列表追加 `tracker_alert_log`，确保前端"今日追踪提醒"能读到云端买点快照；并修复 `tracker_engine.py` 写入 `tracker_alert_log` 时 `ts_code` 被错填为 `signal_date` 的 BUG。
 
 **用法**:
 ```bash
-python scripts/sync_to_supabase.py              # 同步全部表
-python scripts/sync_to_supabase.py signals      # 只同步 signals
-python scripts/sync_to_supabase.py --check      # 检查差异
+python scripts/sync_to_supabase.py                 # 同步全部表
+python scripts/sync_to_supabase.py --table signals # 只同步 signals
+python scripts/sync_to_supabase.py --check         # 检查差异
 ```
 
 ---
