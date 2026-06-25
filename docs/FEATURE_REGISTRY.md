@@ -418,12 +418,13 @@ Pipeline Step 5c
 
 **DB 字段**: `signals` 表新增 `tracker_status`(TEXT) / `tracker_days`(INT) / `tracker_alert`(TEXT) / `tracker_warning`(TEXT) / `tracker_eval_date`(TEXT)。
 
-**历史快照**: 新建 `tracker_alert_log` 表（`date`, `ts_code`, `alert`, `signal_date`, `name`, `tracker_days`），按日期独立存储买点快照，前端按选中日期查询，避免 signals.tracker_alert 每日覆盖导致历史数据丢失。该表由 `sync_to_supabase.py` 同步到 Supabase。V3.12 修复 `tracker_engine.py` 写入 `tracker_alert_log` 时 `ts_code` 错填为 `signal_date` 的 BUG。
+**历史快照**: 新建 `tracker_alert_log` 表（`date`, `ts_code`, `alert`, `signal_date`, `name`, `tracker_days`, `pct_chg`），按日期独立存储买点快照并记录触发日涨幅，前端按选中日期查询，避免 signals.tracker_alert 每日覆盖导致历史数据丢失。该表由 `sync_to_supabase.py` 同步到 Supabase。V3.12 修复 `tracker_engine.py` 写入 `tracker_alert_log` 时 `ts_code` 错填为 `signal_date` 的 BUG；V3.12+ 新增 `pct_chg` 字段并在前端追踪池表格展示。
 
 **前端展示**:
-- 选股 Tab「今日追踪提醒」区块：展示有 tracker_alert 的记录
-- 信号池表格行：追踪状态小徽章（弹跳/口袋/追踪D{N}/失效/过期）
+- 选股 Tab「今日追踪提醒」区块：展示有 tracker_alert 的记录，表格新增「触发日」涨幅列
+- 信号池表格行：追踪状态小徽章（网球/支点/D{N}/失效/过期）
 - K 线弹窗 Header：tracker 状态徽章
+- K 线默认显示最近 2/3 数据，强化近期走势
 
 **用法**:
 ```bash
