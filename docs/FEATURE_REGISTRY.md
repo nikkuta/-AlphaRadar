@@ -338,7 +338,7 @@ DNS:
 
 **V3.10 变更**: 删除五维评分（实测 8/9 同分 76/100，无区分度）；删除交叉校验 DeepSeek 调用；新增 `blind_spot_notes` 字段。交叉校验改为三维诊断（确定性公式），由 scoring_engine 独立完成。
 
-**V3.12 变更**: 新增 **Kimi-VL fallback**。当 Qwen-VL（qwen3.7-plus）超时或返回错误时，自动切换到 Kimi-VL（`kimi-latest`）完成分析；支持 `--model` 和 `--no-fallback` 参数。`visual_score` JSON 新增 `fallback` / `original_model` 字段标记模型来源。
+**V3.12 变更**: 新增 **Kimi-VL fallback**。当 Qwen-VL（qwen3.7-plus）超时或返回错误时，自动切换到 Kimi-VL（`kimi-k2.6`，可在 .env 配置）完成分析；支持 `--model` 和 `--no-fallback` 参数。`visual_score` JSON 新增 `fallback` / `original_model` 字段标记模型来源。
 
 **执行流程**:
 ```
