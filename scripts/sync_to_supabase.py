@@ -37,7 +37,8 @@ from config.settings import SUPABASE_URL, SUPABASE_KEY
 # ── 可同步的表 ─────────────────────────────────────────────────────────────────
 # 覆盖式（先删后插）：业务核心表，确保 SQLite ↔ Supabase 精确一致
 OVERWRITE_TABLES = ["signals", "market_breadth", "index_summary",
-                    "market_macro_daily", "top_100_history", "ai_radar_reports"]
+                    "market_macro_daily", "top_100_history", "ai_radar_reports",
+                    "tracker_alert_log"]
 # Upsert 式（保留原行为）：大表（65万+行），删后重插太慢，会导致查询窗口期数据缺失
 UPSERT_TABLES = ["daily_indicators", "rs_daily"]
 TABLES = OVERWRITE_TABLES + UPSERT_TABLES

@@ -410,7 +410,7 @@ def main():
             if alert is not None:
                 conn.execute(
                     "INSERT OR IGNORE INTO tracker_alert_log (date, ts_code, alert, signal_date, name, tracker_days) VALUES (?, ?, ?, ?, ?, ?)",
-                    (date, t0_date, alert, t0_date, name, new_days),
+                    (date, ts_code, alert, t0_date, name, new_days),
                 )
 
         conn.commit()
