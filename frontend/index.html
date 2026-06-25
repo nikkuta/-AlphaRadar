@@ -604,6 +604,47 @@ async function loadData(date) {
     return null;
 }
 
+async function fillTrackerPctChg(alerts) {
+    for (const a of alerts) {
+        try {
+            const res = await sbClient.from('daily_indicators')
+                .select('date,close')
+                .eq('ts_code', a.ts_code)
+                .lte('date', a.date)
+                .order('date', { ascending: false })
+                .limit(2);
+            const rows = res.data || [];
+            if (rows.length >= 2 && rows[1].close > 0) {
+                a.pct_chg = ((rows[0].close - rows[1].close) / rows[1].close * 100);
+            }
+        } catch (e) {
+            console.warn('[AlphaRadar] 计算触发日涨幅失败:', a.ts_code, a.date, e.message);
+        }
+    }
+}
+
+async function fetchTrackerAlertsWithPctChg(date) {
+    let res = await sbClient.from('tracker_alert_log')
+        .select('date,ts_code,alert,signal_date,name,tracker_days,pct_chg')
+        .eq('date', date)
+        .order('date', { ascending: false })
+        .limit(50);
+
+    if (res.error && res.error.message && res.error.message.includes('pct_chg')) {
+        res = await sbClient.from('tracker_alert_log')
+            .select('date,ts_code,alert,signal_date,name,tracker_days')
+            .eq('date', date)
+            .order('date', { ascending: false })
+            .limit(50);
+        const alerts = res.data || [];
+        if (alerts.length > 0) {
+            await fillTrackerPctChg(alerts);
+        }
+    }
+
+    return res;
+}
+
 async function fetchSupabaseData(date) {
     const [macroRes, indexRes, breadthRes, aiRes, signalsRes, amountRes, trackerRes] = await Promise.all([
         sbClient.from('market_macro_daily').select('*').eq('date', date).single(),
@@ -613,7 +654,7 @@ async function fetchSupabaseData(date) {
         sbClient.from('ai_radar_reports').select('market_summary,theme_clusters').eq('date', date).single(),
         sbClient.from('signals').select('*').eq('date', date).eq('is_hidden', false).order('total_score', { ascending: false }),
         sbClient.from('market_macro_daily').select('date,total_amount').order('date', { ascending: false }).limit(120),
-        sbClient.from('tracker_alert_log').select('date,ts_code,alert,signal_date,name,tracker_days,pct_chg').eq('date', date).order('date', { ascending: false }).limit(50),
+        fetchTrackerAlertsWithPctChg(date),
     ]);
 
     const macro = macroRes.data;
@@ -1460,7 +1501,7 @@ function renderTrackerAlerts(alerts) {
             <td class="px-2 sm:px-3 py-2 font-medium text-slate-200 whitespace-nowrap">${a.name || '—'}</td>
             <td class="px-2 sm:px-3 py-2 text-right font-mono text-[10px] sm:text-xs ${pctCls} whitespace-nowrap">${pctText}</td>
             <td class="px-2 sm:px-3 py-2 text-center"><span class="text-[10px] sm:text-xs px-1.5 py-0.5 rounded ${badgeCls}">${label}</span></td>
-            <td class="px-2 sm:px-3 py-2 text-right text-[10px] sm:text-xs text-slate-400 whitespace-nowrap">D<span class="font-mono text-slate-300">${days}</span></td>
+            <td class="px-2 sm:px-3 py-2 text-right text-[10px] sm:text-xs text-slate-400 whitespace-nowrap"><span class="font-mono text-slate-300">D${days}</span></td>
         </tr>`;
     }).join('');
 }
@@ -1702,9 +1743,10 @@ async function openKlineModal(tsCode, signalData = null, signalDate = null) {
     document.body.style.overflow = 'hidden';
     // 在 modal 显示后再设 hash（避免 hashchange 在 modal 隐藏时触发重复 openKlineModal）
     // 多信号股票必须在 hash 里带上 signalDate，否则刷新后会丢失历史信号日上下文
-    const hashStr = effectiveSignalDate
-        ? '#kline=' + encodeURIComponent(tsCode) + '&date=' + encodeURIComponent(effectiveSignalDate)
-        : '#kline=' + encodeURIComponent(tsCode);
+    // source=tracker 用于刷新后保持追踪池提示条状态
+    let hashStr = '#kline=' + encodeURIComponent(tsCode);
+    if (effectiveSignalDate) hashStr += '&date=' + encodeURIComponent(effectiveSignalDate);
+    if (_klineSource === 'tracker') hashStr += '&source=tracker';
     if (window.location.hash !== hashStr) {
         window.location.hash = hashStr;
     }
@@ -2300,11 +2342,13 @@ async function init() {
     const data = await loadData(currentDate);
     if (data) {
         renderAll(data);
-        // 页面加载时检查 hash：支持直接访问 #kline=XXXXXX[&date=YYYYMMDD]
-        const hashMatch = window.location.hash.match(/^#kline=([^&]+)(?:&date=(.+))?$/);
+        // 页面加载时检查 hash：支持直接访问 #kline=XXXXXX[&date=YYYYMMDD][&source=tracker]
+        const hashMatch = window.location.hash.match(/^#kline=([^&]+)(?:&date=([^&]+))?(?:&source=([^&]+))?$/);
         if (hashMatch) {
             const hashTsCode = decodeURIComponent(hashMatch[1]);
             const hashDate = hashMatch[2] ? decodeURIComponent(hashMatch[2]) : null;
+            const hashSource = hashMatch[3] ? decodeURIComponent(hashMatch[3]) : null;
+            if (hashSource === 'tracker') _klineSource = 'tracker';
             setTimeout(() => openKlineModal(hashTsCode, null, hashDate), 200);
         }
     }
@@ -2314,10 +2358,12 @@ init();
 
 // ── 浏览器前进/后退 → K线开/关 ──────────────────────────
 window.addEventListener('hashchange', () => {
-    const hashMatch = window.location.hash.match(/^#kline=([^&]+)(?:&date=(.+))?$/);
+    const hashMatch = window.location.hash.match(/^#kline=([^&]+)(?:&date=([^&]+))?(?:&source=([^&]+))?$/);
     if (hashMatch) {
         const tsCode = decodeURIComponent(hashMatch[1]);
         const hashDate = hashMatch[2] ? decodeURIComponent(hashMatch[2]) : null;
+        const hashSource = hashMatch[3] ? decodeURIComponent(hashMatch[3]) : null;
+        if (hashSource === 'tracker') _klineSource = 'tracker';
         // 如果正在打开同一只股票且同信号日（由 openKlineModal 自身设置的 hash），跳过
         if (_openingKlineTs === tsCode) return;
         // 从仪表盘进入 K 线（例如点前进按钮回到之前的 K 线页）
@@ -2371,10 +2417,10 @@ let chatState = {
 
 function initModalChat() {
     if (!allData || !allData.signals) return;
-    // 从 hash 读取股票代码（格式: #kline=TSCODE）
+    // 从 hash 读取股票代码（格式: #kline=TSCODE[&date=...][&source=...]）
     const raw = window.location.hash.slice(1);
     if (!raw || !raw.startsWith('kline=')) return;
-    const tsCode = raw.slice(6);
+    const tsCode = raw.slice(6).split('&')[0];
     if (!tsCode) return;
     const signal = allData.signals.find(s => s.ts_code === tsCode);
     if (!signal) return;
