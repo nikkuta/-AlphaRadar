@@ -304,14 +304,14 @@
         <div class="overflow-x-auto">
             <table class="w-full text-xs sm:text-sm" id="trackerTable">
                 <thead>
-                    <tr class="text-slate-500 border-b border-slate-700/50">
-                        <th class="text-left px-2 sm:px-3 py-2 font-medium w-14">代码</th>
-                        <th class="text-left px-2 sm:px-3 py-2 font-medium w-20">名称</th>
-                        <th class="text-right px-2 sm:px-3 py-2 font-medium w-20">涨幅</th>
-                        <th class="text-center px-2 sm:px-3 py-2 font-medium w-16 pl-4">买点</th>
-                        <th class="text-right px-2 sm:px-3 py-2 font-medium">追踪</th>
-                    </tr>
-                </thead>
+                        <tr class="text-slate-500 border-b border-slate-700/50">
+                            <th class="text-left px-2 sm:px-3 py-2 font-medium w-14">代码</th>
+                            <th class="text-left px-1 sm:px-2 py-2 font-medium">名称</th>
+                            <th class="text-right px-1 sm:px-2 py-2 font-medium w-16">涨幅</th>
+                            <th class="text-center px-1 sm:px-2 py-2 font-medium w-14 pl-2">买点</th>
+                            <th class="text-left px-2 sm:px-3 py-2 font-medium w-14">追踪</th>
+                        </tr>
+                    </thead>
                 <tbody id="trackerAlertsBody">
                     <!-- JS 动态渲染 -->
                 </tbody>
@@ -394,6 +394,8 @@
         <!-- Header -->
         <div class="sticky top-0 z-10 bg-[#0f172a] border-b border-slate-700/50 px-4 sm:px-6 py-3 flex items-center justify-between">
             <div class="flex items-center gap-2 flex-wrap">
+                <button onclick="closeKlineModal()" class="text-slate-400 hover:text-white transition text-sm mr-1">←</button>
+                <span class="text-slate-600">|</span>
                 <h2 id="modalStockName" class="text-base sm:text-lg font-bold text-white">—</h2>
                 <span id="modalStockCode" class="text-xs text-slate-500 font-mono">—</span>
                 <span id="modalSignalDate" class="text-[11px] text-amber-400 font-mono bg-amber-400/10 px-1.5 py-0.5 rounded hidden"></span>
@@ -403,10 +405,7 @@
                     <span id="modalStockChange" class="text-sm font-mono"></span>
                 </div>
             </div>
-            <div class="flex items-center gap-3">
-                <span id="klineSwipeHint" class="text-[10px] text-slate-600 hidden sm:inline">← 滑动切换 →</span>
-                <button onclick="closeKlineModal()" class="text-slate-400 hover:text-white transition text-lg leading-none" title="关闭">×</button>
-            </div>
+            <span id="klineSwipeHint" class="text-[10px] text-slate-600 hidden sm:inline">← 滑动切换 →</span>
         </div>
 
         <!-- Modal Body -->
@@ -1499,10 +1498,10 @@ function renderTrackerAlerts(alerts) {
         return `
         <tr class="signal-row border-b border-slate-700/30" onclick="openTrackerKline('${a.ts_code}', '${a.signal_date}')">
             <td class="px-2 sm:px-3 py-2 font-mono text-slate-400 text-[10px] sm:text-xs">${code}</td>
-            <td class="px-2 sm:px-3 py-2 font-medium text-slate-200 whitespace-nowrap">${a.name || '—'}</td>
-            <td class="px-2 sm:px-3 py-2 text-right font-mono text-[10px] sm:text-xs ${pctCls} whitespace-nowrap">${pctText}</td>
-            <td class="px-2 sm:px-3 py-2 text-center pl-4"><span class="text-[10px] sm:text-xs px-1.5 py-0.5 rounded ${badgeCls}">${label}</span></td>
-            <td class="px-2 sm:px-3 py-2 text-right text-[10px] sm:text-xs text-slate-400 whitespace-nowrap"><span class="font-mono text-slate-300">D${days}</span></td>
+            <td class="px-1 sm:px-2 py-2 font-medium text-slate-200 whitespace-nowrap">${a.name || '—'}</td>
+            <td class="px-1 sm:px-2 py-2 text-right font-mono text-[10px] sm:text-xs ${pctCls} whitespace-nowrap">${pctText}</td>
+            <td class="px-1 sm:px-2 py-2 text-center pl-2"><span class="text-[10px] sm:text-xs px-1.5 py-0.5 rounded ${badgeCls}">${label}</span></td>
+            <td class="px-2 sm:px-3 py-2 text-left text-[10px] sm:text-xs text-slate-400 whitespace-nowrap"><span class="font-mono text-slate-300">D${days}</span></td>
         </tr>`;
     }).join('');
 }
