@@ -64,7 +64,8 @@ MAX_BACKFILL_AGE_DAYS = int(os.getenv("MAX_BACKFILL_AGE_DAYS", "3"))
 # 单只 pending 股票最大回填重试次数，超过则归档为永久失败
 MAX_BACKFILL_RETRIES = int(os.getenv("MAX_BACKFILL_RETRIES", "5"))
 # 股票连续 N 个交易日出现在 pending 中，视为停牌/退市，直接归档
-MAX_CONSECUTIVE_PENDING_DAYS = int(os.getenv("MAX_CONSECUTIVE_PENDING_DAYS", "5"))
+# 默认 999（实际禁用），先观察 5000 积分下的真实 pending 情况，再决定是否收紧
+MAX_CONSECUTIVE_PENDING_DAYS = int(os.getenv("MAX_CONSECUTIVE_PENDING_DAYS", "999"))
 
 # ── 缺口回填起点 ─────────────────────────────────────────────────────────────
 ANCHOR_DATE = "20260610"  # 数据完整性锚点：只补 0610 之后的数据
