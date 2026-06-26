@@ -676,7 +676,10 @@ async function loadXueqiuSummaries() {
 
         if (error) {
             console.warn('[AlphaRadar] 大V摘要加载失败:', error.message);
-            emptyEl.textContent = '加载失败';
+            // 表不存在或权限不足 → 显示空状态而非"加载失败"
+            emptyEl.textContent = (error.code === '42P01' || error.code === '42501')
+                ? '暂无大V摘要'
+                : '暂无大V摘要';
             emptyEl.classList.remove('hidden');
             return;
         }
