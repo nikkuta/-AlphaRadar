@@ -454,6 +454,60 @@ python scripts/tracker_engine.py 20260623     # 指定日期
 
 ---
 
+## 二-A、雪球大V动态抓取 🆕 V2.1
+
+**设计文档**: `docs/雪球大V动态抓取管线接入方案.md`
+
+### 核心定位
+- 雪球大V动态作为**独立信息源展示**，**不参与三维打分**
+- 与飞书私域完全平行、互不依赖
+- 原始内容存本地 SQLite，AI 摘要同步 Supabase
+
+### 文件结构
+
+| 文件 | 职责 |
+|------|------|
+| `src/crawlers/xueqiu_spider.py` | 核心爬虫 `XueqiuCrawler`（从 `scripts/xueqiu_poc.py` 下沉） |
+| `scripts/xueqiu_poc.py` | 向后兼容的薄 CLI 入口 |
+| `src/crawlers/xueqiu_adapter.py` | 适配层：日缓存、写入 `xueqiu_posts`、按大V分组、幂等摘要检查 |
+| `src/ai/xueqiu_summarizer.py` | DeepSeek AI 摘要，输出结构化 JSON |
+
+### 数据表
+
+| 表 | 存储位置 | 同步 Supabase | 内容 |
+|----|---------|--------------|------|
+| `xueqiu_posts` | SQLite 本地 | ❌ | 大V原始动态 |
+| `xueqiu_summaries` | SQLite 本地 + Supabase | ✅ | AI 结构化摘要（含 `posts_hash` 幂等缓存） |
+
+### AI 摘要输出结构
+```json
+{
+  "date": "20260624",
+  "user_id": "2292705444",
+  "user_name": "metalslime",
+  "summary": "一句话总结（≤50字）",
+  "key_points": ["要点1", "要点2"],
+  "mentions_stocks": ["股票名:代码"],
+  "mentions_sectors": ["行业/板块"],
+  "action_signals": ["操作建议"],
+  "post_count": 3,
+  "posts_hash": "md5指纹",
+  "model": "deepseek-chat",
+  "generated_at": "2026-06-24T17:32:00+08:00"
+}
+```
+
+### 管线集成
+- **Step 2b/7**: 雪球大V动态抓取（与飞书并行，独立于 scan）
+- **Step 2c/7**: 雪球大V AI 摘要（依赖 Step 2b，不依赖 scan）
+- **Step 6/7**: `sync_to_supabase.py` 同步 `xueqiu_summaries`
+
+### 前端
+- 新增"大V"Tab，与大盘/主线/选股并列
+- 卡片式展示：大V昵称 + 一句话总结 + 要点 + 提及股票/行业 + 动态数/互动数据
+
+---
+
 ## 三、市场温度计
 
 ### 3.1 市场宽度计算

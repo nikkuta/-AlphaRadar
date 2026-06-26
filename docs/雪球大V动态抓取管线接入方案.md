@@ -1,9 +1,14 @@
 # 雪球大V动态抓取管线接入方案
 
-> **版本**: V2.0 | **起草**: 2026-06-24 | **状态**: 已评审通过
+> **版本**: V2.1 | **起草**: 2026-06-24 | **更新**: 2026-06-25 | **状态**: 已评审通过（V2.1 实现路径修正）
 > **性质**: 设计文档（实现前置评审稿）
 > **范围**: 雪球大V动态采集 → AI 摘要 → 前端"大V"Tab 展示，端到端全链路
 > **V2.0 变更**: 从"V1 只采集不消费"升级为"采集+AI摘要+前端展示"一步到位；新增"大V"Tab、AI 摘要模块、Supabase 同步 AI 总结
+> **V2.1 变更**: 修正实现路径以匹配当前代码结构
+>   - `scripts/xueqiu_poc.py` 核心爬虫下沉为 `src/crawlers/xueqiu_spider.py`，`scripts/xueqiu_poc.py` 保留薄 CLI
+>   - AI 摘要模块从 `src/engine/` 改为 `src/ai/`，与 Agent D 同目录
+>   - `xueqiu_summaries` 表增加 `posts_hash` 字段实现 AI 摘要幂等缓存
+>   - 管线步骤重编号：抓取 Step 2b、AI 摘要 Step 2c，避开 Step 5c 已被 `tracker_engine.py` 占用
 > **评审结论**: 5 项要点全部通过。雪球爬虫与飞书完全平行互不依赖；原始本地+AI总结上云；DeepSeek 做摘要；不参与打分
 
 ---
@@ -89,19 +94,20 @@
 
 | 文件路径 | 状态 | 行数估计 | 职责 |
 |---------|------|---------|------|
-| `scripts/xueqiu_poc.py` | **已完成** | 638 | XueqiuCrawler 爬虫模块 + CLI |
-| `src/crawlers/xueqiu_adapter.py` | **新增** | ~250 | 适配层：缓存、入库、噪音过滤、CLI |
-| `src/engine/xueqiu_summarizer.py` | **新增** | ~180 | DeepSeek AI 摘要：对每个大V当日动态总结 |
+| `scripts/xueqiu_poc.py` | **保留薄 CLI** | ~50 | 向后兼容的 CLI 入口，import 新位置的 `XueqiuCrawler` |
+| `src/crawlers/xueqiu_spider.py` | **从 scripts 下沉** | ~600 | `XueqiuCrawler` 核心爬虫类（原 `xueqiu_poc.py` 主体） |
+| `src/crawlers/xueqiu_adapter.py` | **新增** | ~250 | 适配层：日缓存、写入 SQLite、按大V分组、幂等摘要检查 |
+| `src/ai/xueqiu_summarizer.py` | **新增** | ~180 | DeepSeek AI 摘要：对每个大V当日动态总结 |
 | `config/settings.py` | **小改** | +20 | 新增 `XUEQIU_*` 配置项 |
 | `config/.env.example` | **小改** | +5 | 注释说明新增字段 |
-| `scripts/pipeline.py` | **小改** | +35 | 新增 Step 2b(抓取) + Step 5c(AI摘要) + `--skip-xueqiu` |
-| `src/core/db.py` | **小改** | +50 | 新增 `xueqiu_posts` 表 + `xueqiu_summaries` 表 |
+| `scripts/pipeline.py` | **小改** | +35 | 新增 Step 2b(抓取) + Step 2c(AI摘要) + `--skip-xueqiu` |
+| `src/core/db.py` | **小改** | +55 | 新增 `xueqiu_posts` 表 + `xueqiu_summaries` 表（含 `posts_hash`） |
 | `scripts/sync_to_supabase.py` | **小改** | +30 | 新增 `xueqiu_summaries` 表同步 |
-| `config/supabase_schema.sql` | **小改** | +20 | 新增 `xueqiu_summaries` 建表 SQL |
+| `config/supabase_schema.sql` | **小改** | +25 | 新增 `xueqiu_summaries` 建表 SQL（含 `posts_hash`） |
 | `frontend/` | **新增** | - | 前端"大V"Tab（独立开发） |
 | `docs/FEATURE_REGISTRY.md` | **小改** | +60 | 新增章节 |
 | `docs/核心金融业务逻辑与量化算子白皮书.md` | **小改** | +80 | 新增模块章节 |
-| 本文档 | **重写** | ~600 | V2.0 设计文档 |
+| 本文档 | **重写** | ~650 | V2.1 设计文档 |
 
 ### 2.2 关键代码骨架
 
@@ -136,9 +142,9 @@ def get_xueqiu_summary_text(target_date: str | None = None) -> str:
     """
 ```
 
-#### 2.2.2 `src/engine/xueqiu_summarizer.py` AI 摘要模块
+#### 2.2.2 `src/ai/xueqiu_summarizer.py` AI 摘要模块
 
-对标 `sentiment_summarizer.py`（Agent D），用 DeepSeek 对每个大V当日动态做分析提取总结。
+对标 `src/ai/sentiment_summarizer.py`（Agent D），用 DeepSeek 对每个大V当日动态做分析提取总结。放置于 `src/ai/` 目录而非 `src/engine/`，以保持 LLM 模块与确定性计算引擎的边界清晰。
 
 ```python
 XUEQIU_SYSTEM_PROMPT = """你是一位资深A股市场分析师。你的任务是从雪球大V的当日动态中提取有价值的投资信息。
@@ -224,6 +230,7 @@ CREATE INDEX IF NOT EXISTS idx_xueqiu_user ON xueqiu_posts(user_id);
 """
 
 # ── AI 摘要表（同步 Supabase）──
+# posts_hash: 当日该大V所有动态 content_hash 拼接后的 MD5，用于 AI 摘要幂等缓存
 _SQL_XUEQIU_SUMMARIES = """
 CREATE TABLE IF NOT EXISTS xueqiu_summaries (
     date            TEXT,
@@ -235,6 +242,7 @@ CREATE TABLE IF NOT EXISTS xueqiu_summaries (
     mentions_sectors TEXT,         -- JSON array string
     action_signals  TEXT,          -- JSON array string
     post_count      INTEGER DEFAULT 0,
+    posts_hash      TEXT,          -- 动态指纹，避免重复调用 DeepSeek
     model           TEXT,
     generated_at    TEXT,
     PRIMARY KEY (date, user_id)
@@ -259,6 +267,7 @@ CREATE TABLE IF NOT EXISTS xueqiu_summaries (
     mentions_sectors JSONB DEFAULT '[]',
     action_signals  JSONB DEFAULT '[]',
     post_count      INTEGER DEFAULT 0,
+    posts_hash      TEXT,          -- 动态指纹，AI 摘要幂等缓存
     model           TEXT,
     generated_at    TEXT,
     PRIMARY KEY (date, user_id)
@@ -280,14 +289,19 @@ else:
     xueqiu_cmd = [sys.executable, "src/crawlers/xueqiu_adapter.py", date]
     results["xueqiu"] = _run_step("Step 2b/7: 雪球大V动态抓取", xueqiu_cmd, timeout=300)
 
-# Step 5c: 雪球大V AI 摘要（依赖 Step 2b 的产出，2b 失败则跳过）
+# Step 2c: 雪球大V AI 摘要（依赖 Step 2b 的产出，2b 失败则跳过）
 # 与飞书/sentiment_scorer/scoring_engine 完全无依赖关系
 if skip_xueqiu or not results.get("xueqiu", {}).get("success"):
     results["xueqiu_summary"] = {"success": True, "duration": 0, "message": "Skipped"}
 else:
-    summary_cmd = [sys.executable, "src/engine/xueqiu_summarizer.py", date]
-    results["xueqiu_summary"] = _run_step("Step 5c/7: 雪球大V AI 摘要", summary_cmd, timeout=300)
+    summary_cmd = [sys.executable, "src/ai/xueqiu_summarizer.py", date]
+    results["xueqiu_summary"] = _run_step("Step 2c/7: 雪球大V AI 摘要", summary_cmd, timeout=300)
 ```
+
+**步骤位置说明**：
+- Step 2b/2c 均位于 `scan_ok` 阻断检查之前，与 Step 2 飞书处于同一独立层级。
+- 即使 `scan_market.py` 失败，雪球抓取与摘要仍可独立执行（不依赖 signals/market_breadth 等 scan 产出）。
+- 编号避开 Step 5c/7，因为 `tracker_engine.py`（T+10 MA10 动量追踪）已占用 Step 5c/7。
 
 #### 2.2.6 前端"大V"Tab 设计
 
@@ -365,18 +379,19 @@ else:
               ├─ 写入日缓存 JSON + 全量累积 JSON
               ├─ upsert 到 SQLite xueqiu_posts 表
               └─ 关闭 Chrome
-17:32:00  Step 3/7: market_radar.py
-17:35:00  Step 4/7: theme_radar.py
-17:40:00  Step 5/7: scoring_engine.py（sentiment_scorer 仍只用飞书）
-17:50:00  Step 5b/7: visual_scorer.py
-17:52:00  Step 5c/7: xueqiu_summarizer.py（~60s，5个大V × DeepSeek）
+17:32:00  Step 2c/7: xueqiu_summarizer.py（~60s，5个大V × DeepSeek）
               ├─ 从 SQLite 读取当日每个大V的动态
-              ├─ for user in users:
-              │     ├─ 拼接 Prompt（用户名 + 当日动态全文）
-              │     ├─ 调用 DeepSeek API
-              │     └─ 解析 JSON 响应 → 结构化摘要
+              ├─ 计算 posts_hash 与日缓存已有摘要比对
+              │     ├─ hash 命中 → 跳过 AI
+              │     └─ hash 变化 → 调用 DeepSeek
+              ├─ 解析 JSON 响应 → 结构化摘要
               ├─ 写入 SQLite xueqiu_summaries 表
               └─ 5 个大V全部完成
+17:35:00  Step 3/7: market_radar.py
+17:38:00  Step 4/7: theme_radar.py
+17:43:00  Step 5/7: scoring_engine.py（sentiment_scorer 仍只用飞书）
+17:53:00  Step 5b/7: visual_scorer.py
+17:55:00  Step 5c/7: tracker_engine.py（T+10 MA10 动量追踪）
 18:00:00  Step 6/7: sync_to_supabase.py
               ├─ signals / market_breadth 等照常同步
               └─ 新增: xueqiu_summaries 表同步到 Supabase
@@ -403,9 +418,14 @@ else:
 ```
 第二次执行（同一天）:
   - xueqiu_adapter: 检查日缓存 JSON → 有则跳过爬虫（~0.5s）
-  - xueqiu_summarizer: 检查 SQLite xueqiu_summaries → 有则跳过 AI（~0.1s）
+  - xueqiu_summarizer: 计算 posts_hash，与 SQLite xueqiu_summaries 已有 hash 比对 → 命中则跳过 AI（~0.1s）
   - 总耗时: ~1s
 ```
+
+**幂等缓存说明**：
+- `posts_hash` = 当日该大V所有动态 `content_hash` 按时间排序后拼接的 MD5。
+- 若大V当日无新动态（或动态内容未变），第二次运行不会重复调用 DeepSeek。
+- 该机制同时避免"管线重跑"和"节假日无动态"场景下的无效 AI 调用。
 
 ---
 
@@ -415,7 +435,7 @@ else:
 
 | 模块 | 影响 | 处置 |
 |------|------|------|
-| `pipeline.py` | +2 步调度 | Step 2b(抓取) + Step 5c(AI摘要) |
+| `pipeline.py` | +2 步调度 | Step 2b(抓取) + Step 2c(AI摘要) |
 | `feishu_adapter.py` | 无 | 完全独立 |
 | `sentiment_scorer.py` | 无 | 雪球数据不进情绪打分 |
 | `scoring_engine.py` | 无 | `S_sent` 仍只来自飞书 |
@@ -431,7 +451,7 @@ else:
 | 新增步骤 | 耗时 | 占比 |
 |---------|------|------|
 | Step 2b 抓取 | ~80s (5人) | 1.9% |
-| Step 5c AI摘要 | ~60s (5人×12s/人) | 1.4% |
+| Step 2c AI摘要 | ~60s (5人×12s/人) | 1.4% |
 | **合计** | ~140s | **3.3%** |
 
 ### 4.3 对 AI 调用成本的影响
@@ -596,8 +616,8 @@ python scripts/pipeline.py 20260624
 | 1 | `config/settings.py` + `.env.example` 新增配置 | - |
 | 2 | `src/core/db.py` 新增 xueqiu_posts + xueqiu_summaries 表 | - |
 | 3 | `src/crawlers/xueqiu_adapter.py` 适配层 | 1, 2 |
-| 4 | `src/engine/xueqiu_summarizer.py` AI 摘要 | 2 |
-| 5 | `scripts/pipeline.py` 接入 Step 2b + 5c | 3, 4 |
+| 4 | `src/ai/xueqiu_summarizer.py` AI 摘要 | 2 |
+| 5 | `scripts/pipeline.py` 接入 Step 2b + 2c | 3, 4 |
 | 6 | `config/supabase_schema.sql` + `sync_to_supabase.py` 同步 | 2 |
 | 7 | 前端"大V"Tab 开发 | 6 |
 | 8 | 单元测试 + 集成测试 | 3, 4, 5 |
@@ -614,7 +634,7 @@ python scripts/pipeline.py 20260624
 | Supabase | 不上云 | AI 摘要上云 |
 | 数据消费 | 只采集不消费 | 采集+AI分析+前端展示 |
 | 参与打分 | 不参与 | **仍不参与**（边界不变） |
-| 管线步数 | +1 步（Step 2b） | +2 步（Step 2b + 5c） |
+| 管线步数 | +1 步（Step 2b） | +2 步（Step 2b + 2c） |
 | 工作量 | ~1 天 | ~2~3 天 |
 
 ---
@@ -624,9 +644,9 @@ python scripts/pipeline.py 20260624
 1. **"大V"Tab 独立展示**：是否接受"大V数据完全不参与打分、只做独立信息展示"的定位？
 2. **原始本地+AI总结上云**：是否接受"前端看不到大V原文，只能看到 AI 总结"？
 3. **DeepSeek 做摘要**：是否接受用 DeepSeek（与 Agent D 同模型）做大V动态分析？
-4. **Step 5c 依赖 Step 2b**：2b 失败 → 5c 自动跳过，是否接受？
+4. **Step 2c 依赖 Step 2b**：2b 失败 → 2c 自动跳过，是否接受？
 5. **前端"大V"Tab 布局**：卡片式排列，每大V一张卡片，是否认可？
 
 ---
 
-**文档结束** | 版本 V2.0 | 2026-06-24
+**文档结束** | 版本 V2.1 | 2026-06-25
