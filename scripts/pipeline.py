@@ -682,8 +682,9 @@ def run_pipeline(
         print(f"\n[SKIP] Step 2b/7: 雪球大V动态抓取 (--skip-xueqiu)")
         results["xueqiu"] = {"success": True, "duration": 0, "message": "Skipped"}
     else:
+        xueqiu_date = f"{date[:4]}-{date[4:6]}-{date[6:8]}"  # YYYYMMDD → YYYY-MM-DD
         xueqiu_script = str(PROJECT_ROOT / "src" / "crawlers" / "xueqiu_adapter.py")
-        xueqiu_cmd = [sys.executable, xueqiu_script, date]
+        xueqiu_cmd = [sys.executable, xueqiu_script, xueqiu_date]
         results["xueqiu"] = _run_step("Step 2b/7: 雪球大V动态抓取", xueqiu_cmd, timeout=300)
 
     # ── Step 2c: 雪球大V AI 摘要（依赖 Step 2b，不依赖 scan）──────────────────
@@ -691,8 +692,9 @@ def run_pipeline(
         print(f"\n[SKIP] Step 2c/7: 雪球大V AI 摘要（抓取未执行或失败）")
         results["xueqiu_summary"] = {"success": True, "duration": 0, "message": "Skipped"}
     else:
+        xueqiu_date = f"{date[:4]}-{date[4:6]}-{date[6:8]}"  # YYYYMMDD → YYYY-MM-DD
         summary_script = str(PROJECT_ROOT / "src" / "ai" / "xueqiu_summarizer.py")
-        summary_cmd = [sys.executable, summary_script, date]
+        summary_cmd = [sys.executable, summary_script, xueqiu_date]
         results["xueqiu_summary"] = _run_step("Step 2c/7: 雪球大V AI 摘要", summary_cmd, timeout=300)
 
     # ── scan 失败阻断检查：以下步骤依赖 scan 产出 ───────────────────────────

@@ -14,7 +14,7 @@ import sys
 import json
 import hashlib
 from pathlib import Path
-from datetime import datetime, date
+from datetime import datetime, date, timedelta, timezone
 
 # ── 路径设置 ──────────────────────────────────────────────────────────────────
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -22,7 +22,7 @@ for _p in [str(_PROJECT_ROOT), str(_PROJECT_ROOT / "src"), str(_PROJECT_ROOT / "
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from config.settings import DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, DEEPSEEK_MODEL
+from config.settings import DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, DEEPSEEK_MODEL, XUEQIU_USER_LOOKBACK, XUEQIU_LOOKBACK_DAYS
 from core.db import get_connection, upsert_xueqiu_summaries
 from crawlers.xueqiu_adapter import (
     get_xueqiu_posts_for_summary,
@@ -182,13 +182,36 @@ def batch_summarize(target_date: str | None = None) -> list[dict]:
         user_name = posts[0].get("user_name", "") if posts else ""
         posts_hash = compute_posts_hash(posts)
 
-        print(f"\n  [XUEQIU-AI] 处理 {user_name or user_id}（{len(posts)} 条动态）")
+        # ── lookback_days 时间窗口过滤 ────────────────────────────────────
+        # posts_hash 基于全量 posts 计算（幂等），过滤只影响送 AI 的输入
+        user_lookback = XUEQIU_USER_LOOKBACK.get(user_id, XUEQIU_LOOKBACK_DAYS)
+        cst = timezone(timedelta(hours=8))
+        cutoff = datetime.now(cst) - timedelta(days=user_lookback)
+
+        filtered_posts = []
+        for p in posts:
+            dt_str = p.get("datetime", "")
+            if dt_str:
+                try:
+                    dt = datetime.fromisoformat(dt_str)
+                    if dt >= cutoff:
+                        filtered_posts.append(p)
+                except ValueError:
+                    filtered_posts.append(p)  # 解析失败则保留
+            else:
+                filtered_posts.append(p)  # 无时间戳则保留
+
+        print(f"\n  [XUEQIU-AI] 处理 {user_name or user_id}（全量 {len(posts)} 条，lookback={user_lookback}天 → {len(filtered_posts)} 条）")
 
         if has_summary_for_hash(target_date, user_id, posts_hash):
             print(f"    ℹ posts_hash 命中缓存，跳过 DeepSeek")
             continue
 
-        ai_result = summarize_user_posts(user_name, user_id, posts)
+        if not filtered_posts:
+            print(f"    ℹ 时间窗口内无动态，跳过摘要")
+            continue
+
+        ai_result = summarize_user_posts(user_name, user_id, filtered_posts)
         if ai_result is None:
             print(f"    ⚠ AI 摘要失败，跳过")
             continue
@@ -202,7 +225,7 @@ def batch_summarize(target_date: str | None = None) -> list[dict]:
             "mentions_stocks": json.dumps(ai_result.get("mentions_stocks", []), ensure_ascii=False),
             "mentions_sectors": json.dumps(ai_result.get("mentions_sectors", []), ensure_ascii=False),
             "action_signals": json.dumps(ai_result.get("action_signals", []), ensure_ascii=False),
-            "post_count": len(posts),
+            "post_count": len(filtered_posts),
             "posts_hash": posts_hash,
             "model": DEEPSEEK_MODEL,
             "generated_at": datetime.now().isoformat(),

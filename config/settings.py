@@ -121,27 +121,73 @@ NEWS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 # 飞书爬虫目录（feishu_spider/ 自包含模块，凭证在 feishu_spider/.env 中）
 FEISHU_SPIDER_DIR: Path = BACKEND_ROOT / "feishu_spider"
 
-# ── 雪球大V动态抓取配置（V2.1）─────────────────────────────────────────────────
+# ── 雪球大V动态抓取配置（V2.3 — JSON 用户清单）──────────────────────────────────
 # Cookie 字符串：从浏览器登录 xueqiu.com 后复制，page≥2 需要登录态
 XUEQIU_COOKIE_STR: str = os.getenv("XUEQIU_COOKIE_STR", "").strip()
-# 监控的大V用户 ID 列表，逗号分隔，如 "2292705444,1234567890"
-XUEQIU_USER_IDS: list[str] = [
-    uid.strip()
-    for uid in os.getenv("XUEQIU_USER_IDS", "").split(",")
-    if uid.strip()
-]
-# 每用户默认抓取条数
+# 每用户默认抓取条数（JSON 中未指定 fetch_limit 时的兜底）
 XUEQIU_FETCH_LIMIT: int = int(os.getenv("XUEQIU_FETCH_LIMIT", "10"))
-# 单用户差异化条数配置，格式 "user_id:limit,user_id:limit"
-# 例："2292705444:50,1234567890:10"
-_XUEQIU_USER_CONFIG_RAW: str = os.getenv("XUEQIU_USER_CONFIG", "").strip()
-XUEQIU_USER_CONFIG: dict[str, int] = {}
-if _XUEQIU_USER_CONFIG_RAW:
-    for part in _XUEQIU_USER_CONFIG_RAW.split(","):
+# 默认回看天数（JSON 中未指定 lookback_days 时的兜底）
+XUEQIU_LOOKBACK_DAYS: int = int(os.getenv("XUEQIU_LOOKBACK_DAYS", "3"))
+
+# ── 从 xueqiu_users.json 加载用户配置 ──────────────────────────────────────────
+XUEQIU_USERS_FILE: Path = Path(__file__).resolve().parent / "xueqiu_users.json"
+
+
+def _load_xueqiu_users() -> list[dict]:
+    """从 JSON 文件加载大V配置，失败则回退到 .env 旧格式。"""
+    if not XUEQIU_USERS_FILE.exists():
+        print("[WARN] xueqiu_users.json 不存在，回退到 .env 配置")
+        return _fallback_xueqiu_from_env()
+
+    try:
+        import json as _json
+        with open(XUEQIU_USERS_FILE, "r", encoding="utf-8") as f:
+            users = _json.load(f)
+        if not isinstance(users, list) or not users:
+            print("[WARN] xueqiu_users.json 格式错误或为空，回退到 .env")
+            return _fallback_xueqiu_from_env()
+        # 校验必要字段 + 填充默认值
+        for u in users:
+            if "user_id" not in u:
+                print(f"[WARN] xueqiu_users.json 缺少 user_id，回退到 .env")
+                return _fallback_xueqiu_from_env()
+            u.setdefault("fetch_limit", XUEQIU_FETCH_LIMIT)
+            u.setdefault("lookback_days", XUEQIU_LOOKBACK_DAYS)
+        return users
+    except (ValueError, TypeError) as e:
+        print(f"[WARN] xueqiu_users.json 解析失败: {e}，回退到 .env")
+        return _fallback_xueqiu_from_env()
+
+
+def _fallback_xueqiu_from_env() -> list[dict]:
+    """从 .env 旧格式构造用户配置列表（向后兼容）。"""
+    _raw_ids = os.getenv("XUEQIU_USER_IDS", "").strip()
+    _raw_config = os.getenv("XUEQIU_USER_CONFIG", "").strip()
+
+    ids = [uid.strip() for uid in _raw_ids.split(",") if uid.strip()]
+    config: dict[str, int] = {}
+    for part in _raw_config.split(","):
         if ":" not in part:
             continue
         uid, limit_str = part.split(":", 1)
         try:
-            XUEQIU_USER_CONFIG[uid.strip()] = int(limit_str.strip())
+            config[uid.strip()] = int(limit_str.strip())
         except ValueError:
             pass
+
+    return [
+        {
+            "user_id": uid,
+            "name": "",
+            "fetch_limit": config.get(uid, XUEQIU_FETCH_LIMIT),
+            "lookback_days": XUEQIU_LOOKBACK_DAYS,
+        }
+        for uid in ids
+    ]
+
+
+XUEQIU_USERS: list[dict] = _load_xueqiu_users()
+# 向下兼容：导出旧格式供已有代码使用
+XUEQIU_USER_IDS: list[str] = [u["user_id"] for u in XUEQIU_USERS]
+XUEQIU_USER_CONFIG: dict[str, int] = {u["user_id"]: u["fetch_limit"] for u in XUEQIU_USERS}
+XUEQIU_USER_LOOKBACK: dict[str, int] = {u["user_id"]: u["lookback_days"] for u in XUEQIU_USERS}
