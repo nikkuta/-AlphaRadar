@@ -122,13 +122,19 @@ def call_with_retry(callable_fn, label: str = ""):
 
 def read_table(table_name: str, date: str = None) -> pd.DataFrame:
     """从 SQLite 读取指定表数据。"""
+    # 雪球系表使用 2026-06-26 格式，与其他表的 20260626 格式不同
+    _XUEQIU_TABLES = {"xueqiu_summaries", "xueqiu_posts"}
+    _query_date = date
+    if date and table_name in _XUEQIU_TABLES and len(date) == 8:
+        _query_date = f"{date[:4]}-{date[4:6]}-{date[6:8]}"
+
     conn = get_connection()
     try:
         query = f"SELECT * FROM {table_name}"
         params = []
-        if date:
+        if _query_date:
             query += " WHERE date = ?"
-            params.append(date)
+            params.append(_query_date)
         query += " ORDER BY date DESC"
         df = pd.read_sql(query, conn, params=params)
     finally:
