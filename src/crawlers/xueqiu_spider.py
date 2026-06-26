@@ -21,6 +21,9 @@ import random
 from pathlib import Path
 from datetime import date, datetime, timedelta, timezone
 
+# 快速测试模式：缩短用户间/翻页间延迟，仅用于本地验证链路
+XUEQIU_FAST_TEST: bool = os.getenv("XUEQIU_FAST_TEST", "0") == "1"
+
 # ── 路径设置 ──────────────────────────────────────────────────────────────────
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 _CONFIG_DIR = str(_PROJECT_ROOT / "config")
@@ -229,7 +232,7 @@ class XueqiuCrawler:
         self._log("Chrome 已启动")
 
         self._page.get("https://xueqiu.com/")
-        time.sleep(2)
+        time.sleep(1)
 
         if self._cookie_str:
             cookies = parse_cookie_str(self._cookie_str)
@@ -242,10 +245,9 @@ class XueqiuCrawler:
         else:
             self._log("[WARN] 未配置 Cookie，将以未登录态访问（page≥2 需要登录）")
 
-        test_url = f"https://xueqiu.com/u/{XUEQIU_USER_IDS[0] if XUEQIU_USER_IDS else '2292705444'}"
-        self._page.get(test_url)
-        time.sleep(4)
-
+        # 刷新一次让 cookie 生效，然后检查登录态
+        self._page.get("https://xueqiu.com/")
+        time.sleep(1)
         self._check_login()
 
     def _check_login(self):
@@ -341,7 +343,7 @@ class XueqiuCrawler:
             self._log(f"  page={page_num}: +{len(statuses)} 条 (累计 {len(all_statuses)})")
 
             if len(all_statuses) < limit:
-                delay = random.uniform(1.5, 3.0)
+                delay = 0.3 if XUEQIU_FAST_TEST else random.uniform(1.5, 3.0)
                 time.sleep(delay)
 
             page_num += 1
@@ -377,7 +379,7 @@ class XueqiuCrawler:
                 continue
 
             if i < len(ids) - 1:
-                delay = random.uniform(3, 8)
+                delay = 0.5 if XUEQIU_FAST_TEST else random.uniform(3, 8)
                 self._log(f"  等待 {delay:.1f}s ...")
                 time.sleep(delay)
 

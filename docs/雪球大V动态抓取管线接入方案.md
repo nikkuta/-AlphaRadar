@@ -1,16 +1,14 @@
 # 雪球大V动态抓取管线接入方案
 
-> **版本**: V2.1 | **起草**: 2026-06-24 | **更新**: 2026-06-25 | **状态**: 已评审通过（V2.1 实现路径修正）
-> **性质**: 设计文档（实现前置评审稿）
+> **版本**: V2.4 | **起草**: 2026-06-24 | **更新**: 2026-06-26 | **状态**: 已实现
+> **性质**: 设计文档
 > **范围**: 雪球大V动态采集 → AI 摘要 → 前端"大V"Tab 展示，端到端全链路
-> **V2.0 变更**: 从"V1 只采集不消费"升级为"采集+AI摘要+前端展示"一步到位；新增"大V"Tab、AI 摘要模块、Supabase 同步 AI 总结
-> **V2.1 变更**: 修正实现路径以匹配当前代码结构；按"轻量解耦"原则简化前端展示
->   - `scripts/xueqiu_poc.py` 核心爬虫下沉为 `src/crawlers/xueqiu_spider.py`，`scripts/xueqiu_poc.py` 保留薄 CLI
->   - AI 摘要模块从 `src/engine/` 改为 `src/ai/`，与 Agent D 同目录
->   - `xueqiu_summaries` 表增加 `posts_hash` 字段实现 AI 摘要幂等缓存
->   - 管线步骤重编号：抓取 Step 2b、AI 摘要 Step 2c，避开 Step 5c 已被 `tracker_engine.py` 占用
->   - **前端"大V"Tab 纯文字展示**：只展示 AI 摘要卡片，不做股票跳转，不与其他 Tab 耦合
->   - **AI 摘要不限定字数**：去掉闲聊/情绪宣泄/无实质内容，保留简洁要点分点罗列
+> **版本变更**:
+> - **V2.0**: 从"V1 只采集不消费"升级为"采集+AI摘要+前端展示"一步到位；新增"大V"Tab、AI 摘要模块、Supabase 同步 AI 总结
+> - **V2.1**: 修正实现路径以匹配当前代码结构；按"轻量解耦"原则简化前端展示
+> - **V2.2**: `xueqiu_posts.date` 改为动态实际发布日期；摘要改为**交易日汇总模式**
+> - **V2.3**: 大V配置迁移到 `config/xueqiu_users.json`；支持每用户 `fetch_limit` / `lookback_days`
+> - **V2.4**: 新增 **±7 天窗口过滤**去除置顶帖；新增 `XUEQIU_FAST_TEST` 快速测试模式
 > **评审结论**: 5 项要点全部通过。雪球爬虫与飞书完全平行互不依赖；原始本地+AI总结上云；DeepSeek 做摘要；不参与打分
 
 ---
@@ -99,9 +97,10 @@
 | `scripts/xueqiu_poc.py` | **保留薄 CLI** | ~50 | 向后兼容的 CLI 入口，import 新位置的 `XueqiuCrawler` |
 | `src/crawlers/xueqiu_spider.py` | **从 scripts 下沉** | ~600 | `XueqiuCrawler` 核心爬虫类（原 `xueqiu_poc.py` 主体） |
 | `src/crawlers/xueqiu_adapter.py` | **新增** | ~250 | 适配层：日缓存、写入 SQLite、按大V分组、幂等摘要检查 |
-| `src/ai/xueqiu_summarizer.py` | **新增** | ~180 | DeepSeek AI 摘要：对每个大V当日动态总结 |
-| `config/settings.py` | **小改** | +20 | 新增 `XUEQIU_*` 配置项 |
-| `config/.env.example` | **小改** | +5 | 注释说明新增字段 |
+| `src/ai/xueqiu_summarizer.py` | **新增** | ~180 | DeepSeek AI 摘要：交易日汇总模式，对每个大V动态总结 |
+| `config/xueqiu_users.json` | **新增** | - | 大V清单：user_id / name / fetch_limit / lookback_days |
+| `config/settings.py` | **小改** | +20 | 新增 `XUEQIU_*` 配置项；从 JSON 加载用户清单 |
+| `config/.env` | **小改** | +5 | 新增 `XUEQIU_COOKIE_STR` / `XUEQIU_FETCH_LIMIT` / `XUEQIU_LOOKBACK_DAYS` |
 | `scripts/pipeline.py` | **小改** | +35 | 新增 Step 2b(抓取) + Step 2c(AI摘要) + `--skip-xueqiu` |
 | `src/core/db.py` | **小改** | +55 | 新增 `xueqiu_posts` 表 + `xueqiu_summaries` 表（含 `posts_hash`） |
 | `scripts/sync_to_supabase.py` | **小改** | +30 | 新增 `xueqiu_summaries` 表同步 |
@@ -121,12 +120,16 @@
 def fetch_xueqiu_posts(target_date: str | None = None) -> list[dict]:
     """拉取指定日期所有监控大V的最近动态。
     有缓存读缓存，无缓存启动爬虫。
-    结果写入 SQLite xueqiu_posts 表 + 日缓存 JSON。
+    爬虫返回后先过滤超出 target_date ± 7 天的置顶帖，再写入 SQLite + 日缓存。
     """
 
 
-def get_xueqiu_posts_for_summary(target_date: str) -> dict[str, list[dict]]:
-    """从 SQLite 读取指定日期每个大V的动态，供 AI 摘要消费。
+def _filter_posts_by_date_window(posts: list, target_date: str, days: int = 7) -> list:
+    """过滤掉距离 target_date 超过 days 天的动态（置顶帖/精华帖）。"""
+
+
+def get_xueqiu_posts_for_summary(target_date: str, lookback_days: int = 3) -> dict[str, list[dict]]:
+    """从 SQLite 读取 target_date 及之前 lookback_days 天内每个大V的动态，供 AI 摘要消费。
     
     Returns:
         {"user_id": [post1, post2, ...], ...}
@@ -203,6 +206,8 @@ def batch_summarize(target_date: str) -> list[dict]:
 
 **关键设计**：
 - **结构化输出**：AI 返回 JSON（非自由文本），前端可直接渲染
+- **交易日汇总模式**：读取 `target_date` 及之前 `max(lookback_days)` 天的 posts，按每个大V自己的 `lookback_days` 过滤后生成摘要；cutoff 基于 `target_date` 而非当前时间
+- **`posts_hash` 幂等**：基于过滤后的 posts 计算，周末补数据后自动重新生成摘要
 - **过滤废话**：Prompt 明确要求"过滤闲聊、情绪宣泄"
 - **提及提取**：自动识别大V提到的股票/行业，方便前端高亮
 - **降级**：DeepSeek API 失败 → 摘要为空，该大V在前端显示"暂无摘要"
@@ -211,13 +216,14 @@ def batch_summarize(target_date: str) -> list[dict]:
 
 ```python
 # ── 原始内容表（本地）──
+# date 字段取每条动态 datetime 的实际日期，而不是 target_date
 _SQL_XUEQIU_POSTS = """
 CREATE TABLE IF NOT EXISTS xueqiu_posts (
-    date            TEXT,
+    date            TEXT,        -- 动态实际发布日期 YYYY-MM-DD
     user_id         TEXT,
     user_name       TEXT,
     post_id         TEXT,
-    datetime        TEXT,
+    datetime        TEXT,        -- 精确时间 ISO
     relative_time   TEXT,
     content         TEXT,
     content_hash    TEXT,
@@ -384,17 +390,19 @@ else:
 17:30:00  Step 2/7: feishu_adapter.py（~30s）
 17:30:30  Step 2b/7: xueqiu_adapter.py（~80s，5个用户）
               ├─ XueqiuCrawler 启动 Chrome
-              ├─ 批量抓取 5 个大V各 10 条动态
+              ├─ 批量抓取 5 个大V各 N 条动态（高活跃大V可配 50 条）
+              ├─ 过滤超出 target_date ± 7 天的置顶帖/精华帖
               ├─ 写入日缓存 JSON + 全量累积 JSON
-              ├─ upsert 到 SQLite xueqiu_posts 表
+              ├─ upsert 到 SQLite xueqiu_posts 表（date 取实际发布日期）
               └─ 关闭 Chrome
 17:32:00  Step 2c/7: xueqiu_summarizer.py（~60s，5个大V × DeepSeek）
-              ├─ 从 SQLite 读取当日每个大V的动态
-              ├─ 计算 posts_hash 与日缓存已有摘要比对
+              ├─ 从 SQLite 读取 target_date 及之前 max(lookback_days) 天每个大V的动态
+              ├─ 按每个大V自己的 lookback_days 过滤
+              ├─ 计算 posts_hash 与 xueqiu_summaries 已有摘要比对
               │     ├─ hash 命中 → 跳过 AI
               │     └─ hash 变化 → 调用 DeepSeek
               ├─ 解析 JSON 响应 → 结构化摘要
-              ├─ 写入 SQLite xueqiu_summaries 表
+              ├─ 写入 SQLite xueqiu_summaries 表（date = target_date）
               └─ 5 个大V全部完成
 17:35:00  Step 3/7: market_radar.py
 17:38:00  Step 4/7: theme_radar.py
@@ -432,8 +440,9 @@ else:
 ```
 
 **幂等缓存说明**：
-- `posts_hash` = 当日该大V所有动态 `content_hash` 按时间排序后拼接的 MD5。
-- 若大V当日无新动态（或动态内容未变），第二次运行不会重复调用 DeepSeek。
+- `posts_hash` = 过滤后（lookback_days 窗口内）该大V所有动态 `content_hash` 按时间排序后拼接的 MD5。
+- 若大V在汇总窗口内无新动态（或动态内容未变），第二次运行不会重复调用 DeepSeek。
+- 周末/假期补抓数据后，过滤后 posts 变化 → hash 变化 → 自动重新生成摘要。
 - 该机制同时避免"管线重跑"和"节假日无动态"场景下的无效 AI 调用。
 
 ---
@@ -537,6 +546,36 @@ else:
 
 ---
 
+## 5.5 日期处理与汇总策略（V2.2）
+
+### 5.5.1 问题背景
+
+雪球 API 返回的是"最近 N 条"动态，不限于 `target_date` 当天。早期实现把 `xueqiu_posts.date` 统一写成 `target_date`，导致：
+- 跑 `2026-06-24` adapter 时，抓到的 0625/0626 动态被错误写入 `date=2026-06-24`
+- 跑 `2026-06-26` adapter 时，这些动态被 `content_hash` 去重，结果 0626 只剩极少数新数据
+
+### 5.5.2 V2.2 解决方案
+
+**入库日期真实化**：
+- `xueqiu_posts.date` 取每条动态 `datetime_exact` 的实际日期
+- 例如：0624 adapter 抓到的 0626 动态，会正确写入 `date=2026-06-26`
+
+**交易日汇总模式**：
+- `xueqiu_summarizer.py` 读取 `[target_date - max_lookback_days, target_date]` 范围内的全部 posts
+- 按每个大V自己的 `lookback_days` 过滤（cutoff 基于 `target_date`）
+- 生成 `target_date` 的摘要，存入 `xueqiu_summaries`
+
+**周末补抓可用**：
+- 周六跑 `xueqiu_adapter.py 2026-06-28` → 数据写入 `date=2026-06-28`
+- 周日跑 `xueqiu_adapter.py 2026-06-29` → 数据写入 `date=2026-06-29`
+- 下周一跑 pipeline → summarizer 读 0627~0630，自动汇总周末内容进周一摘要
+
+**posts_hash 幂等刷新**：
+- `posts_hash` 基于过滤后的 posts 计算
+- 周末补数据后，过滤后 posts 变化 → hash 变化 → 自动重新调 DeepSeek
+
+---
+
 ## 6. 抓取策略与日期区分
 
 > 核心结论：
@@ -544,22 +583,46 @@ else:
 > - 每用户默认 10 条，高活跃大V 可配 50 条
 > - 反爬看的是**请求次数**（1 次页面访问），不是解析条数——50 条和 10 条对雪球服务器完全一样
 > - 50 条需要额外滚动触发懒加载（~3~5 次），单用户耗时从 ~10s 涨到 ~30s
-> - 5 人以内反爬安全，用户间 3~8s 随机间隔
+> - 5 人以内反爬安全，用户间 3~8s 随机间隔（生产）；`XUEQIU_FAST_TEST=1` 时缩短到 0.5s，仅用于本地验证
 
 ### 6.1 推荐配置
 
-```env
-# 高活跃大V（如 metalslime 日均 50+ 条）多抓
-XUEQIU_USER_CONFIG=2292705444:50
-# 其他大V 默认 10 条
-XUEQIU_FETCH_LIMIT=10
+大V清单统一放在 `config/xueqiu_users.json`：
+
+```json
+[
+  {"user_id": "2292705444", "name": "metalslime", "fetch_limit": 50, "lookback_days": 3},
+  {"user_id": "6644712356", "name": "Joshua_ss", "fetch_limit": 10, "lookback_days": 3},
+  {"user_id": "1877851541", "name": "冲向流动性", "fetch_limit": 15, "lookback_days": 3},
+  {"user_id": "1881623904", "name": "慢就是快sj", "fetch_limit": 5, "lookback_days": 3},
+  {"user_id": "6286594726", "name": "Veget", "fetch_limit": 10, "lookback_days": 3}
+]
 ```
 
-| 大V 活跃度 | 推荐 limit | 单用户耗时 | 理由 |
-|-----------|-----------|-----------|------|
-| 高活跃（日均 ≥20 条） | 50 | ~30s | 覆盖当日全部 + 前一天 |
-| 普通大V（日均 1~5 条） | 10（默认） | ~10s | 覆盖近 3~5 天 |
-| 低活跃（几天才发 1 条） | 10 | ~10s | 覆盖近 1~2 周 |
+`.env` 保留全局默认值：
+
+```env
+XUEQIU_COOKIE_STR=...
+XUEQIU_FETCH_LIMIT=10
+XUEQIU_LOOKBACK_DAYS=3
+```
+
+| 大V 活跃度 | 推荐 fetch_limit | 推荐 lookback_days | 单用户耗时 | 理由 |
+|-----------|-----------------|-------------------|-----------|------|
+| 高活跃（日均 ≥20 条） | 50 | 2~3 | ~30s | 覆盖当日 + 周末/假期汇总 |
+| 普通大V（日均 1~5 条） | 10（默认） | 3 | ~10s | 覆盖近 3~5 天 |
+| 低活跃（几天才发 1 条） | 10 | 3~5 | ~10s | 覆盖近 1~2 周 |
+
+### 6.2 快速测试模式
+
+本地验证链路时可开启快速模式，缩短用户间/翻页间延迟：
+
+```powershell
+$env:XUEQIU_FAST_TEST='1'
+python src/crawlers/xueqiu_adapter.py 2026-06-26
+```
+
+生产 pipeline 不要设置此变量，保持正常 3~8s 用户间延迟。
 
 ---
 
@@ -586,10 +649,14 @@ def test_summarize_user_posts():
 python scripts/xueqiu_poc.py --user-ids 2292705444 --limit 10
 
 # 2. 适配层冒烟
-python src/crawlers/xueqiu_adapter.py 20260624
+python src/crawlers/xueqiu_adapter.py 2026-06-26
+
+# 2b. 快速测试模式（缩短延迟，仅本地验证）
+$env:XUEQIU_FAST_TEST='1'
+python src/crawlers/xueqiu_adapter.py 2026-06-26
 
 # 3. AI 摘要
-python src/engine/xueqiu_summarizer.py 20260624
+python src/ai/xueqiu_summarizer.py 2026-06-26
 
 # 4. 数据库验证
 sqlite3 cache/alpha_radar.db "SELECT * FROM xueqiu_summaries WHERE date='20260624';"
@@ -622,29 +689,32 @@ python scripts/pipeline.py 20260624
 
 | 序号 | 任务 | 依赖 |
 |------|------|------|
-| 1 | `config/settings.py` + `.env.example` 新增配置 | - |
+| 1 | `config/settings.py` + `.env` 新增配置；`config/xueqiu_users.json` 大V清单 | - |
 | 2 | `src/core/db.py` 新增 xueqiu_posts + xueqiu_summaries 表 | - |
-| 3 | `src/crawlers/xueqiu_adapter.py` 适配层 | 1, 2 |
-| 4 | `src/ai/xueqiu_summarizer.py` AI 摘要 | 2 |
+| 3 | `src/crawlers/xueqiu_adapter.py` 适配层（含日期真实化、±7天过滤） | 1, 2 |
+| 4 | `src/ai/xueqiu_summarizer.py` AI 摘要（含交易日汇总模式） | 2 |
 | 5 | `scripts/pipeline.py` 接入 Step 2b + 2c | 3, 4 |
 | 6 | `config/supabase_schema.sql` + `sync_to_supabase.py` 同步 | 2 |
 | 7 | 前端"大V"Tab 开发 | 6 |
 | 8 | 单元测试 + 集成测试 | 3, 4, 5 |
-| 9 | 文档更新（FEATURE_REGISTRY + 白皮书） | 1~8 |
+| 9 | 文档更新（FEATURE_REGISTRY + 白皮书 + 本方案） | 1~8 |
 
 ---
 
 ## 9. 与 V1.1 方案的关键差异
 
-| 维度 | V1.1 方案 | V2.0 方案（本次） |
-|------|----------|-----------------|
-| 前端展示 | 无 | 新增"大V"Tab |
-| AI 摘要 | 无（V2 才做） | 本期必达 |
-| Supabase | 不上云 | AI 摘要上云 |
-| 数据消费 | 只采集不消费 | 采集+AI分析+前端展示 |
-| 参与打分 | 不参与 | **仍不参与**（边界不变） |
-| 管线步数 | +1 步（Step 2b） | +2 步（Step 2b + 2c） |
-| 工作量 | ~1 天 | ~2~3 天 |
+| 维度 | V1.1 方案 | V2.0 | V2.1 | V2.2 | V2.3 | V2.4 |
+|------|----------|------|------|------|------|------|
+| 前端展示 | 无 | 新增"大V"Tab | 纯文字解耦 | — | — | — |
+| AI 摘要 | 无 | 本期必达 | 结构化 JSON | 交易日汇总模式 | — | — |
+| Supabase | 不上云 | AI 摘要上云 | — | — | — | — |
+| 数据消费 | 只采集不消费 | 采集+AI分析+前端展示 | — | 周末补抓可汇总 | — | — |
+| date 字段 | — | target_date | target_date | 实际发布日期 | 实际发布日期 | 实际发布日期 |
+| 配置 | — | .env | .env | .env | `xueqiu_users.json` | `xueqiu_users.json` |
+| 置顶帖过滤 | 无 | 无 | 无 | 无 | 无 | ±7 天窗口过滤 |
+| 快速测试模式 | 无 | 无 | 无 | 无 | 无 | `XUEQIU_FAST_TEST` |
+| 参与打分 | 不参与 | **仍不参与** | **仍不参与** | **仍不参与** | **仍不参与** | **仍不参与** |
+| 管线步数 | +1 步（Step 2b） | +2 步（2b+2c） | +2 步 | +2 步 | +2 步 | +2 步 |
 
 ---
 
@@ -658,4 +728,4 @@ python scripts/pipeline.py 20260624
 
 ---
 
-**文档结束** | 版本 V2.1 | 2026-06-25
+**文档结束** | 版本 V2.4 | 2026-06-26

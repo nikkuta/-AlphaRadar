@@ -14,7 +14,7 @@ import sys
 import json
 import hashlib
 from pathlib import Path
-from datetime import datetime, date, timedelta, timezone
+from datetime import datetime, date, time, timedelta, timezone
 
 # ── 路径设置 ──────────────────────────────────────────────────────────────────
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -172,21 +172,29 @@ def batch_summarize(target_date: str | None = None) -> list[dict]:
     print(f"  目标日期: {target_date}")
     print(f"{'─'*50}")
 
-    groups = get_xueqiu_posts_for_summary(target_date)
+    # ── 交易日汇总模式 ────────────────────────────────────────────────────────
+    # 读取 target_date 及之前 max_lookback_days 天的全量 posts，
+    # 这样周末/假期手动补跑的爬虫数据可以被下一个交易日汇总利用。
+    max_lookback = max(
+        max(XUEQIU_USER_LOOKBACK.values()) if XUEQIU_USER_LOOKBACK else XUEQIU_LOOKBACK_DAYS,
+        XUEQIU_LOOKBACK_DAYS,
+    )
+    groups = get_xueqiu_posts_for_summary(target_date, lookback_days=max_lookback)
     if not groups:
-        print("  [XUEQIU-AI] ℹ 当日无大V动态，跳过摘要")
+        print("  [XUEQIU-AI] ℹ 日期范围内无大V动态，跳过摘要")
         return []
+
+    cst = timezone(timedelta(hours=8))
+    target_dt = datetime.combine(date.fromisoformat(target_date), time.min, tzinfo=cst)
 
     summaries = []
     for user_id, posts in groups.items():
         user_name = posts[0].get("user_name", "") if posts else ""
-        posts_hash = compute_posts_hash(posts)
 
         # ── lookback_days 时间窗口过滤 ────────────────────────────────────
-        # posts_hash 基于全量 posts 计算（幂等），过滤只影响送 AI 的输入
+        # cutoff 基于 target_date 而非当前时间，保证历史回填和跨天汇总行为一致
         user_lookback = XUEQIU_USER_LOOKBACK.get(user_id, XUEQIU_LOOKBACK_DAYS)
-        cst = timezone(timedelta(hours=8))
-        cutoff = datetime.now(cst) - timedelta(days=user_lookback)
+        cutoff = target_dt - timedelta(days=user_lookback)
 
         filtered_posts = []
         for p in posts:
@@ -201,7 +209,10 @@ def batch_summarize(target_date: str | None = None) -> list[dict]:
             else:
                 filtered_posts.append(p)  # 无时间戳则保留
 
-        print(f"\n  [XUEQIU-AI] 处理 {user_name or user_id}（全量 {len(posts)} 条，lookback={user_lookback}天 → {len(filtered_posts)} 条）")
+        # posts_hash 基于过滤后的 posts 计算，确保周末补数据后能重新生成摘要
+        posts_hash = compute_posts_hash(filtered_posts)
+
+        print(f"\n  [XUEQIU-AI] 处理 {user_name or user_id}（范围 {len(posts)} 条，lookback={user_lookback}天 → {len(filtered_posts)} 条）")
 
         if has_summary_for_hash(target_date, user_id, posts_hash):
             print(f"    ℹ posts_hash 命中缓存，跳过 DeepSeek")
@@ -255,6 +266,10 @@ def batch_summarize(target_date: str | None = None) -> list[dict]:
 
 if __name__ == "__main__":
     import argparse
+
+    # 确保数据库表已创建
+    from core.db import init_db
+    init_db()
 
     parser = argparse.ArgumentParser(description="雪球大V AI 摘要")
     parser.add_argument("date", nargs="?", default=None, help="目标日期 YYYY-MM-DD，默认今天")

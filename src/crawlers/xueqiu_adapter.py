@@ -23,7 +23,7 @@ import sys
 import json
 import hashlib
 from pathlib import Path
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 
 # ── 路径设置 ──────────────────────────────────────────────────────────────────
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -127,15 +127,22 @@ def _merge_to_all(posts: list) -> int:
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def _posts_to_db_rows(posts: list, target_date: str) -> list:
-    """将爬虫输出转为 xueqiu_posts 表字段。"""
+    """将爬虫输出转为 xueqiu_posts 表字段。
+
+    注意：date 字段使用动态实际发布日期（从 datetime_exact 解析），
+    而不是 target_date。雪球 API 返回的是"最近 N 条"，可能跨日期，
+    按实际日期存储才能被后续交易日的 summarizer 正确汇总。
+    """
     rows = []
     for p in posts:
+        dt_str = p.get("datetime_exact", "") or ""
+        actual_date = dt_str[:10] if dt_str else target_date
         rows.append({
-            "date": target_date,
+            "date": actual_date,
             "user_id": p.get("user_id", ""),
             "user_name": p.get("user_name", ""),
             "post_id": p.get("post_id", ""),
-            "datetime": p.get("datetime_exact", ""),
+            "datetime": dt_str,
             "relative_time": p.get("relative_time", ""),
             "content": p.get("content", ""),
             "content_hash": p.get("content_hash", ""),
@@ -198,6 +205,37 @@ def has_summary_for_hash(target_date: str, user_id: str, posts_hash: str) -> boo
 #  主入口
 # ═══════════════════════════════════════════════════════════════════════════════
 
+def _filter_posts_by_date_window(posts: list, target_date: str, days: int = 7) -> list:
+    """过滤掉距离 target_date 超过 days 天的动态。
+
+    雪球 API 会返回置顶帖/精华帖等历史内容，导致 2023 年的帖子混入。
+    按实际发布日期过滤，只保留 target_date ± days 天内的动态。
+    """
+    if not posts:
+        return []
+    try:
+        center = date.fromisoformat(target_date)
+    except ValueError:
+        return posts
+
+    filtered = []
+    for p in posts:
+        dt_str = p.get("datetime_exact", "") or ""
+        if not dt_str:
+            continue
+        try:
+            post_date = date.fromisoformat(dt_str[:10])
+            if abs((post_date - center).days) <= days:
+                filtered.append(p)
+        except ValueError:
+            continue
+
+    dropped = len(posts) - len(filtered)
+    if dropped:
+        print(f"  [XUEQIU-FILTER] ℹ 过滤掉 {dropped} 条超出 ±{days} 天窗口的动态")
+    return filtered
+
+
 def fetch_xueqiu_posts(
     target_date: str | None = None,
     user_ids: list[str] | None = None,
@@ -255,6 +293,9 @@ def fetch_xueqiu_posts(
         print(f"  [XUEQIU] ❌ 爬虫异常: {e}")
         return []
 
+    # ②b 过滤掉置顶帖/精华帖等超出时间窗口的动态
+    posts = _filter_posts_by_date_window(posts, target_date, days=7)
+
     # ③ 写入日缓存 + 全量 + SQLite
     if posts:
         _save_daily_cache(target_date, posts)
@@ -267,19 +308,23 @@ def fetch_xueqiu_posts(
     return posts
 
 
-def get_xueqiu_posts_for_summary(target_date: str) -> dict[str, list[dict]]:
-    """从 SQLite 读取指定日期每个大V的动态，按 user_id 分组。
+def get_xueqiu_posts_for_summary(target_date: str, lookback_days: int = 3) -> dict[str, list[dict]]:
+    """从 SQLite 读取 target_date 及之前 lookback_days 天内每个大V的动态，按 user_id 分组。
+
+    返回的 posts 包含日期范围内的全量数据，供 summarizer 按用户自己的 lookback_days
+    再做细粒度过滤。这样周末/假期手动补跑的爬虫数据可以被下一个交易日汇总利用。
 
     Returns:
         {user_id: [post1, post2, ...], ...}
     """
     try:
+        start_date = (date.fromisoformat(target_date) - timedelta(days=lookback_days)).isoformat()
         conn = get_connection()
         rows = conn.execute(
             "SELECT user_id, user_name, datetime, content, content_hash, "
-            "like_count, comment_count, repost_count, post_id "
-            "FROM xueqiu_posts WHERE date = ? ORDER BY datetime",
-            (target_date,),
+            "like_count, comment_count, repost_count, post_id, date "
+            "FROM xueqiu_posts WHERE date >= ? AND date <= ? ORDER BY datetime",
+            (start_date, target_date),
         ).fetchall()
         conn.close()
     except Exception as e:
@@ -299,6 +344,7 @@ def get_xueqiu_posts_for_summary(target_date: str) -> dict[str, list[dict]]:
             "comment_count": row[6],
             "repost_count": row[7],
             "post_id": row[8],
+            "date": row[9],
         })
 
     return result
@@ -310,6 +356,10 @@ def get_xueqiu_posts_for_summary(target_date: str) -> dict[str, list[dict]]:
 
 if __name__ == "__main__":
     import argparse
+
+    # 确保数据库表已创建
+    from core.db import init_db
+    init_db()
 
     parser = argparse.ArgumentParser(description="雪球大V动态适配器")
     parser.add_argument("date", nargs="?", default=None, help="目标日期 YYYY-MM-DD，默认今天")

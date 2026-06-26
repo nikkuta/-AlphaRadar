@@ -454,7 +454,7 @@ python scripts/tracker_engine.py 20260623     # 指定日期
 
 ---
 
-## 二-A、雪球大V动态抓取 🆕 V2.1
+## 二-A、雪球大V动态抓取 🆕 V2.4
 
 **设计文档**: `docs/雪球大V动态抓取管线接入方案.md`
 
@@ -463,14 +463,24 @@ python scripts/tracker_engine.py 20260623     # 指定日期
 - 与飞书私域完全平行、互不依赖
 - 原始内容存本地 SQLite，AI 摘要同步 Supabase
 
+### 版本变更
+
+| 版本 | 变更 |
+|------|------|
+| V2.1 | 端到端实现：爬虫 → 适配器 → AI摘要 → Supabase → 前端 |
+| V2.2 | `date` 字段修复为动态实际发布日期；摘要改为交易日汇总模式 |
+| V2.3 | 配置迁移到 `config/xueqiu_users.json`；`lookback_days` 差异化配置 |
+| V2.4 | 新增 ±7 天窗口过滤置顶帖；`XUEQIU_FAST_TEST` 快速测试模式 |
+
 ### 文件结构
 
 | 文件 | 职责 |
 |------|------|
 | `src/crawlers/xueqiu_spider.py` | 核心爬虫 `XueqiuCrawler`（从 `scripts/xueqiu_poc.py` 下沉） |
 | `scripts/xueqiu_poc.py` | 向后兼容的薄 CLI 入口 |
-| `src/crawlers/xueqiu_adapter.py` | 适配层：日缓存、写入 `xueqiu_posts`、按大V分组、幂等摘要检查 |
-| `src/ai/xueqiu_summarizer.py` | DeepSeek AI 摘要，输出结构化 JSON |
+| `src/crawlers/xueqiu_adapter.py` | 适配层：日缓存、写入 `xueqiu_posts`、按大V分组、幂等摘要检查、±7 天置顶帖过滤 |
+| `src/ai/xueqiu_summarizer.py` | DeepSeek AI 摘要，交易日汇总模式，输出结构化 JSON |
+| `config/xueqiu_users.json` | 大V清单（user_id / name / fetch_limit / lookback_days） |
 
 ### 数据表
 
@@ -501,6 +511,18 @@ python scripts/tracker_engine.py 20260623     # 指定日期
 - **Step 2b/7**: 雪球大V动态抓取（与飞书并行，独立于 scan）
 - **Step 2c/7**: 雪球大V AI 摘要（依赖 Step 2b，不依赖 scan）
 - **Step 6/7**: `sync_to_supabase.py` 同步 `xueqiu_summaries`
+
+### 日期与汇总策略（V2.2）
+
+- **`xueqiu_posts.date` 字段**：使用动态**实际发布日期**（从 `datetime_exact` 解析），而不是 `target_date`
+- **交易日汇总模式**：`xueqiu_summarizer.py` 读取 `target_date` 及之前 `max(lookback_days)` 天的 posts，按每个大V自己的 `lookback_days` 过滤后生成摘要
+- **周末补抓可用**：周六/周日单独跑 `xueqiu_adapter.py`，数据写入周末日期；下周一跑 pipeline 时，summarizer 自动把周末内容汇总进周一摘要
+- **`posts_hash` 幂等**：基于过滤后的 posts 计算，周末补数据后能自动重新生成摘要
+
+### 过滤与测试模式（V2.4）
+
+- **±7 天窗口过滤**：`xueqiu_adapter.py` 在爬虫返回后过滤掉超出 `target_date ± 7 天` 的置顶帖/精华帖，避免历史帖子重复混入
+- **快速测试模式**：设置环境变量 `XUEQIU_FAST_TEST=1` 可缩短爬虫用户间/翻页间延迟，仅用于本地链路验证，不影响生产
 
 ### 前端
 - 新增"大V"Tab，与大盘/主线/选股并列
