@@ -17,6 +17,7 @@ AlphaRadar V1 — Supabase 数据同步脚本
 
 import sys
 import time
+import json
 import random
 import sqlite3
 from pathlib import Path
@@ -38,7 +39,7 @@ from config.settings import SUPABASE_URL, SUPABASE_KEY
 # 覆盖式（先删后插）：业务核心表，确保 SQLite ↔ Supabase 精确一致
 OVERWRITE_TABLES = ["signals", "market_breadth", "index_summary",
                     "market_macro_daily", "top_100_history", "ai_radar_reports",
-                    "tracker_alert_log"]
+                    "tracker_alert_log", "xueqiu_summaries"]
 # Upsert 式（保留原行为）：大表（65万+行），删后重插太慢，会导致查询窗口期数据缺失
 UPSERT_TABLES = ["daily_indicators", "rs_daily"]
 TABLES = OVERWRITE_TABLES + UPSERT_TABLES
@@ -201,6 +202,14 @@ def sync_table(client, table_name: str, df: pd.DataFrame, mode: str = "upsert") 
     for col in ["is_doji", "is_yang_doji", "is_big_yang", "is_limit_up", "volatility_contraction", "is_higher_lows"]:
         if col in df.columns:
             df[col] = df[col].apply(lambda x: int(x) if x is not None else 0)
+
+    # JSON 字符串字段解析（SQLite 存字符串 → Supabase JSONB 需要 Python list/dict）
+    if table_name == "xueqiu_summaries":
+        for col in ["key_points", "mentions_stocks", "mentions_sectors", "action_signals"]:
+            if col in df.columns:
+                df[col] = df[col].apply(
+                    lambda x: json.loads(x) if isinstance(x, str) and x.strip() else []
+                )
 
     records = df.to_dict(orient="records")
     total = len(records)

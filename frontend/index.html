@@ -366,6 +366,29 @@
 </section>
 </div>
 
+<!-- Tab 4：大V — 雪球大V AI 摘要                             -->
+<div id="tab-大V" class="tab-panel">
+<section id="layer-xueqiu" class="space-y-3 sm:space-y-4">
+    <div class="flex items-center justify-between flex-wrap gap-2">
+        <div class="flex items-center gap-1">
+            <h2 class="text-sm sm:text-base font-bold text-slate-200">🐦 大V动态 · AI 摘要</h2>
+            <span id="xueqiuDate" class="text-xs text-slate-500 font-mono"></span>
+        </div>
+    </div>
+    <div id="xueqiuCard" class="glass-card rounded-xl p-3 sm:p-4 section-body">
+        <div id="xueqiuLoading" class="p-6 text-center text-slate-500 text-sm">
+            加载中...
+        </div>
+        <div id="xueqiuEmpty" class="hidden p-6 text-center text-slate-500 text-sm">
+            暂无大V摘要
+        </div>
+        <div id="xueqiuList" class="space-y-3">
+            <!-- JS 动态渲染 -->
+        </div>
+    </div>
+</section>
+</div>
+
 </main>
 
 <!-- ═══════════════════════════════════════════════════════════ -->
@@ -383,6 +406,10 @@
     <button class="nav-tab" data-tab="选股" onclick="switchMainTab('选股')">
         <span class="nav-icon">🎯</span>
         <span>选股</span>
+    </button>
+    <button class="nav-tab" data-tab="大V" onclick="switchMainTab('大V')">
+        <span class="nav-icon">🐦</span>
+        <span>大V</span>
     </button>
 </nav>
 
@@ -623,6 +650,104 @@ async function fillTrackerPctChg(alerts) {
     }
 }
 
+// ── 雪球大V AI 摘要 ─────────────────────────────────────────
+let _xueqiuLoaded = false;
+async function loadXueqiuSummaries() {
+    const listEl = document.getElementById('xueqiuList');
+    const loadingEl = document.getElementById('xueqiuLoading');
+    const emptyEl = document.getElementById('xueqiuEmpty');
+    const dateEl = document.getElementById('xueqiuDate');
+
+    if (!listEl || !useSupabase || !sbClient) return;
+
+    listEl.innerHTML = '';
+    loadingEl.classList.remove('hidden');
+    emptyEl.classList.add('hidden');
+    dateEl.textContent = currentDate;
+
+    try {
+        const { data, error } = await sbClient
+            .from('xueqiu_summaries')
+            .select('*')
+            .eq('date', currentDate.replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3'))
+            .order('generated_at', { ascending: false });
+
+        loadingEl.classList.add('hidden');
+
+        if (error) {
+            console.warn('[AlphaRadar] 大V摘要加载失败:', error.message);
+            emptyEl.textContent = '加载失败';
+            emptyEl.classList.remove('hidden');
+            return;
+        }
+
+        const rows = data || [];
+        if (rows.length === 0) {
+            emptyEl.textContent = '暂无大V摘要';
+            emptyEl.classList.remove('hidden');
+            return;
+        }
+
+        rows.forEach(row => {
+            const card = document.createElement('div');
+            card.className = 'bg-slate-800/40 rounded-lg p-3 border border-slate-700/30';
+
+            const summary = (row.summary || '暂无摘要').trim();
+            const keyPoints = parseJsonArray(row.key_points);
+            const pointsHtml = keyPoints.length > 0
+                ? `<ul class="mt-2 space-y-1 text-xs text-slate-300">${
+                    keyPoints.map(p => `<li class="flex gap-2"><span class="text-sky-500">•</span><span>${escapeHtml(p)}</span></li>`).join('')
+                  }</ul>`
+                : '';
+
+            const meta = [];
+            if (row.post_count) meta.push(`${row.post_count} 条动态`);
+            if (row.generated_at) {
+                const t = row.generated_at.replace('T', ' ').substring(0, 16);
+                meta.push(`生成于 ${t}`);
+            }
+
+            card.innerHTML = `
+                <div class="flex items-center justify-between mb-1">
+                    <span class="text-sm font-bold text-slate-200">${escapeHtml(row.user_name || row.user_id)}</span>
+                    ${meta.length > 0 ? `<span class="text-[10px] text-slate-500">${meta.join(' · ')}</span>` : ''}
+                </div>
+                <div class="text-sm text-slate-200 leading-relaxed">${escapeHtml(summary)}</div>
+                ${pointsHtml}
+            `;
+            listEl.appendChild(card);
+        });
+
+        _xueqiuLoaded = true;
+    } catch (e) {
+        loadingEl.classList.add('hidden');
+        emptyEl.textContent = '加载异常';
+        emptyEl.classList.remove('hidden');
+        console.warn('[AlphaRadar] 大V摘要加载异常:', e.message);
+    }
+}
+
+function parseJsonArray(val) {
+    if (Array.isArray(val)) return val;
+    if (!val) return [];
+    try {
+        const parsed = JSON.parse(val);
+        return Array.isArray(parsed) ? parsed : [];
+    } catch (e) {
+        return [];
+    }
+}
+
+function escapeHtml(text) {
+    if (!text) return '';
+    return String(text)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+}
+
 async function fetchTrackerAlertsWithPctChg(date) {
     let res = await sbClient.from('tracker_alert_log')
         .select('date,ts_code,alert,signal_date,name,tracker_days,pct_chg')
@@ -795,11 +920,15 @@ function switchMainTab(name) {
             if (chartAmountInstance) chartAmountInstance.resize();
         }, 100);
     }
+    // 切换到大V Tab 时加载数据
+    if (name === '大V') {
+        loadXueqiuSummaries();
+    }
 }
 
 // ── 滑动切换 Tab ──────────────────────────────────────
 (() => {
-    const tabs = ['大盘', '主线', '选股'];
+    const tabs = ['大盘', '主线', '选股', '大V'];
     let startX = 0, startY = 0;
     let swipeBlocked = false;
 
@@ -2300,11 +2429,15 @@ document.getElementById('datePicker').addEventListener('change', async function(
         return;
     }
     currentDate = date;
+    _xueqiuLoaded = false;
     document.getElementById('dateLabel').textContent = formatDateLabel(this.value);
     document.getElementById('statusText').textContent = '加载中...';
     document.getElementById('statusDot').className = 'w-1.5 h-1.5 rounded-full bg-slate-600 pulse-dot';
     const data = await loadData(date);
-    if (data) renderAll(data);
+    if (data) {
+        renderAll(data);
+        if (_currentMainTab === '大V') loadXueqiuSummaries();
+    }
 });
 
 // ── 初始化 ──────────────────────────────────────────────
@@ -2346,6 +2479,7 @@ async function init() {
     const data = await loadData(currentDate);
     if (data) {
         renderAll(data);
+        if (_currentMainTab === '大V') loadXueqiuSummaries();
         // 页面加载时检查 hash：支持直接访问 #kline=XXXXXX[&date=YYYYMMDD][&source=tracker]
         const hashMatch = window.location.hash.match(/^#kline=([^&]+)(?:&date=([^&]+))?(?:&source=([^&]+))?$/);
         if (hashMatch) {

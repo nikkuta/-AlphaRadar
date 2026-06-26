@@ -306,3 +306,24 @@ ALTER TABLE tracker_alert_log ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Public read tracker_alert_log" ON tracker_alert_log;
 CREATE POLICY "Public read tracker_alert_log" ON tracker_alert_log
     FOR SELECT USING (true);
+
+-- ── 10. xueqiu_summaries 雪球大V AI 摘要 ─────────────────────
+CREATE TABLE IF NOT EXISTS xueqiu_summaries (
+    date             TEXT NOT NULL,
+    user_id          TEXT NOT NULL,
+    user_name        TEXT,
+    summary          TEXT,
+    key_points       JSONB DEFAULT '[]',
+    mentions_stocks  JSONB DEFAULT '[]',
+    mentions_sectors JSONB DEFAULT '[]',
+    action_signals   JSONB DEFAULT '[]',
+    post_count       INTEGER DEFAULT 0,
+    posts_hash       TEXT,
+    model            TEXT,
+    generated_at     TEXT,
+    PRIMARY KEY (date, user_id)
+);
+ALTER TABLE xueqiu_summaries ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Public read xueqiu_summaries" ON xueqiu_summaries;
+CREATE POLICY "Public read xueqiu_summaries" ON xueqiu_summaries
+    FOR SELECT USING (true);

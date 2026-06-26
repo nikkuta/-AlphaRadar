@@ -120,3 +120,28 @@ NEWS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 # 飞书爬虫目录（feishu_spider/ 自包含模块，凭证在 feishu_spider/.env 中）
 FEISHU_SPIDER_DIR: Path = BACKEND_ROOT / "feishu_spider"
+
+# ── 雪球大V动态抓取配置（V2.1）─────────────────────────────────────────────────
+# Cookie 字符串：从浏览器登录 xueqiu.com 后复制，page≥2 需要登录态
+XUEQIU_COOKIE_STR: str = os.getenv("XUEQIU_COOKIE_STR", "").strip()
+# 监控的大V用户 ID 列表，逗号分隔，如 "2292705444,1234567890"
+XUEQIU_USER_IDS: list[str] = [
+    uid.strip()
+    for uid in os.getenv("XUEQIU_USER_IDS", "").split(",")
+    if uid.strip()
+]
+# 每用户默认抓取条数
+XUEQIU_FETCH_LIMIT: int = int(os.getenv("XUEQIU_FETCH_LIMIT", "10"))
+# 单用户差异化条数配置，格式 "user_id:limit,user_id:limit"
+# 例："2292705444:50,1234567890:10"
+_XUEQIU_USER_CONFIG_RAW: str = os.getenv("XUEQIU_USER_CONFIG", "").strip()
+XUEQIU_USER_CONFIG: dict[str, int] = {}
+if _XUEQIU_USER_CONFIG_RAW:
+    for part in _XUEQIU_USER_CONFIG_RAW.split(","):
+        if ":" not in part:
+            continue
+        uid, limit_str = part.split(":", 1)
+        try:
+            XUEQIU_USER_CONFIG[uid.strip()] = int(limit_str.strip())
+        except ValueError:
+            pass

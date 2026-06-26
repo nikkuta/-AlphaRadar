@@ -217,6 +217,45 @@ CREATE TABLE IF NOT EXISTS tracker_alert_log (
 );
 """
 
+_SQL_XUEQIU_POSTS = """
+CREATE TABLE IF NOT EXISTS xueqiu_posts (
+    date            TEXT,
+    user_id         TEXT,
+    user_name       TEXT,
+    post_id         TEXT,
+    datetime        TEXT,
+    relative_time   TEXT,
+    content         TEXT,
+    content_hash    TEXT,
+    like_count      INTEGER DEFAULT 0,
+    comment_count   INTEGER DEFAULT 0,
+    repost_count    INTEGER DEFAULT 0,
+    post_url        TEXT,
+    fetched_at      TEXT,
+    PRIMARY KEY (post_id)
+);
+CREATE INDEX IF NOT EXISTS idx_xueqiu_date ON xueqiu_posts(date);
+CREATE INDEX IF NOT EXISTS idx_xueqiu_user ON xueqiu_posts(user_id);
+"""
+
+_SQL_XUEQIU_SUMMARIES = """
+CREATE TABLE IF NOT EXISTS xueqiu_summaries (
+    date            TEXT,
+    user_id         TEXT,
+    user_name       TEXT,
+    summary         TEXT,
+    key_points      TEXT,
+    mentions_stocks TEXT,
+    mentions_sectors TEXT,
+    action_signals  TEXT,
+    post_count      INTEGER DEFAULT 0,
+    posts_hash      TEXT,
+    model           TEXT,
+    generated_at    TEXT,
+    PRIMARY KEY (date, user_id)
+);
+"""
+
 _SQL_INDEXES = """
 CREATE INDEX IF NOT EXISTS idx_signals_date ON signals(date);
 CREATE INDEX IF NOT EXISTS idx_signals_code ON signals(ts_code);
@@ -258,6 +297,8 @@ def init_db():
             + _SQL_DAILY_INDICATORS
             + _SQL_RS_DAILY
             + _SQL_TRACKER_ALERT_LOG
+            + _SQL_XUEQIU_POSTS
+            + _SQL_XUEQIU_SUMMARIES
             + _SQL_INDEXES
         )
         # ── 迁移: 为已存在的表添加新字段 ──
@@ -569,6 +610,65 @@ def upsert_rs_daily(conn: sqlite3.Connection, rows: list):
         )
         ON CONFLICT(date, ts_code) DO UPDATE SET
             rs = excluded.rs
+        """,
+        rows,
+    )
+
+
+def upsert_xueqiu_posts(conn: sqlite3.Connection, rows: list):
+    """批量插入/更新雪球大V原始动态（按 post_id 主键 UPSERT）。"""
+    if not rows:
+        return
+    conn.executemany(
+        """
+        INSERT INTO xueqiu_posts (
+            date, user_id, user_name, post_id, datetime, relative_time,
+            content, content_hash, like_count, comment_count, repost_count,
+            post_url, fetched_at
+        ) VALUES (
+            :date, :user_id, :user_name, :post_id, :datetime, :relative_time,
+            :content, :content_hash, :like_count, :comment_count, :repost_count,
+            :post_url, :fetched_at
+        )
+        ON CONFLICT(post_id) DO UPDATE SET
+            date=excluded.date,
+            content=excluded.content,
+            content_hash=excluded.content_hash,
+            like_count=excluded.like_count,
+            comment_count=excluded.comment_count,
+            repost_count=excluded.repost_count,
+            fetched_at=excluded.fetched_at
+        """,
+        rows,
+    )
+
+
+def upsert_xueqiu_summaries(conn: sqlite3.Connection, rows: list):
+    """批量插入/更新雪球大V AI 摘要（按 date+user_id 复合主键 UPSERT）。"""
+    if not rows:
+        return
+    conn.executemany(
+        """
+        INSERT INTO xueqiu_summaries (
+            date, user_id, user_name, summary, key_points,
+            mentions_stocks, mentions_sectors, action_signals,
+            post_count, posts_hash, model, generated_at
+        ) VALUES (
+            :date, :user_id, :user_name, :summary, :key_points,
+            :mentions_stocks, :mentions_sectors, :action_signals,
+            :post_count, :posts_hash, :model, :generated_at
+        )
+        ON CONFLICT(date, user_id) DO UPDATE SET
+            user_name=excluded.user_name,
+            summary=excluded.summary,
+            key_points=excluded.key_points,
+            mentions_stocks=excluded.mentions_stocks,
+            mentions_sectors=excluded.mentions_sectors,
+            action_signals=excluded.action_signals,
+            post_count=excluded.post_count,
+            posts_hash=excluded.posts_hash,
+            model=excluded.model,
+            generated_at=excluded.generated_at
         """,
         rows,
     )
