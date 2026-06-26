@@ -131,7 +131,7 @@ def _posts_to_db_rows(posts: list, target_date: str) -> list:
     rows = []
     for p in posts:
         rows.append({
-            "date": p.get("datetime") or target_date,
+            "date": target_date,
             "user_id": p.get("user_id", ""),
             "user_name": p.get("user_name", ""),
             "post_id": p.get("post_id", ""),
