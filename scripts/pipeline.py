@@ -63,6 +63,8 @@ from settings import TUSHARE_TOKEN, LOCAL_DATA_START_DATE  # noqa: E402
 MAX_BACKFILL_AGE_DAYS = int(os.getenv("MAX_BACKFILL_AGE_DAYS", "3"))
 # 单只 pending 股票最大回填重试次数，超过则归档为永久失败
 MAX_BACKFILL_RETRIES = int(os.getenv("MAX_BACKFILL_RETRIES", "5"))
+# 股票连续 N 个交易日出现在 pending 中，视为停牌/退市，直接归档
+MAX_CONSECUTIVE_PENDING_DAYS = int(os.getenv("MAX_CONSECUTIVE_PENDING_DAYS", "5"))
 
 # ── 缺口回填起点 ─────────────────────────────────────────────────────────────
 ANCHOR_DATE = "20260610"  # 数据完整性锚点：只补 0610 之后的数据
@@ -170,11 +172,51 @@ def _trading_day_distance(target_date: str, pending_date: str) -> int:
     return abs((d2 - d1).days)
 
 
+def _find_consecutive_pending_stocks(pending_files: list, n_days: int) -> set:
+    """统计在最近 n_days 个 pending 文件中都出现的股票，视为长期无数据。"""
+    if len(pending_files) < n_days:
+        return set()
+
+    # 按文件名（日期）升序，取最近 n_days 个
+    recent_files = sorted(pending_files, key=lambda p: p.stem)[-n_days:]
+    if len(recent_files) < n_days:
+        return set()
+
+    stock_occurrences: dict[str, int] = {}
+    for pf in recent_files:
+        meta = _load_pending_file(pf)
+        for ts_code in meta.get("stocks", []):
+            stock_occurrences[ts_code] = stock_occurrences.get(ts_code, 0) + 1
+
+    return {ts_code for ts_code, count in stock_occurrences.items() if count >= n_days}
+
+
+def _remove_stocks_from_pending_files(pending_files: list, stale_set: set) -> dict:
+    """从 pending 文件中移除顽固股票，返回每个文件移除的数量。"""
+    import json
+    removed = {}
+    for pf in pending_files:
+        meta = _load_pending_file(pf)
+        stocks = meta.get("stocks", [])
+        new_stocks = [s for s in stocks if s not in stale_set]
+        removed_count = len(stocks) - len(new_stocks)
+        if removed_count:
+            removed[pf.name] = removed_count
+            if new_stocks:
+                meta["stocks"] = new_stocks
+                with open(pf, "w", encoding="utf-8") as f:
+                    json.dump(meta, f, ensure_ascii=False)
+            else:
+                pf.unlink()
+    return removed
+
+
 def _backfill_pending_indicators(target_date: str, max_age_days: int = None, max_retries: int = None):
     """回填历史交易日缺失的 daily_indicators 和 rs_daily 数据。
 
     - 只处理距 target_date 不超过 max_age_days 个交易日的 pending 文件
     - 超过 age 限制或重试次数的 pending 移动到 cache/pending/archive/
+    - 连续 N 个交易日 pending 的股票视为停牌/退市，直接归档
     - 每个 pending 文件独立开/关连接，并执行 WAL checkpoint
     """
     import json
@@ -189,6 +231,27 @@ def _backfill_pending_indicators(target_date: str, max_age_days: int = None, max
         return
 
     pending_files = sorted(pending_dir.glob("*.json"))
+    archive_dir = pending_dir / "archive"
+    archive_dir.mkdir(parents=True, exist_ok=True)
+
+    # ── 预处理：归档连续多日 pending 的顽固股票 ────────────────────────────────
+    stale_stocks = _find_consecutive_pending_stocks(pending_files, MAX_CONSECUTIVE_PENDING_DAYS)
+    if stale_stocks:
+        removed = _remove_stocks_from_pending_files(pending_files, stale_stocks)
+        stale_archive = archive_dir / f"stale_pending_{target_date}_{len(stale_stocks)}stocks.json"
+        with open(stale_archive, "w", encoding="utf-8") as f:
+            json.dump({
+                "version": 2,
+                "stocks": sorted(stale_stocks),
+                "archived_at": _dt.now().isoformat(),
+                "reason": f"consecutive_pending_{MAX_CONSECUTIVE_PENDING_DAYS}_days",
+                "removed_from_files": removed,
+            }, f, ensure_ascii=False, indent=2)
+        print(f"\n[PENDING-BACKFILL] 发现 {len(stale_stocks)} 只股票连续 {MAX_CONSECUTIVE_PENDING_DAYS} 个交易日 pending")
+        print(f"[PENDING-BACKFILL] 视为停牌/退市，已归档: {stale_archive.name}")
+        # 重新读取 pending 文件列表
+        pending_files = sorted(pending_dir.glob("*.json"))
+
     # 只处理早于 target_date 的文件（当日的留给本次扫描处理）
     old_files = [f for f in pending_files if f.stem < target_date]
 
@@ -199,9 +262,6 @@ def _backfill_pending_indicators(target_date: str, max_age_days: int = None, max
     print(f"[PENDING-BACKFILL] 发现 {len(old_files)} 个历史待补文件")
     print(f"[PENDING-BACKFILL] 策略: 只处理最近 {max_age_days} 个交易日内的 pending, "
           f"单票最大重试 {max_retries} 次")
-
-    archive_dir = pending_dir / "archive"
-    archive_dir.mkdir(parents=True, exist_ok=True)
 
     from core.data_fetcher import get_daily_data, get_index_data
     from engine.indicators import calculate_original_rs
