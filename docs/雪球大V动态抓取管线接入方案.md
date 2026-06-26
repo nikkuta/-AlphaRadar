@@ -4,11 +4,13 @@
 > **性质**: 设计文档（实现前置评审稿）
 > **范围**: 雪球大V动态采集 → AI 摘要 → 前端"大V"Tab 展示，端到端全链路
 > **V2.0 变更**: 从"V1 只采集不消费"升级为"采集+AI摘要+前端展示"一步到位；新增"大V"Tab、AI 摘要模块、Supabase 同步 AI 总结
-> **V2.1 变更**: 修正实现路径以匹配当前代码结构
+> **V2.1 变更**: 修正实现路径以匹配当前代码结构；按"轻量解耦"原则简化前端展示
 >   - `scripts/xueqiu_poc.py` 核心爬虫下沉为 `src/crawlers/xueqiu_spider.py`，`scripts/xueqiu_poc.py` 保留薄 CLI
 >   - AI 摘要模块从 `src/engine/` 改为 `src/ai/`，与 Agent D 同目录
 >   - `xueqiu_summaries` 表增加 `posts_hash` 字段实现 AI 摘要幂等缓存
 >   - 管线步骤重编号：抓取 Step 2b、AI 摘要 Step 2c，避开 Step 5c 已被 `tracker_engine.py` 占用
+>   - **前端"大V"Tab 纯文字展示**：只展示 AI 摘要卡片，不做股票跳转，不与其他 Tab 耦合
+>   - **AI 摘要不限定字数**：去掉闲聊/情绪宣泄/无实质内容，保留简洁要点分点罗列
 > **评审结论**: 5 项要点全部通过。雪球爬虫与飞书完全平行互不依赖；原始本地+AI总结上云；DeepSeek 做摘要；不参与打分
 
 ---
@@ -150,7 +152,7 @@ def get_xueqiu_summary_text(target_date: str | None = None) -> str:
 XUEQIU_SYSTEM_PROMPT = """你是一位资深A股市场分析师。你的任务是从雪球大V的当日动态中提取有价值的投资信息。
 
 分析要求：
-1. 过滤掉无实质内容的闲聊、情绪宣泄、日常感慨
+1. 过滤掉无实质内容的闲聊、情绪宣泄、日常感慨、纯表情、图片占位
 2. 提取以下有价值信息：
    - 明确提到的行业/板块/概念
    - 具体提到的股票名称/代码
@@ -158,10 +160,11 @@ XUEQIU_SYSTEM_PROMPT = """你是一位资深A股市场分析师。你的任务�
    - 关键数据或指标引用
 3. 如有大V对市场的整体判断，优先提取
 4. 如有具体操作建议（买入/卖出/观望），标注出来
+5. **不限制字数**，以"去掉废话后的简洁完整"为准，分点罗列
 
 输出格式（严格 JSON）：
 {
-    "summary": "一句话总结（≤50字）",
+    "summary": "一句话总结（简洁，不硬限字数）",
     "key_points": ["要点1", "要点2", ...],
     "mentions": {
         "stocks": ["股票名:代码", ...],
@@ -348,19 +351,25 @@ else:
 
 **卡片字段映射**：
 
-| 前端显示 | 字段 | 来源 |
-|---------|------|------|
-| 大V昵称 | `user_name` | Supabase |
-| 一句话总结 | `summary` | DeepSeek AI |
-| 要点列表 | `key_points` | DeepSeek AI |
-| 提及行业 | `mentions_sectors` | DeepSeek AI |
-| 提及股票 | `mentions_stocks` | DeepSeek AI |
-| 动态数/赞/讨论 | `post_count` + 聚合 `like_count` | Supabase |
-| 操作建议 | `action_signals` | DeepSeek AI（条件显示） |
+| 前端显示 | 字段 | 来源 | 说明 |
+|---------|------|------|------|
+| 大V昵称 | `user_name` | Supabase | — |
+| 一句话总结 | `summary` | DeepSeek AI | 简洁概括，不硬限字数 |
+| 要点列表 | `key_points` | DeepSeek AI | 分点罗列，去掉废话后保留 |
+| 动态数 | `post_count` | Supabase | 当日动态数 |
+| 生成时间 | `generated_at` | Supabase | 摘要生成时间 |
+
+**不做的事**：
+- ❌ 股票跳转/高亮
+- ❌ 行业/板块标签特殊样式
+- ❌ 与"选股"Tab 联动
+- ❌ 展示原始大V动态全文
+
+> 设计意图：大V Tab 作为**独立阅读区**，用户只看 AI 提炼后的要点，不进入其他功能流。
 
 **交互**：
-- 点击大V卡片可展开查看 `key_points` 和 `mentions` 详情
-- 股票名称可点击跳转到"选股"Tab 对应股票的 K 线详情页
+- 点击大V卡片可展开查看完整 `key_points`
+- 纯文字展示，不做股票跳转，不与其他 Tab 耦合
 - 无 AI 摘要时显示"暂无摘要"（管线未跑或 AI 失败）
 
 ---

@@ -485,7 +485,7 @@ python scripts/tracker_engine.py 20260623     # 指定日期
   "date": "20260624",
   "user_id": "2292705444",
   "user_name": "metalslime",
-  "summary": "一句话总结（≤50字）",
+  "summary": "一句话总结（简洁，不硬限字数）",
   "key_points": ["要点1", "要点2"],
   "mentions_stocks": ["股票名:代码"],
   "mentions_sectors": ["行业/板块"],
@@ -504,7 +504,8 @@ python scripts/tracker_engine.py 20260623     # 指定日期
 
 ### 前端
 - 新增"大V"Tab，与大盘/主线/选股并列
-- 卡片式展示：大V昵称 + 一句话总结 + 要点 + 提及股票/行业 + 动态数/互动数据
+- 纯文字卡片展示：大V昵称 + 一句话总结 + 要点列表 + 动态数
+- **不做股票跳转/高亮/Tab 联动**，完全解耦
 
 ---
 
