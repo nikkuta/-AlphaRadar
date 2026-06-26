@@ -148,68 +148,79 @@ def get_daily_data(
 
     # ── Step 1: 命中本地缓存 ──────────────────────────────────────────────────
     if cache_file.exists():
-        df = pd.read_csv(cache_file, dtype={"ts_code": str, "trade_date": str})
-        cache_max = df["trade_date"].max()
-
-        # 缓存未覆盖 end_date → 增量拉取缺失日期
-        if cache_max < end_date:
+        try:
+            df = pd.read_csv(cache_file, dtype={"ts_code": str, "trade_date": str})
+            if df.empty:
+                raise ValueError("empty cache")
+            cache_max = df["trade_date"].max()
+        except (Exception) as e:
+            # EmptyDataError / 空缓存 / 无效 CSV 统一视为缓存未命中，删除后走全量拉取
+            print(f"[CACHE EMPTY/INVALID] {cache_file}: {e}，删除后重新全量拉取")
             try:
-                new_df = ts.pro_bar(
-                    ts_code=ts_code,
-                    adj='qfq',
-                    start_date=(pd.to_datetime(cache_max) + pd.Timedelta(days=1)).strftime("%Y%m%d"),
-                    end_date=end_date,
-                )
-                if new_df is not None and not new_df.empty:
-                    new_df.sort_values("trade_date", ascending=True, inplace=True)
-                    new_df.reset_index(drop=True, inplace=True)
+                cache_file.unlink()
+            except OSError:
+                pass
+            # 不 return，继续走 Step 2
+        else:
+            # 缓存未覆盖 end_date → 增量拉取缺失日期
+            if cache_max < end_date:
+                try:
+                    new_df = ts.pro_bar(
+                        ts_code=ts_code,
+                        adj='qfq',
+                        start_date=(pd.to_datetime(cache_max) + pd.Timedelta(days=1)).strftime("%Y%m%d"),
+                        end_date=end_date,
+                    )
+                    if new_df is not None and not new_df.empty:
+                        new_df.sort_values("trade_date", ascending=True, inplace=True)
+                        new_df.reset_index(drop=True, inplace=True)
 
-                    # ── 假数据过滤：新拉取行的 OHLC 不得与缓存末行全等 ──
-                    # Tushare 跨周末/非交易日可能返回日期正确但 OHLC 为前一日副本的假数据，
-                    # 若不拦截会永久污染 CSV 缓存，导致后续 MA/RS 计算窗口失真。
-                    cache_last = df.iloc[-1] if not df.empty else None
-                    if cache_last is not None and not new_df.empty:
-                        clean_rows = []
-                        prev_ohlc = (
-                            float(cache_last["open"]),
-                            float(cache_last["high"]),
-                            float(cache_last["low"]),
-                            float(cache_last["close"]),
-                        )
-                        for _, r in new_df.iterrows():
-                            curr_ohlc = (
-                                float(r["open"]),
-                                float(r["high"]),
-                                float(r["low"]),
-                                float(r["close"]),
+                        # ── 假数据过滤：新拉取行的 OHLC 不得与缓存末行全等 ──
+                        # Tushare 跨周末/非交易日可能返回日期正确但 OHLC 为前一日副本的假数据，
+                        # 若不拦截会永久污染 CSV 缓存，导致后续 MA/RS 计算窗口失真。
+                        cache_last = df.iloc[-1] if not df.empty else None
+                        if cache_last is not None and not new_df.empty:
+                            clean_rows = []
+                            prev_ohlc = (
+                                float(cache_last["open"]),
+                                float(cache_last["high"]),
+                                float(cache_last["low"]),
+                                float(cache_last["close"]),
                             )
-                            if all(abs(c - p) < 0.001 for c, p in zip(curr_ohlc, prev_ohlc)):
-                                print(f"[CACHE-GUARD] {ts_code} {r['trade_date']}"
-                                      f" OHLC 与前一日全等，丢弃假数据行")
+                            for _, r in new_df.iterrows():
+                                curr_ohlc = (
+                                    float(r["open"]),
+                                    float(r["high"]),
+                                    float(r["low"]),
+                                    float(r["close"]),
+                                )
+                                if all(abs(c - p) < 0.001 for c, p in zip(curr_ohlc, prev_ohlc)):
+                                    print(f"[CACHE-GUARD] {ts_code} {r['trade_date']}"
+                                          f" OHLC 与前一日全等，丢弃假数据行")
+                                else:
+                                    clean_rows.append(r)
+                                    prev_ohlc = curr_ohlc  # 后续行与前一干净行比较
+                            if clean_rows:
+                                new_df = pd.DataFrame(clean_rows).reset_index(drop=True)
                             else:
-                                clean_rows.append(r)
-                                prev_ohlc = curr_ohlc  # 后续行与前一干净行比较
-                        if clean_rows:
-                            new_df = pd.DataFrame(clean_rows).reset_index(drop=True)
-                        else:
-                            new_df = pd.DataFrame()  # 全部是假数据
+                                new_df = pd.DataFrame()  # 全部是假数据
 
-                    if not new_df.empty:
-                        df = pd.concat([df, new_df], ignore_index=True)
-                        df.drop_duplicates(subset=["trade_date"], keep="last", inplace=True)
-                        df.sort_values("trade_date", ascending=True, inplace=True)
-                        df.reset_index(drop=True, inplace=True)
-                        df.to_csv(cache_file, index=False, encoding="utf-8-sig")
-                    time.sleep(TUSHARE_API_SLEEP)  # 限流: Tushare 积分越高频次越高
-            except Exception as e:
-                print(f"[WARN] {ts_code} 增量拉取失败 ({cache_max}→{end_date}): {e}")
+                        if not new_df.empty:
+                            df = pd.concat([df, new_df], ignore_index=True)
+                            df.drop_duplicates(subset=["trade_date"], keep="last", inplace=True)
+                            df.sort_values("trade_date", ascending=True, inplace=True)
+                            df.reset_index(drop=True, inplace=True)
+                            df.to_csv(cache_file, index=False, encoding="utf-8-sig")
+                        time.sleep(TUSHARE_API_SLEEP)  # 限流: Tushare 积分越高频次越高
+                except Exception as e:
+                    print(f"[WARN] {ts_code} 增量拉取失败 ({cache_max}→{end_date}): {e}")
 
-        # 按日期范围过滤
-        df = df[(df["trade_date"] >= start_date) & (df["trade_date"] <= end_date)]
-        df.reset_index(drop=True, inplace=True)
-        return df
+            # 按日期范围过滤
+            df = df[(df["trade_date"] >= start_date) & (df["trade_date"] <= end_date)]
+            df.reset_index(drop=True, inplace=True)
+            return df
 
-    # ── Step 2: 缓存未命中，调用 Tushare API ──────────────────────────────────
+    # ── Step 2: 缓存未命中或缓存无效，调用 Tushare API 全量拉取 ─────────────────
     try:
         df = ts.pro_bar(ts_code=ts_code, adj='qfq', start_date=start_date, end_date=end_date)
     except Exception as e:
