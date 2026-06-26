@@ -434,7 +434,27 @@ def main():
             for _, r in snap_df[snap_df["is_stale"]].iterrows():
                 print(f"       {r['ts_code']} {r['name']}: 数据日期={r['data_date']}, 涨幅={r['pct_chg']:.1f}%")
 
-    # ── Step 4: 汇总报告 ─────────────────────────────────────────────────────
+    # ── Step 4: 写入扫描完成状态（供 pipeline 校验完整性）───────────────────────
+    SCAN_STATUS_DIR = Path(__file__).resolve().parent.parent / "cache"
+    SCAN_STATUS_DIR.mkdir(parents=True, exist_ok=True)
+    scan_status_file = SCAN_STATUS_DIR / f"scan_status_{END_DATE}.json"
+    scan_status = {
+        "date": END_DATE,
+        "total": total,
+        "scanned_count": scanned_count,
+        "no_data_count": no_data_count,
+        "cap_filtered": cap_filtered,
+        "signal_count": len(signal_rows),
+        "vcp_count": len(vcp_hits),
+        "breakout_count": len(breakout_hits),
+        "complete": True,
+        "completed_at": datetime.now().isoformat(),
+    }
+    with open(scan_status_file, "w", encoding="utf-8") as f:
+        json.dump(scan_status, f, ensure_ascii=False, indent=2)
+    print(f"\n[STATUS] 扫描状态已写入: {scan_status_file}")
+
+    # ── Step 5: 汇总报告 ─────────────────────────────────────────────────────
     print("\n" + "=" * 60)
     print(f"[DONE] 扫描完成 | 截止日: {END_DATE}")
     print(f"  股票总数: {total} | 有效扫描: {scanned_count} | 无数据: {no_data_count}")

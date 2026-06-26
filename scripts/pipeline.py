@@ -37,6 +37,7 @@ AlphaRadar V1 — 全自动管线 (Pipeline)
 
 import sys
 import os
+import json
 import signal
 import time
 import subprocess
@@ -411,12 +412,17 @@ def _run_step(step_name: str, cmd: list, timeout: int = 3600) -> dict:
 
     start_time = time.time()
 
+    # 统一子进程环境：避免 Windows GBK 控制台因 emoji 抛 UnicodeEncodeError
+    step_env = os.environ.copy()
+    step_env.setdefault("PYTHONIOENCODING", "utf-8")
+
     try:
         result = subprocess.run(
             cmd,
             cwd=str(PROJECT_ROOT),
             timeout=timeout,
             capture_output=False,  # 让输出直接打印到终端
+            env=step_env,
         )
 
         duration = time.time() - start_time
@@ -660,8 +666,33 @@ def run_pipeline(
     results["scan"] = _run_step("Step 1/7: 全市场扫描 (Tushare)", scan_cmd)
 
     scan_ok = results["scan"]["success"]
+
+    # ── scan 完整性二次校验 ──────────────────────────────────────────────────
+    # scan 子进程可能因超时/异常退出并留下部分数据，必须确认 scanned_count 达到预期
+    MIN_SCAN_RATIO = float(os.getenv("MIN_SCAN_RATIO", "0.90"))
+    if scan_ok:
+        scan_status_file = PROJECT_ROOT / "cache" / f"scan_status_{date}.json"
+        if not scan_status_file.exists():
+            print(f"[PIPELINE] [CRITICAL] 未找到 scan 完成标记: {scan_status_file}")
+            scan_ok = False
+        else:
+            try:
+                with open(scan_status_file, "r", encoding="utf-8") as f:
+                    scan_status = json.load(f)
+                total = scan_status.get("total", 0)
+                scanned = scan_status.get("scanned_count", 0)
+                ratio = scanned / total if total > 0 else 0
+                if ratio < MIN_SCAN_RATIO:
+                    print(f"[PIPELINE] [CRITICAL] scan 不完整: {scanned}/{total} ({ratio:.1%}) < {MIN_SCAN_RATIO:.0%}")
+                    scan_ok = False
+                else:
+                    print(f"[PIPELINE] scan 完整性校验通过: {scanned}/{total} ({ratio:.1%})")
+            except Exception as e:
+                print(f"[PIPELINE] [CRITICAL] 读取 scan 状态文件失败: {e}")
+                scan_ok = False
+
     if not scan_ok:
-        print("[PIPELINE] [CRITICAL] 全市场扫描失败！")
+        print("[PIPELINE] [CRITICAL] 全市场扫描失败或未完成！")
         print("[PIPELINE] 下游步骤（market_radar / theme_radar / scoring_engine）")
         print("[PIPELINE] 依赖 scan 产出的 snapshot_today.csv + signals + market_breadth，")
         print("[PIPELINE] scan 失败时继续执行会使用陈旧数据，导致前端展示错误数据。")

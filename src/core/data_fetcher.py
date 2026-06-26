@@ -153,8 +153,8 @@ def get_daily_data(
             if df.empty:
                 raise ValueError("empty cache")
             cache_max = df["trade_date"].max()
-        except (Exception) as e:
-            # EmptyDataError / 空缓存 / 无效 CSV 统一视为缓存未命中，删除后走全量拉取
+        except (pd.errors.EmptyDataError, pd.errors.ParserError, ValueError, OSError) as e:
+            # EmptyDataError / 解析错误 / 空缓存 / 无效 CSV 统一视为缓存未命中，删除后走全量拉取
             print(f"[CACHE EMPTY/INVALID] {cache_file}: {e}，删除后重新全量拉取")
             try:
                 cache_file.unlink()
