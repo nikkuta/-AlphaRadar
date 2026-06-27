@@ -281,7 +281,12 @@ def sync_table(client, table_name: str, df: pd.DataFrame, mode: str = "upsert") 
 
 def sync_all(date: str = None, table_filter: str = None):
     """同步全部或指定表到 Supabase。
-    新增: 周末/假日日期质量闸门，防止非交易日假数据同步到 Supabase 被前端展示。
+
+    日期质量闸门说明:
+    - 股票业务表 (signals/market_breadth/...) 仍受周末/数据量保护,
+      防止非交易日假数据污染前端。
+    - 雪球大V表 (xueqiu_summaries/xueqiu_posts) 是独立信息源,
+      周末/假期也会正常同步, 不受交易日限制。
     """
     # 检查数据库
     if not DB_PATH.exists():
@@ -289,16 +294,21 @@ def sync_all(date: str = None, table_filter: str = None):
         print("  请先运行 python scan_market.py 生成数据。")
         return
 
-    # ── 日期质量闸门：仅在指定了具体日期时生效 ──
+    STOCK_TABLES = {
+        "signals", "market_breadth", "index_summary", "market_macro_daily",
+        "top_100_history", "ai_radar_reports", "tracker_alert_log",
+        "daily_indicators", "rs_daily",
+    }
+    XUEQIU_TABLES = {"xueqiu_summaries", "xueqiu_posts"}
+
+    # ── 日期质量闸门：仅作用于股票业务表 ──
+    is_weekend = False
+    low_quality = False
     if date:
         dt = datetime.strptime(date, "%Y%m%d")
-        # 1. 周末拦截
-        if dt.weekday() >= 5:
-            print(f"[GATE-BLOCK] {date} 是周末(weekday={dt.weekday()})"
-                  f"，拒绝同步到 Supabase")
-            return
+        is_weekend = dt.weekday() >= 5
 
-        # 2. 交易日数据量校验: daily_indicators 记录数过少则疑似假数据
+        # 交易日数据量校验: daily_indicators 记录数过少则疑似假数据
         if DB_PATH.exists():
             conn = sqlite3.connect(str(DB_PATH))
             try:
@@ -308,13 +318,13 @@ def sync_all(date: str = None, table_filter: str = None):
                 ).fetchone()
                 cnt = row[0] if row else 0
             except Exception:
-                cnt = -1  # 表不存在或查询异常，放行不阻塞
+                cnt = -1
             finally:
                 conn.close()
             if 0 < cnt < 500:
-                print(f"[GATE-BLOCK] {date} daily_indicators 仅 {cnt} 条"
-                      f" (阈值 500)，疑似假数据，拒绝同步")
-                return
+                low_quality = True
+                print(f"[GATE-WARN] {date} daily_indicators 仅 {cnt} 条"
+                      f" (阈值 500)，股票业务表将跳过同步")
 
     # 连接 Supabase
     client = get_supabase_client()
@@ -337,6 +347,14 @@ def sync_all(date: str = None, table_filter: str = None):
     for table_name in tables:
         if table_name not in TABLES:
             print(f"[WARN] 未知表: {table_name}，跳过")
+            continue
+
+        # 周末/低质量数据只跳过股票业务表, 雪球表继续同步
+        if is_weekend and table_name in STOCK_TABLES:
+            print(f"[SKIP] {table_name} — 周末不同步股票业务表\n")
+            continue
+        if low_quality and table_name in STOCK_TABLES:
+            print(f"[SKIP] {table_name} — 数据量不足不同步股票业务表\n")
             continue
 
         print(f"[SYNC] {table_name}...")

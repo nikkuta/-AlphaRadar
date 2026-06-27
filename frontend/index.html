@@ -371,7 +371,7 @@
 <section id="layer-xueqiu" class="space-y-3 sm:space-y-4">
     <div class="flex items-center justify-between flex-wrap gap-2">
         <div class="flex items-center gap-1">
-            <h2 class="text-sm sm:text-base font-bold text-slate-200">🐦 大V动态 · AI 摘要</h2>
+            <h2 class="text-sm sm:text-base font-bold text-slate-200">🐦 大V动态 · 最近 AI 摘要</h2>
             <span id="xueqiuDate" class="text-xs text-slate-500 font-mono"></span>
         </div>
     </div>
@@ -663,20 +663,19 @@ async function loadXueqiuSummaries() {
     listEl.innerHTML = '';
     loadingEl.classList.remove('hidden');
     emptyEl.classList.add('hidden');
-    dateEl.textContent = currentDate;
+    dateEl.textContent = '最近 10 次';
 
     try {
         const { data, error } = await sbClient
             .from('xueqiu_summaries')
             .select('*')
-            .eq('date', currentDate.replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3'))
-            .order('generated_at', { ascending: false });
+            .order('generated_at', { ascending: false })
+            .limit(20);  // 多取一些，用于 posts_hash 去重后仍保留 10 张卡片
 
         loadingEl.classList.add('hidden');
 
         if (error) {
             console.warn('[AlphaRadar] 大V摘要加载失败:', error.message);
-            // 表不存在或权限不足 → 显示空状态而非"加载失败"
             emptyEl.textContent = (error.code === '42P01' || error.code === '42501')
                 ? '暂无大V摘要'
                 : '暂无大V摘要';
@@ -685,13 +684,25 @@ async function loadXueqiuSummaries() {
         }
 
         const rows = data || [];
-        if (rows.length === 0) {
+
+        // 按 posts_hash 去重：完全相同 posts 集合生成的摘要只保留最新一次
+        const seenHashes = new Set();
+        const uniqueRows = [];
+        for (const row of rows) {
+            const h = row.posts_hash || `${row.date}-${row.user_id}`;
+            if (seenHashes.has(h)) continue;
+            seenHashes.add(h);
+            uniqueRows.push(row);
+            if (uniqueRows.length >= 10) break;
+        }
+
+        if (uniqueRows.length === 0) {
             emptyEl.textContent = '暂无大V摘要';
             emptyEl.classList.remove('hidden');
             return;
         }
 
-        rows.forEach(row => {
+        uniqueRows.forEach(row => {
             const card = document.createElement('div');
             card.className = 'bg-slate-800/40 rounded-lg p-3 border border-slate-700/30';
 
@@ -705,9 +716,10 @@ async function loadXueqiuSummaries() {
 
             const meta = [];
             if (row.post_count) meta.push(`${row.post_count} 条动态`);
+            if (row.date) meta.push(`${row.date}`);
             if (row.generated_at) {
                 const t = row.generated_at.replace('T', ' ').substring(0, 16);
-                meta.push(`生成于 ${t}`);
+                meta.push(`分析于 ${t}`);
             }
 
             card.innerHTML = `

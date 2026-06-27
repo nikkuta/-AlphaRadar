@@ -254,6 +254,7 @@ CREATE TABLE IF NOT EXISTS xueqiu_summaries (
     generated_at    TEXT,
     PRIMARY KEY (date, user_id)
 );
+CREATE INDEX IF NOT EXISTS idx_xueqiu_summary_generated ON xueqiu_summaries(generated_at);
 """
 
 _SQL_INDEXES = """
