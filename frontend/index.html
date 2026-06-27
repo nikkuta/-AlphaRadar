@@ -172,6 +172,21 @@
         .cluster-toggle:hover { color: #94a3b8; }
         .cluster-stocks.collapsed { display: none; }
         .section-body.collapsed { display: none; }
+        /* 大V Tab：日期卡片瀑布流 + 内部用户标签 */
+        .xueqiu-date-card { background: rgba(30,41,59,0.5); border: 1px solid rgba(148,163,184,0.1); border-radius: 0.75rem; overflow: hidden; }
+        .xueqiu-date-header { padding: 0.75rem 1rem; border-bottom: 1px solid rgba(148,163,184,0.08); }
+        .xueqiu-user-tabs { display: flex; gap: 0.35rem; overflow-x: auto; padding: 0.5rem 1rem;
+            border-bottom: 1px solid rgba(148,163,184,0.08); scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+        .xueqiu-user-tabs::-webkit-scrollbar { display: none; }
+        .xueqiu-user-tab { flex-shrink: 0; padding: 0.3rem 0.7rem; border-radius: 9999px; font-size: 0.75rem;
+            background: rgba(30,41,59,0.7); border: 1px solid rgba(148,163,184,0.12); color: #94a3b8;
+            cursor: pointer; transition: all 0.15s; white-space: nowrap; }
+        .xueqiu-user-tab:hover { border-color: rgba(148,163,184,0.3); color: #e2e8f0; }
+        .xueqiu-user-tab.active { background: rgba(56,189,248,0.1); border-color: rgba(56,189,248,0.4); color: #38bdf8; }
+        .xueqiu-user-content { padding: 0.75rem 1rem; }
+        .xueqiu-user-content .key-point { display: inline-block; font-size: 0.7rem; padding: 0.15rem 0.45rem; border-radius: 0.25rem;
+            background: rgba(56,189,248,0.08); color: #7dd3fc; border: 1px solid rgba(56,189,248,0.15); margin: 0.15rem 0.25rem 0.15rem 0; }
+        .xueqiu-swipe-hint { text-align: center; font-size: 0.65rem; color: #475569; padding: 0.25rem 0; }
     </style>
 </head>
 <body class="bg-[#0b1120] text-slate-200 min-h-screen">
@@ -652,6 +667,18 @@ async function fillTrackerPctChg(alerts) {
 
 // ── 雪球大V AI 摘要 ─────────────────────────────────────────
 let _xueqiuLoaded = false;
+let _xueqiuDates = []; // [{ date, users:[], selectedIdx }]
+
+function formatXueqiuDateLabel(raw) {
+    if (!raw) return '—';
+    const s = String(raw);
+    // 兼容 2026-06-26 与 20260626
+    if (s.length === 8 && /^\d{8}$/.test(s)) {
+        return `${s.slice(4, 6)}/${s.slice(6, 8)}`;
+    }
+    return `${s.slice(5, 7)}/${s.slice(8, 10)}`;
+}
+
 async function loadXueqiuSummaries() {
     const listEl = document.getElementById('xueqiuList');
     const loadingEl = document.getElementById('xueqiuLoading');
@@ -669,16 +696,15 @@ async function loadXueqiuSummaries() {
         const { data, error } = await sbClient
             .from('xueqiu_summaries')
             .select('*')
+            .order('date', { ascending: false })
             .order('generated_at', { ascending: false })
-            .limit(20);  // 多取一些，用于 posts_hash 去重后仍保留 10 张卡片
+            .limit(200);
 
         loadingEl.classList.add('hidden');
 
         if (error) {
             console.warn('[AlphaRadar] 大V摘要加载失败:', error.message);
-            emptyEl.textContent = (error.code === '42P01' || error.code === '42501')
-                ? '暂无大V摘要'
-                : '暂无大V摘要';
+            emptyEl.textContent = '暂无大V摘要';
             emptyEl.classList.remove('hidden');
             return;
         }
@@ -690,78 +716,30 @@ async function loadXueqiuSummaries() {
             return;
         }
 
-        // ── 按 generated_at 分组 → 大卡片模式 ──────────────────────
-        // 每次扫描（相同 generated_at）为一张折叠卡片，内部列出所有大V摘要
-        const groups = [];
-        const seenKeys = new Set();
+        // ── 按 date 分组，同一天内按 generated_at 倒序，按 user_id/posts_hash 去重 ──
+        const dateMap = new Map();
         for (const row of rows) {
-            const key = row.generated_at || row.date;
-            if (seenKeys.has(key)) continue;
-            seenKeys.add(key);
-            const batch = rows.filter(r => (r.generated_at || r.date) === key);
-            // 按 posts_hash 去重同批次内同一大V
-            const deduped = [];
-            const seenHash = new Set();
-            for (const r of batch) {
-                const h = r.posts_hash || `${r.date}-${r.user_id}`;
-                if (seenHash.has(h)) continue;
-                seenHash.add(h);
-                deduped.push(r);
-            }
-            groups.push({ key, items: deduped });
-            if (groups.length >= 10) break;
+            const d = row.date || '';
+            if (!dateMap.has(d)) dateMap.set(d, { users: [], seen: new Set() });
+            const bucket = dateMap.get(d);
+            const key = row.posts_hash || `${row.user_id}`;
+            if (bucket.seen.has(key)) continue;
+            bucket.seen.add(key);
+            bucket.users.push(row);
         }
 
-        groups.forEach((group, gi) => {
-            const totalPosts = group.items.reduce((s, r) => s + (r.post_count || 0), 0);
-            const userCount = group.items.length;
-            const batchDate = group.items[0]?.date || '';
-            const genTime = group.key
-                ? group.key.replace('T', ' ').substring(0, 16)
-                : '';
+        // 取最近 10 个交易日期
+        const sortedDates = Array.from(dateMap.keys())
+            .sort((a, b) => String(b).localeCompare(String(a)))
+            .slice(0, 10);
 
-            const card = document.createElement('div');
-            card.className = 'bg-slate-800/40 rounded-lg border border-slate-700/30 overflow-hidden';
+        _xueqiuDates = sortedDates.map(d => ({
+            date: d,
+            users: dateMap.get(d).users,
+            selectedIdx: 0,
+        }));
 
-            // 折叠头部
-            const headerId = `xqBatch${gi}`;
-            card.innerHTML = `
-                <button id="${headerId}"
-                    class="w-full flex items-center justify-between p-3 text-left hover:bg-slate-700/30 transition"
-                    onclick="document.getElementById('xqBody${gi}').classList.toggle('hidden'); this.querySelector('.xq-arrow').classList.toggle('rotate-180')">
-                    <div class="flex items-center gap-2">
-                        <svg class="xq-arrow w-4 h-4 text-slate-400 transition-transform duration-200 ${gi === 0 ? '' : 'rotate-180'}"
-                            fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/>
-                        </svg>
-                        <span class="text-sm font-bold text-slate-200">${escapeHtml(batchDate)} 分析</span>
-                    </div>
-                    <span class="text-[10px] text-slate-500">${userCount}位大V · ${totalPosts}条动态 · ${genTime}</span>
-                </button>
-                <div id="xqBody${gi}" class="${gi === 0 ? '' : 'hidden'} divide-y divide-slate-700/20">
-                    ${group.items.map(row => {
-                        const summary = (row.summary || '暂无摘要').trim();
-                        const keyPoints = parseJsonArray(row.key_points);
-                        const pointsHtml = keyPoints.length > 0
-                            ? `<ul class="mt-1 space-y-0.5 text-xs text-slate-300">${
-                                keyPoints.map(p => `<li class="flex gap-2"><span class="text-sky-500">•</span><span>${escapeHtml(p)}</span></li>`).join('')
-                              }</ul>`
-                            : '';
-                        return `
-                        <div class="p-3 pl-8">
-                            <div class="flex items-center justify-between mb-1">
-                                <span class="text-sm font-bold text-slate-200">${escapeHtml(row.user_name || row.user_id)}</span>
-                                <span class="text-[10px] text-slate-500">${row.post_count || 0} 条</span>
-                            </div>
-                            <div class="text-sm text-slate-200 leading-relaxed">${escapeHtml(summary)}</div>
-                            ${pointsHtml}
-                        </div>`;
-                    }).join('')}
-                </div>
-            `;
-            listEl.appendChild(card);
-        });
-
+        renderXueqiuDateCards();
         _xueqiuLoaded = true;
     } catch (e) {
         loadingEl.classList.add('hidden');
@@ -770,6 +748,127 @@ async function loadXueqiuSummaries() {
         console.warn('[AlphaRadar] 大V摘要加载异常:', e.message);
     }
 }
+
+function renderXueqiuDateCards() {
+    const listEl = document.getElementById('xueqiuList');
+    const emptyEl = document.getElementById('xueqiuEmpty');
+    if (!listEl) return;
+
+    if (_xueqiuDates.length === 0) {
+        listEl.innerHTML = '';
+        emptyEl.classList.remove('hidden');
+        return;
+    }
+
+    emptyEl.classList.add('hidden');
+
+    listEl.innerHTML = _xueqiuDates.map((group, dateIdx) => {
+        const totalPosts = group.users.reduce((s, r) => s + (r.post_count || 0), 0);
+        const dateLabel = formatXueqiuDateLabel(group.date);
+        const selectedUser = group.users[group.selectedIdx];
+        // 卡片时间取该日期下所有摘要的最晚生成时间，作为整个批次更新时间
+        const latestGen = group.users
+            .map(u => u.generated_at || '')
+            .filter(Boolean)
+            .sort((a, b) => a.localeCompare(b))
+            .pop() || '';
+
+        const tabsHtml = group.users.map((u, ui) => {
+            const activeCls = ui === group.selectedIdx ? 'active' : '';
+            return `<button class="xueqiu-user-tab ${activeCls}" onclick="switchXueqiuUser(${dateIdx}, ${ui})">${escapeHtml(u.user_name || u.user_id)}</button>`;
+        }).join('');
+
+        return `
+        <div class="xueqiu-date-card" data-date-idx="${dateIdx}">
+            <div class="xueqiu-date-header flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                    <span class="text-sm font-bold text-slate-200">${escapeHtml(dateLabel)} 分析</span>
+                    <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-700/50 text-slate-400">${group.users.length}位大V · ${totalPosts}条</span>
+                </div>
+                <span class="text-[10px] text-slate-500 font-mono">摘要生成于 ${escapeHtml(latestGen.replace('T', ' ').substring(0, 16))}</span>
+            </div>
+            <div class="xueqiu-user-tabs">${tabsHtml}</div>
+            <div class="xueqiu-user-content" id="xqContent${dateIdx}">
+                ${renderXueqiuUserHtml(selectedUser)}
+            </div>
+        </div>`;
+    }).join('');
+}
+
+function renderXueqiuUserHtml(row) {
+    if (!row) return '<div class="text-slate-500 text-sm">暂无数据</div>';
+    const summary = (row.summary || '暂无摘要').trim();
+    const keyPoints = parseJsonArray(row.key_points);
+    const pointsHtml = keyPoints.length > 0
+        ? `<div class="mt-2 flex flex-wrap">${
+            keyPoints.map(p => `<span class="key-point">${escapeHtml(p)}</span>`).join('')
+          }</div>`
+        : '';
+    return `
+        <div class="flex items-center gap-2 mb-1.5">
+            <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-700/50 text-slate-400">${row.post_count || 0} 条动态</span>
+        </div>
+        <div class="text-sm text-slate-200 leading-relaxed">${escapeHtml(summary)}</div>
+        ${pointsHtml}`;
+}
+
+function switchXueqiuUser(dateIdx, userIdx) {
+    if (dateIdx < 0 || dateIdx >= _xueqiuDates.length) return;
+    const group = _xueqiuDates[dateIdx];
+    if (userIdx < 0 || userIdx >= group.users.length || userIdx === group.selectedIdx) return;
+
+    group.selectedIdx = userIdx;
+    const card = document.querySelector(`.xueqiu-date-card[data-date-idx="${dateIdx}"]`);
+    if (!card) return;
+
+    // 更新标签激活态
+    card.querySelectorAll('.xueqiu-user-tab').forEach((tab, idx) => {
+        tab.classList.toggle('active', idx === userIdx);
+    });
+
+    // 更新内容区
+    const contentEl = document.getElementById(`xqContent${dateIdx}`);
+    if (contentEl) {
+        contentEl.innerHTML = renderXueqiuUserHtml(group.users[userIdx]);
+    }
+
+}
+
+// ── 大V 卡片内左右滑动切换用户 ──────────────────────────────
+function setupXueqiuSwipe() {
+    const listEl = document.getElementById('xueqiuList');
+    if (!listEl) return;
+
+    let startX = 0, startY = 0;
+    listEl.addEventListener('touchstart', e => {
+        const content = e.target.closest('.xueqiu-user-content');
+        if (!content) return;
+        startX = e.touches[0].clientX;
+        startY = e.touches[0].clientY;
+    }, { passive: true });
+
+    listEl.addEventListener('touchend', e => {
+        const content = e.target.closest('.xueqiu-user-content');
+        if (!content) return;
+        const dx = e.changedTouches[0].clientX - startX;
+        const dy = e.changedTouches[0].clientY - startY;
+        if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy)) return;
+
+        const card = content.closest('.xueqiu-date-card');
+        if (!card) return;
+        const dateIdx = parseInt(card.dataset.dateIdx, 10);
+        const group = _xueqiuDates[dateIdx];
+        if (!group) return;
+
+        e.stopPropagation();
+        if (dx < 0 && group.selectedIdx < group.users.length - 1) {
+            switchXueqiuUser(dateIdx, group.selectedIdx + 1);
+        } else if (dx > 0 && group.selectedIdx > 0) {
+            switchXueqiuUser(dateIdx, group.selectedIdx - 1);
+        }
+    });
+}
+setupXueqiuSwipe();
 
 function parseJsonArray(val) {
     if (Array.isArray(val)) return val;

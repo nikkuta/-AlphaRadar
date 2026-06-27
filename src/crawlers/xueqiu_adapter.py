@@ -60,7 +60,7 @@ def _load_daily_cache(target_date: str) -> list | None:
             data = json.load(f)
         return data if isinstance(data, list) else None
     except Exception as e:
-        print(f"  [XUEQIU-CACHE] ⚠ 日缓存读取失败: {e}")
+        print(f"  [XUEQIU-CACHE] WARN 日缓存读取失败: {e}")
     return None
 
 
@@ -70,9 +70,9 @@ def _save_daily_cache(target_date: str, posts: list) -> None:
     try:
         with open(cache_file, "w", encoding="utf-8") as f:
             json.dump(posts, f, ensure_ascii=False, indent=2)
-        print(f"  [XUEQIU-CACHE] ✔ 已缓存 {len(posts)} 条 → {cache_file.name}")
+        print(f"  [XUEQIU-CACHE] OK 已缓存 {len(posts)} 条 → {cache_file.name}")
     except Exception as e:
-        print(f"  [XUEQIU-CACHE] ⚠ 日缓存写入失败: {e}")
+        print(f"  [XUEQIU-CACHE] WARN 日缓存写入失败: {e}")
 
 
 def _load_all_posts() -> list:
@@ -84,7 +84,7 @@ def _load_all_posts() -> list:
             data = json.load(f)
         return data if isinstance(data, list) else []
     except Exception as e:
-        print(f"  [XUEQIU-CACHE] ⚠ 全量动态加载失败: {e}")
+        print(f"  [XUEQIU-CACHE] WARN 全量动态加载失败: {e}")
         return []
 
 
@@ -95,9 +95,9 @@ def _save_all_posts(posts: list) -> None:
     try:
         with open(ALL_CACHE_FILE, "w", encoding="utf-8") as f:
             json.dump(posts_sorted, f, ensure_ascii=False, indent=2)
-        print(f"  [XUEQIU-CACHE] ✔ 全量已保存 {len(posts_sorted)} 条 → {ALL_CACHE_FILE.name}")
+        print(f"  [XUEQIU-CACHE] OK 全量已保存 {len(posts_sorted)} 条 → {ALL_CACHE_FILE.name}")
     except Exception as e:
-        print(f"  [XUEQIU-CACHE] ⚠ 全量动态保存失败: {e}")
+        print(f"  [XUEQIU-CACHE] WARN 全量动态保存失败: {e}")
 
 
 def _merge_to_all(posts: list) -> int:
@@ -115,9 +115,9 @@ def _merge_to_all(posts: list) -> int:
 
     if added > 0:
         _save_all_posts(existing)
-        print(f"  [XUEQIU-CACHE] ✔ 全量新增 {added} 条（去重后）")
+        print(f"  [XUEQIU-CACHE] OK 全量新增 {added} 条（去重后）")
     else:
-        print(f"  [XUEQIU-CACHE] ℹ 全量无新增（全部已存在）")
+        print(f"  [XUEQIU-CACHE] INFO 全量无新增（全部已存在）")
 
     return added
 
@@ -165,10 +165,10 @@ def _store_posts_to_sqlite(posts: list, target_date: str) -> int:
         upsert_xueqiu_posts(conn, rows)
         conn.commit()
         conn.close()
-        print(f"  [XUEQIU-DB] ✔ 已写入 {len(rows)} 条到 xueqiu_posts")
+        print(f"  [XUEQIU-DB] OK 已写入 {len(rows)} 条到 xueqiu_posts")
         return len(rows)
     except Exception as e:
-        print(f"  [XUEQIU-DB] ❌ 写入失败: {e}")
+        print(f"  [XUEQIU-DB] FAIL 写入失败: {e}")
         return 0
 
 
@@ -197,7 +197,7 @@ def has_summary_for_hash(target_date: str, user_id: str, posts_hash: str) -> boo
         conn.close()
         return row is not None and row[0] == posts_hash
     except Exception as e:
-        print(f"  [XUEQIU-ADAPTER] ⚠ 幂等检查失败: {e}")
+        print(f"  [XUEQIU-ADAPTER] WARN 幂等检查失败: {e}")
         return False
 
 
@@ -232,7 +232,7 @@ def _filter_posts_by_date_window(posts: list, target_date: str, days: int = 7) -
 
     dropped = len(posts) - len(filtered)
     if dropped:
-        print(f"  [XUEQIU-FILTER] ℹ 过滤掉 {dropped} 条超出 ±{days} 天窗口的动态")
+        print(f"  [XUEQIU-FILTER] INFO 过滤掉 {dropped} 条超出 ±{days} 天窗口的动态")
     return filtered
 
 
@@ -269,15 +269,16 @@ def fetch_xueqiu_posts(
     if cached is not None:
         print(f"  [XUEQIU-CACHE HIT] {target_date}: {len(cached)} 条动态（来自本地缓存）")
         _store_posts_to_sqlite(cached, target_date)
+        _log_fetch_summary(cached, target_date, "CACHE")
         return cached
 
     if skip_spider:
-        print("  [XUEQIU] ℹ skip_spider=True，无缓存则跳过")
+        print("  [XUEQIU] INFO skip_spider=True，无缓存则跳过")
         return []
 
     ids = user_ids or XUEQIU_USER_IDS
     if not ids:
-        print("  [XUEQIU] ⚠ 未配置 XUEQIU_USER_IDS，跳过抓取")
+        print("  [XUEQIU] WARN 未配置 XUEQIU_USER_IDS，跳过抓取")
         return []
 
     # ② 启动爬虫
@@ -290,7 +291,7 @@ def fetch_xueqiu_posts(
                 fetch_date=target_date,
             )
     except Exception as e:
-        print(f"  [XUEQIU] ❌ 爬虫异常: {e}")
+        print(f"  [XUEQIU] FAIL 爬虫异常: {e}")
         return []
 
     # ②b 过滤掉置顶帖/精华帖等超出时间窗口的动态
@@ -304,8 +305,61 @@ def fetch_xueqiu_posts(
     else:
         _save_daily_cache(target_date, [])
 
-    print(f"[XUEQIU] ✔ 完成: {len(posts)} 条动态")
+    _log_fetch_summary(posts, target_date, "FETCH")
+    print(f"[XUEQIU] OK 完成: {len(posts)} 条动态")
     return posts
+
+
+def _post_actual_date(p: dict) -> str:
+    """获取 post 的实际发布日期，兼容缓存中 date 字段为空的情况。"""
+    d = p.get("date")
+    if d:
+        return d
+    dt = p.get("datetime_exact", "") or p.get("datetime", "")
+    return dt[:10] if dt else ""
+
+
+def _log_fetch_summary(posts: list, target_date: str, source: str) -> None:
+    """打印本次抓取/缓存加载的汇总信息，用于排查漏抓、跨天等问题。
+
+    注意：避免使用 Unicode 图标（如 OK/WARN），防止 Windows cmd 默认 GBK 编码报错。
+    """
+    if not posts:
+        print(f"  [XUEQIU-{source}] INFO 无动态，跳过汇总")
+        return
+
+    from collections import defaultdict
+    by_user = defaultdict(list)
+    for p in posts:
+        by_user[p.get("user_name") or p.get("user_id", "unknown")].append(p)
+
+    print(f"  [XUEQIU-{source}] 按用户汇总（目标日期 {target_date}）：")
+    for user_name, user_posts in sorted(by_user.items()):
+        total = len(user_posts)
+        target_posts = [p for p in user_posts if _post_actual_date(p) == target_date]
+        target_count = len(target_posts)
+        latest_dt = max(
+            (p.get("datetime_exact", "") or p.get("datetime", "") for p in user_posts),
+            default="",
+        )
+        latest_date = latest_dt[:10] if latest_dt else "-"
+
+        status = "OK" if target_count > 0 else "WARN"
+        print(f"    [{status}] {user_name}: 共 {total} 条，目标日期命中 {target_count} 条，最新帖 {latest_date}")
+
+        if target_count == 0:
+            print(f"      [WARN] {user_name} 在 {target_date} 无动态")
+        else:
+            # 如果最新帖比 target_date 新，说明可能因 fetch_limit 漏抓更晚的 target_date 帖子
+            try:
+                if latest_date and latest_date > target_date:
+                    latest_d = date.fromisoformat(latest_date)
+                    target_d = date.fromisoformat(target_date)
+                    gap = (latest_d - target_d).days
+                    if gap >= 1:
+                        print(f"      [WARN] 最新帖比目标日期新 {gap} 天，可能因 fetch_limit 限制漏抓了 {target_date} 的帖子")
+            except ValueError:
+                pass
 
 
 def get_xueqiu_posts_for_summary(target_date: str, lookback_days: int = 3) -> dict[str, list[dict]]:
@@ -328,7 +382,7 @@ def get_xueqiu_posts_for_summary(target_date: str, lookback_days: int = 3) -> di
         ).fetchall()
         conn.close()
     except Exception as e:
-        print(f"  [XUEQIU-ADAPTER] ❌ 读取 SQLite 失败: {e}")
+        print(f"  [XUEQIU-ADAPTER] FAIL 读取 SQLite 失败: {e}")
         return {}
 
     result: dict[str, list[dict]] = {}

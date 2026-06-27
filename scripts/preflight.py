@@ -13,6 +13,7 @@ import os
 import subprocess
 import argparse
 from pathlib import Path
+from datetime import datetime, timedelta
 
 # ── 路径注入 ──────────────────────────────────────────────────────────
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -108,6 +109,48 @@ def check_l4_smoke() -> tuple[bool, str]:
         return False, f"L4 冒烟测试执行异常: {e}"
 
 
+def check_l5_xueqiu_gaps(date: str, lookback_days: int = 5) -> tuple[bool, str]:
+    """L5: 检查最近 N 个交易日内是否有缺失的大V摘要日期。"""
+    try:
+        import tushare as ts
+        from settings import TUSHARE_TOKEN
+        from core.db import get_connection
+
+        ts.set_token(TUSHARE_TOKEN)
+        pro = ts.pro_api()
+
+        # 获取最近 lookback_days 个交易日
+        end_dt = date
+        start_dt = (datetime.strptime(date, "%Y%m%d") - timedelta(days=lookback_days * 2)).strftime("%Y%m%d")
+        cal = pro.trade_cal(exchange='SSE', start_date=start_dt, end_date=end_dt, fields='cal_date,is_open')
+        if cal is None or cal.empty:
+            return True, "L5 [WARN] 无法获取交易日历，跳过大V摘要缺口检查"
+
+        trading_days = cal[cal['is_open'] == 1]['cal_date'].tolist()
+        trading_days = sorted(trading_days)[-lookback_days:]
+
+        conn = get_connection()
+        rows = conn.execute(
+            "SELECT DISTINCT date FROM xueqiu_summaries WHERE date >= ? ORDER BY date",
+            (f"{trading_days[0][:4]}-{trading_days[0][4:6]}-{trading_days[0][6:8]}",)
+        ).fetchall()
+        conn.close()
+
+        existing_dates = {r[0] for r in rows}
+        trading_days_iso = [f"{d[:4]}-{d[4:6]}-{d[6:8]}" for d in trading_days]
+        missing = [d for d in trading_days_iso if d not in existing_dates]
+
+        if missing:
+            cmds = "\n".join([f"  python scripts/pipeline.py {d.replace('-', '')}" for d in missing])
+            return True, (
+                f"L5 [WARN] 最近 {len(trading_days)} 个交易日中，以下日期缺失大V摘要: {', '.join(missing)}\n"
+                f"  如需补跑，可执行:\n{cmds}"
+            )
+        return True, f"L5 [OK] 最近 {len(trading_days)} 个交易日大V摘要无缺失"
+    except Exception as e:
+        return True, f"L5 [WARN] 大V摘要缺口检查失败: {e}"
+
+
 # ═══════════════════════════════════════════════════════════════════════
 #  主入口
 # ═══════════════════════════════════════════════════════════════════════
@@ -157,6 +200,14 @@ def main():
     print(msg)
     if not ok:
         all_pass = False
+
+    # L5（需要日期）
+    if args.date:
+        ok, msg = check_l5_xueqiu_gaps(args.date)
+        print(msg)
+        # L5 仅警告，不阻断
+    else:
+        print("L5 [WARN] 未指定日期，跳过大V摘要缺口检查")
 
     print()
     if all_pass:

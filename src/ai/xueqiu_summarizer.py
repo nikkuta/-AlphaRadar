@@ -67,7 +67,7 @@ def _call_deepseek_json(prompt: str) -> dict | None:
     import urllib.error
 
     if not DEEPSEEK_API_KEY:
-        print("  [XUEQIU-AI] ⚠ 未配置 DEEPSEEK_API_KEY")
+        print("  [XUEQIU-AI] WARN 未配置 DEEPSEEK_API_KEY")
         return None
 
     url = f"{DEEPSEEK_BASE_URL}/v1/chat/completions"
@@ -95,7 +95,7 @@ def _call_deepseek_json(prompt: str) -> dict | None:
             content = body["choices"][0]["message"]["content"].strip()
             return json.loads(content)
         except Exception as e:
-            print(f"  [XUEQIU-AI] ⚠ DeepSeek 调用失败 (attempt {attempt}): {e}")
+            print(f"  [XUEQIU-AI] WARN DeepSeek 调用失败 (attempt {attempt}): {e}")
             if attempt < MAX_RETRIES:
                 continue
             return None
@@ -181,7 +181,7 @@ def batch_summarize(target_date: str | None = None) -> list[dict]:
     )
     groups = get_xueqiu_posts_for_summary(target_date, lookback_days=max_lookback)
     if not groups:
-        print("  [XUEQIU-AI] ℹ 日期范围内无大V动态，跳过摘要")
+        print("  [XUEQIU-AI] INFO 日期范围内无大V动态，跳过摘要")
         return []
 
     cst = timezone(timedelta(hours=8))
@@ -191,10 +191,18 @@ def batch_summarize(target_date: str | None = None) -> list[dict]:
     for user_id, posts in groups.items():
         user_name = posts[0].get("user_name", "") if posts else ""
 
-        # ── 严格按 date 字段过滤 ──────────────────────────────────────
+        # ── 严格按 date + datetime 过滤 ───────────────────────────────
         # 瀑布流模式下每次摘要只基于 target_date 当天的 posts，
-        # 避免相邻日期摘要重复。跨天汇总已不再需要。
-        filtered_posts = [p for p in posts if p.get("date") == target_date]
+        # 避免相邻日期摘要重复。date 字段历史上曾因 bug 被错误写入 target_date，
+        # 因此再用 datetime / datetime_exact 做二次校验，防止跨天污染。
+        def _post_datetime(p: dict) -> str:
+            return p.get("datetime_exact") or p.get("datetime") or ""
+
+        filtered_posts = [
+            p for p in posts
+            if p.get("date") == target_date
+            and _post_datetime(p).startswith(target_date)
+        ]
 
         # posts_hash 基于过滤后的 posts 计算，确保周末补数据后能重新生成摘要
         posts_hash = compute_posts_hash(filtered_posts)
@@ -202,16 +210,16 @@ def batch_summarize(target_date: str | None = None) -> list[dict]:
         print(f"\n  [XUEQIU-AI] 处理 {user_name or user_id}（范围 {len(posts)} 条 → 过滤后 {len(filtered_posts)} 条）")
 
         if has_summary_for_hash(target_date, user_id, posts_hash):
-            print(f"    ℹ posts_hash 命中缓存，跳过 DeepSeek")
+            print(f"    INFO posts_hash 命中缓存，跳过 DeepSeek")
             continue
 
         if not filtered_posts:
-            print(f"    ℹ 时间窗口内无动态，跳过摘要")
+            print(f"    INFO 该用户 {target_date} 当天无动态，跳过摘要")
             continue
 
         ai_result = summarize_user_posts(user_name, user_id, filtered_posts)
         if ai_result is None:
-            print(f"    ⚠ AI 摘要失败，跳过")
+            print(f"    WARN AI 摘要失败，跳过")
             continue
 
         record = {
@@ -229,7 +237,7 @@ def batch_summarize(target_date: str | None = None) -> list[dict]:
             "generated_at": datetime.now().isoformat(),
         }
         summaries.append(record)
-        print(f"    ✔ 摘要生成成功")
+        print(f"    OK 摘要生成成功（基于 {len(filtered_posts)} 条动态）")
 
     if summaries:
         try:
@@ -237,12 +245,12 @@ def batch_summarize(target_date: str | None = None) -> list[dict]:
             upsert_xueqiu_summaries(conn, summaries)
             conn.commit()
             conn.close()
-            print(f"\n[XUEQIU-AI] ✔ 已写入 {len(summaries)} 条摘要到 xueqiu_summaries")
+            print(f"\n[XUEQIU-AI] OK 已写入 {len(summaries)} 条摘要到 xueqiu_summaries")
         except Exception as e:
-            print(f"\n[XUEQIU-AI] ❌ 写入 SQLite 失败: {e}")
+            print(f"\n[XUEQIU-AI] FAIL 写入 SQLite 失败: {e}")
             return []
     else:
-        print(f"\n[XUEQIU-AI] ℹ 无新增摘要")
+        print(f"\n[XUEQIU-AI] INFO 无新增摘要")
 
     return summaries
 
