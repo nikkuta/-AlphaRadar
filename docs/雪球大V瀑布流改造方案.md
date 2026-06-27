@@ -1,76 +1,89 @@
 # 雪球大V Tab 瀑布流改造方案
 
+> 状态：已完成并推送（待部署 Vercel + 同步 Supabase）
+
 ## 一、背景与问题
 
-当前雪球大V摘要采用"按交易日汇总"模式：
+原方案按"交易日汇总 + lookback_days=3"，导致：
 
-- `xueqiu_summarizer.py` 生成摘要时会读取 `target_date` 及之前 `lookback_days` 天的动态
-- 当前 `config/xueqiu_users.json` 中 `lookback_days=3`
-- 这导致相邻交易日（如 0625 与 0626）的 AI 摘要高度重复
-- 同时 `sync_to_supabase.py` 对周末日期有全局拦截，导致周末/假期的大V动态无法同步到前端
-
-用户希望改成更简单的"瀑布流"模式：
-- 不区分交易日/周末
-- 每次抓取/摘要都是独立的一次沉淀
-- 前端大V Tab 始终显示最近若干次不重复的 AI 摘要
-- 往下滑动加载更早的内容
+- 相邻交易日 AI 摘要高度重复（0625 和 0626 所有大V摘要雷同）
+- `sync_to_supabase.py` 周末全局拦截，假期大V动态无法同步到前端
+- 大V Tab 与全局日期选择器绑定，逻辑复杂且易出错
 
 ## 二、设计思路
 
-### 核心原则
+1. **每次抓取 = 一次独立数据沉淀**
+   - 前端不关心交易日/周末，只按生成时间倒序展示
+   - 大V Tab 与全局日期选择器解耦
 
-1. **一次抓取 = 一次独立数据沉淀**
-   - 每次跑 `xueqiu_adapter.py` + `xueqiu_summarizer.py` 都会生成一个 `date` + `posts_hash` 的记录
-   - 前端不关心这是交易日还是周末，只按生成时间倒序展示
+2. **严格按日期过滤**
+   - `xueqiu_summarizer.py` 改为 `p.get("date") == target_date`
+   - 移除 `cutoff` 时间窗口，避免混入前一天 posts
 
-2. **摘要只基于当天 posts**
-   - 把 `lookback_days` 从 3 改为 1
-   - 保证单次摘要不会混入前几天的动态，避免相邻两天摘要意思雷同
-   - 如果某天没跑，那天的摘要就缺失；需要手动补跑，而不是滚到第二天
+3. **大卡片模式**
+   - 前端按 `generated_at` 分组，每次扫描一张可折叠大卡片
+   - 卡片内部列出所有大V摘要（按大V分块）
+   - 不同批次的 Veget / metalslime 不会相邻排列，消除"重复感"
 
-3. **前端按时间瀑布流展示**
-   - 查询 `xueqiu_summaries` 按 `generated_at` 倒序
-   - 限制最近 10 条（或更多）
-   - 按 `posts_hash` 去重，完全相同 posts 集合生成的摘要只显示一次
-   - 每张卡片显示原始日期、大V名字、post_count、摘要、要点
+4. **取消大V表周末拦截**
+   - `sync_to_supabase.py` 闸门仅对股票业务表生效
 
-4. **取消对大V表的周末同步拦截**
-   - `sync_to_supabase.py` 的周末/数据量闸门只应用于股票业务表
-   - `xueqiu_summaries`、`xueqiu_posts` 作为独立信息源，不受交易日限制
+## 三、已完成改动
 
-## 三、具体改动 Plan
+| 文件 | 改动 |
+|---|---|
+| `config/xueqiu_users.json` | `lookback_days`: 3 → 1 |
+| `src/ai/xueqiu_summarizer.py` | `cutoff` 时间窗口 → 严格 `date == target_date` 过滤 |
+| `scripts/sync_to_supabase.py` | 取消 `xueqiu_summaries`/`xueqiu_posts` 的周末/数据量闸门 |
+| `frontend/index.html` | 大V Tab 改为大卡片折叠模式，按 `generated_at` 分组 |
+| `src/core/db.py` | `xueqiu_summaries(generated_at)` 增加索引 |
 
-| 步骤 | 文件 | 改动内容 | 优先级 |
-|---|---|---|---|
-| 1 | `scripts/sync_to_supabase.py` | 取消 `xueqiu_summaries`、`xueqiu_posts` 的周末/数据量拦截；仅对股票业务表保留 | 高 |
-| 2 | `config/xueqiu_users.json` | `lookback_days` 从 3 改为 1 | 高 |
-| 3 | `frontend/index.html` | 大V Tab 改为瀑布流：按 `generated_at` 倒序取最近 10 条，按 `posts_hash` 去重，卡片显示原始日期 | 高 |
-| 4 | `src/core/db.py` | 给 `xueqiu_summaries(generated_at)` 加索引（可选） | 中 |
-| 5 | 本地验证 | 重新生成 0625/0626 摘要并同步到 Supabase，验证瀑布流效果 | 高 |
-| 6 | Git | 提交推送所有改动 | 高 |
+### Commit 记录
 
-## 四、边界情况
+| Commit | 内容 |
+|---|---|
+| `ee11050` | feat(xueqiu): waterfall + big-card foldable + lookback=1 + sync gate |
+| `601916b` | fix(xueqiu): strict date filter — summaries only include target_date posts |
+| `77f793f` | feat(frontend): xueqiu big-card — group by scan batch instead of individual users |
 
-1. **去重不是"意思去重"**
-   - 只能按 `posts_hash` 去重
-   - 如果两天 posts 有重叠但不同，生成的摘要意思可能仍相似
-   - 文本级意思去重成本高、效果不稳定，暂不做
+## 四、前端展示效果
 
-2. **漏跑日期需要手动补**
-   - 改成 `lookback_days=1` 后，0625 没跑的话 0626 摘要不包含 0625 内容
-   - 补跑方式：
-     ```bash
-     python src/crawlers/xueqiu_adapter.py 2026-06-25
-     python src/ai/xueqiu_summarizer.py 2026-06-25
-     python scripts/sync_to_supabase.py 20260625
-     ```
+```
+┌────────────────────────────────────────────────────┐
+│ ▾ 2026-06-26 分析      5位大V · 56条动态 · 08:33   │
+├────────────────────────────────────────────────────┤
+│  Joshua_ss                              10 条      │
+│  强烈看好先导基电定增重组...                          │
+│  metalslime                              31 条      │
+│  科技（AI、先进封装）、白酒看空...                     │
+│  抗枯竭战士                              10 条      │
+│  AI已泡沫，看好国产算力...                            │
+│  Veget                                   4 条      │
+│  芯片半导体未到顶，持有为主...                         │
+│  慢就是快sj                              1 条       │
+│  选择巨头和正确行业...                                │
+├────────────────────────────────────────────────────┤
+│ ▸ 2026-06-25 分析      4位大V · 29条动态 · 08:33   │
+└────────────────────────────────────────────────────┘
+```
 
-3. **周末/假期动态**
-   - 周末可以正常跑爬虫和摘要
-   - sync 不再拦截周末，前端正常显示
+## 五、待用户执行
 
-## 五、已确认事项
+1. **同步 Supabase**（0626 摘要已重新生成）：
+   ```powershell
+   python scripts/sync_to_supabase.py 20260626 --table xueqiu_summaries
+   ```
 
-- **瀑布流最近显示条数**：默认 10 个卡片
-- **卡片显示日期**：显示 `generated_at`（抓取/分析时间），而不是原始 post 日期
-- **按日期筛选**：不保留，大V Tab 与全局日期选择器解耦
+2. **部署 Vercel 前端**（大卡片折叠模式）：
+   ```powershell
+   cd D:\AlphaRadar_V1\frontend
+   cmd /c "npx vercel --prod --token vcp_1AoKbG0K3o5QnafP5Uo0Kfsb9kYT3ob299IkE7QQ2hJWErz0r31pgtkP"
+   ```
+
+## 六、手动补跑命令
+
+```bash
+python src/crawlers/xueqiu_adapter.py 2026-06-25
+python src/ai/xueqiu_summarizer.py 2026-06-25
+python scripts/sync_to_supabase.py 20260625 --table xueqiu_summaries
+```
