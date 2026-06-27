@@ -684,51 +684,80 @@ async function loadXueqiuSummaries() {
         }
 
         const rows = data || [];
-
-        // 按 posts_hash 去重：完全相同 posts 集合生成的摘要只保留最新一次
-        const seenHashes = new Set();
-        const uniqueRows = [];
-        for (const row of rows) {
-            const h = row.posts_hash || `${row.date}-${row.user_id}`;
-            if (seenHashes.has(h)) continue;
-            seenHashes.add(h);
-            uniqueRows.push(row);
-            if (uniqueRows.length >= 10) break;
-        }
-
-        if (uniqueRows.length === 0) {
+        if (rows.length === 0) {
             emptyEl.textContent = '暂无大V摘要';
             emptyEl.classList.remove('hidden');
             return;
         }
 
-        uniqueRows.forEach(row => {
-            const card = document.createElement('div');
-            card.className = 'bg-slate-800/40 rounded-lg p-3 border border-slate-700/30';
+        // ── 按 generated_at 分组 → 大卡片模式 ──────────────────────
+        // 每次扫描（相同 generated_at）为一张折叠卡片，内部列出所有大V摘要
+        const groups = [];
+        const seenKeys = new Set();
+        for (const row of rows) {
+            const key = row.generated_at || row.date;
+            if (seenKeys.has(key)) continue;
+            seenKeys.add(key);
+            const batch = rows.filter(r => (r.generated_at || r.date) === key);
+            // 按 posts_hash 去重同批次内同一大V
+            const deduped = [];
+            const seenHash = new Set();
+            for (const r of batch) {
+                const h = r.posts_hash || `${r.date}-${r.user_id}`;
+                if (seenHash.has(h)) continue;
+                seenHash.add(h);
+                deduped.push(r);
+            }
+            groups.push({ key, items: deduped });
+            if (groups.length >= 10) break;
+        }
 
-            const summary = (row.summary || '暂无摘要').trim();
-            const keyPoints = parseJsonArray(row.key_points);
-            const pointsHtml = keyPoints.length > 0
-                ? `<ul class="mt-2 space-y-1 text-xs text-slate-300">${
-                    keyPoints.map(p => `<li class="flex gap-2"><span class="text-sky-500">•</span><span>${escapeHtml(p)}</span></li>`).join('')
-                  }</ul>`
+        groups.forEach((group, gi) => {
+            const totalPosts = group.items.reduce((s, r) => s + (r.post_count || 0), 0);
+            const userCount = group.items.length;
+            const batchDate = group.items[0]?.date || '';
+            const genTime = group.key
+                ? group.key.replace('T', ' ').substring(0, 16)
                 : '';
 
-            const meta = [];
-            if (row.post_count) meta.push(`${row.post_count} 条动态`);
-            if (row.date) meta.push(`${row.date}`);
-            if (row.generated_at) {
-                const t = row.generated_at.replace('T', ' ').substring(0, 16);
-                meta.push(`分析于 ${t}`);
-            }
+            const card = document.createElement('div');
+            card.className = 'bg-slate-800/40 rounded-lg border border-slate-700/30 overflow-hidden';
 
+            // 折叠头部
+            const headerId = `xqBatch${gi}`;
             card.innerHTML = `
-                <div class="flex items-center justify-between mb-1">
-                    <span class="text-sm font-bold text-slate-200">${escapeHtml(row.user_name || row.user_id)}</span>
-                    ${meta.length > 0 ? `<span class="text-[10px] text-slate-500">${meta.join(' · ')}</span>` : ''}
+                <button id="${headerId}"
+                    class="w-full flex items-center justify-between p-3 text-left hover:bg-slate-700/30 transition"
+                    onclick="document.getElementById('xqBody${gi}').classList.toggle('hidden'); this.querySelector('.xq-arrow').classList.toggle('rotate-180')">
+                    <div class="flex items-center gap-2">
+                        <svg class="xq-arrow w-4 h-4 text-slate-400 transition-transform duration-200 ${gi === 0 ? '' : 'rotate-180'}"
+                            fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/>
+                        </svg>
+                        <span class="text-sm font-bold text-slate-200">${escapeHtml(batchDate)} 分析</span>
+                    </div>
+                    <span class="text-[10px] text-slate-500">${userCount}位大V · ${totalPosts}条动态 · ${genTime}</span>
+                </button>
+                <div id="xqBody${gi}" class="${gi === 0 ? '' : 'hidden'} divide-y divide-slate-700/20">
+                    ${group.items.map(row => {
+                        const summary = (row.summary || '暂无摘要').trim();
+                        const keyPoints = parseJsonArray(row.key_points);
+                        const pointsHtml = keyPoints.length > 0
+                            ? `<ul class="mt-1 space-y-0.5 text-xs text-slate-300">${
+                                keyPoints.map(p => `<li class="flex gap-2"><span class="text-sky-500">•</span><span>${escapeHtml(p)}</span></li>`).join('')
+                              }</ul>`
+                            : '';
+                        return `
+                        <div class="p-3 pl-8">
+                            <div class="flex items-center justify-between mb-1">
+                                <span class="text-sm font-bold text-slate-200">${escapeHtml(row.user_name || row.user_id)}</span>
+                                <span class="text-[10px] text-slate-500">${row.post_count || 0} 条</span>
+                            </div>
+                            <div class="text-sm text-slate-200 leading-relaxed">${escapeHtml(summary)}</div>
+                            ${pointsHtml}
+                        </div>`;
+                    }).join('')}
                 </div>
-                <div class="text-sm text-slate-200 leading-relaxed">${escapeHtml(summary)}</div>
-                ${pointsHtml}
             `;
             listEl.appendChild(card);
         });
