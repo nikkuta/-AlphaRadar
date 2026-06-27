@@ -57,6 +57,7 @@ if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
 
 from settings import TUSHARE_TOKEN, LOCAL_DATA_START_DATE  # noqa: E402
+from core.notify import send_pipeline_report  # noqa: E402
 
 # ── Pending 回填策略 ──────────────────────────────────────────────────────────
 # 默认只处理最近 N 个交易日的 pending，避免历史僵尸 pending 无限拖累管线速度
@@ -904,6 +905,12 @@ def run_pipeline(
             print(f"  [FIX] 请先修复 scan 失败原因后重新运行管线。")
 
     print(f"{'#'*60}\n")
+
+    # 发送飞书通知（可选，不影响管线结果）
+    try:
+        send_pipeline_report(date, total_duration, results)
+    except Exception as e:
+        print(f"[NOTIFY] 发送通知时出错: {e}")
 
     return all_ok
 

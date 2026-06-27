@@ -863,6 +863,12 @@ python scripts/scan_market.py 20260610
 - 每个 pending 文件独立开/关连接，并执行 WAL checkpoint，避免锁竞争
 - 管理脚本: `scripts/pending_archive.py`
 
+**管线完成通知（V3.12+）**:
+- `scripts/pipeline.py` 执行完毕后，调用 `src/core/notify.py` 发送飞书自定义机器人消息
+- 通知内容包括：成功/失败状态、总耗时、各步骤耗时与结果
+- 配置方式：在 `config/.env` 中设置 `FEISHU_WEBHOOK_URL`；未配置则静默跳过，不影响管线运行
+- 发送失败仅打印日志，不阻断管线、不抛出异常
+
 **用法**:
 ```bash
 python scripts/pipeline.py 20260610                            # 完整管线（含 6b signals 全量同步）

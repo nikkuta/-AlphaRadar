@@ -99,6 +99,10 @@ KIMI_VL_MODEL: str = os.getenv("KIMI_VL_MODEL", "kimi-k2.6").strip()
 SUPABASE_URL: str = os.getenv("SUPABASE_URL", "").strip()
 SUPABASE_KEY: str = os.getenv("SUPABASE_KEY", "").strip()
 
+# 管线完成通知：飞书自定义机器人 webhook URL（可选）
+# 获取方式：飞书群设置 → 添加自定义机器人 → 复制 webhook 地址
+FEISHU_WEBHOOK_URL: str = os.getenv("FEISHU_WEBHOOK_URL", "").strip()
+
 # 本地数据保留起始日期（影响 cache、SQLite、指标计算窗口）
 # 2024-05-01 起保留，覆盖 2024-09-24 大行情及之后走势
 LOCAL_DATA_START_DATE: str = "20240501"
