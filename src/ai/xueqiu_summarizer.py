@@ -191,28 +191,15 @@ def batch_summarize(target_date: str | None = None) -> list[dict]:
     for user_id, posts in groups.items():
         user_name = posts[0].get("user_name", "") if posts else ""
 
-        # ── lookback_days 时间窗口过滤 ────────────────────────────────────
-        # cutoff 基于 target_date 而非当前时间，保证历史回填和跨天汇总行为一致
-        user_lookback = XUEQIU_USER_LOOKBACK.get(user_id, XUEQIU_LOOKBACK_DAYS)
-        cutoff = target_dt - timedelta(days=user_lookback)
-
-        filtered_posts = []
-        for p in posts:
-            dt_str = p.get("datetime", "")
-            if dt_str:
-                try:
-                    dt = datetime.fromisoformat(dt_str)
-                    if dt >= cutoff:
-                        filtered_posts.append(p)
-                except ValueError:
-                    filtered_posts.append(p)  # 解析失败则保留
-            else:
-                filtered_posts.append(p)  # 无时间戳则保留
+        # ── 严格按 date 字段过滤 ──────────────────────────────────────
+        # 瀑布流模式下每次摘要只基于 target_date 当天的 posts，
+        # 避免相邻日期摘要重复。跨天汇总已不再需要。
+        filtered_posts = [p for p in posts if p.get("date") == target_date]
 
         # posts_hash 基于过滤后的 posts 计算，确保周末补数据后能重新生成摘要
         posts_hash = compute_posts_hash(filtered_posts)
 
-        print(f"\n  [XUEQIU-AI] 处理 {user_name or user_id}（范围 {len(posts)} 条，lookback={user_lookback}天 → {len(filtered_posts)} 条）")
+        print(f"\n  [XUEQIU-AI] 处理 {user_name or user_id}（范围 {len(posts)} 条 → 过滤后 {len(filtered_posts)} 条）")
 
         if has_summary_for_hash(target_date, user_id, posts_hash):
             print(f"    ℹ posts_hash 命中缓存，跳过 DeepSeek")
