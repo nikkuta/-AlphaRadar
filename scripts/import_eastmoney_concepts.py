@@ -401,6 +401,14 @@ def clean_concepts(concepts_text: str, whitelist: Optional[set[str]] = None) -> 
     return cleaned
 
 
+def _industry_fallback_tag(industry_text: str) -> Optional[str]:
+    """从行业分类文本中提取最后一级作为 fallback 概念。"""
+    parts = [p.strip() for p in industry_text.split("-") if p.strip()]
+    if not parts:
+        return None
+    return parts[-1]
+
+
 def import_concepts(
     excel_path: Path,
     dry_run: bool = False,
@@ -408,6 +416,7 @@ def import_concepts(
     version: int = 1,
     whitelist: Optional[set[str]] = None,
     top_n: Optional[int] = None,
+    fallback_industry: bool = False,
 ) -> dict:
     """主导入流程。"""
     print(f"[IMPORT] Reading Excel: {excel_path}")
@@ -486,10 +495,57 @@ def import_concepts(
         stats["min_tags_per_stock"] = min(per_stock_counts) if per_stock_counts else 0
         stats["stocks_with_zero_tags"] = sum(1 for x in per_stock_counts if x == 0)
 
+    # 行业分类兜底
+    fallback_count = 0
+    if fallback_industry and stats["stocks_with_zero_tags"] > 0:
+        print("[IMPORT] Applying industry fallback for zero-tag stocks...")
+        zero_tag_ts_codes = set()
+        for i, count in enumerate(per_stock_counts):
+            if count == 0:
+                zero_tag_ts_codes.add(df.iloc[i]["ts_code"])
+
+        generated_at = datetime.now().isoformat(timespec="seconds")
+        for _, row in df.iterrows():
+            if row["ts_code"] not in zero_tag_ts_codes:
+                continue
+            fallback_tag = _industry_fallback_tag(row["industry"])
+            if not fallback_tag:
+                continue
+            records.append({
+                "ts_code": row["ts_code"],
+                "name": row["name"],
+                "tag": fallback_tag,
+                "raw_tag": fallback_tag,
+                "confidence": 0.6,
+                "source": source,
+                "version": version,
+                "generated_at": generated_at,
+                "reason": "industry fallback",
+            })
+            all_clean_concepts.add(fallback_tag)
+            fallback_count += 1
+
+        # 更新统计
+        per_stock_counts = []
+        stock_tag_counts: dict[str, int] = {}
+        for r in records:
+            stock_tag_counts[r["ts_code"]] = stock_tag_counts.get(r["ts_code"], 0) + 1
+        per_stock_counts = list(stock_tag_counts.values())
+
+        stats["total_records"] = len(records)
+        stats["unique_clean_concepts"] = len(all_clean_concepts)
+        stats["avg_tags_per_stock"] = sum(per_stock_counts) / len(per_stock_counts) if per_stock_counts else 0
+        stats["max_tags_per_stock"] = max(per_stock_counts) if per_stock_counts else 0
+        stats["min_tags_per_stock"] = min(per_stock_counts) if per_stock_counts else 0
+        stats["stocks_with_zero_tags"] = sum(1 for x in per_stock_counts if x == 0)
+        stats["fallback_records"] = fallback_count
+
     print(f"[IMPORT] Clean unique concepts: {stats['unique_clean_concepts']}")
     print(f"[IMPORT] Total tag records: {stats['total_records']}")
     print(f"[IMPORT] Avg tags per stock: {stats['avg_tags_per_stock']:.2f}")
     print(f"[IMPORT] Stocks with zero tags: {stats['stocks_with_zero_tags']}")
+    if fallback_industry:
+        print(f"[IMPORT] Industry fallback records: {fallback_count}")
 
     if dry_run:
         print("[IMPORT] Dry run mode, skipping database write.")
@@ -557,6 +613,7 @@ def main():
     parser.add_argument("--version", type=int, default=1, help="数据版本号")
     parser.add_argument("--whitelist", type=Path, default=None, help="概念白名单文件路径（每行一个概念）")
     parser.add_argument("--top-n", type=int, default=None, help="只保留出现频率最高的 N 个概念")
+    parser.add_argument("--fallback-industry", action="store_true", help="对无标签股票使用行业最后一级作为兜底概念")
     args = parser.parse_args()
 
     whitelist = load_whitelist(args.whitelist)
@@ -570,6 +627,7 @@ def main():
         version=args.version,
         whitelist=whitelist,
         top_n=args.top_n,
+        fallback_industry=args.fallback_industry,
     )
 
     # 重新读取 DataFrame 用于导出报告
