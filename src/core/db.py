@@ -276,6 +276,23 @@ CREATE INDEX IF NOT EXISTS idx_sct_ts_code ON stock_concept_tags(ts_code);
 CREATE INDEX IF NOT EXISTS idx_sct_generated ON stock_concept_tags(generated_at);
 """
 
+# V3.13 东财行业分类表 — 与概念标签解耦
+_SQL_STOCK_INDUSTRIES = """
+CREATE TABLE IF NOT EXISTS stock_industries (
+    ts_code         TEXT PRIMARY KEY,
+    name            TEXT,
+    industry_l1     TEXT,
+    industry_l2     TEXT,
+    industry_l3     TEXT,
+    industry_full   TEXT,
+    source          TEXT DEFAULT 'eastmoney',
+    updated_at      TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_si_l1 ON stock_industries(industry_l1);
+CREATE INDEX IF NOT EXISTS idx_si_l2 ON stock_industries(industry_l2);
+CREATE INDEX IF NOT EXISTS idx_si_l3 ON stock_industries(industry_l3);
+"""
+
 _SQL_INDEXES = """
 CREATE INDEX IF NOT EXISTS idx_signals_date ON signals(date);
 CREATE INDEX IF NOT EXISTS idx_signals_code ON signals(ts_code);
@@ -320,6 +337,7 @@ def init_db():
             + _SQL_XUEQIU_POSTS
             + _SQL_XUEQIU_SUMMARIES
             + _SQL_STOCK_CONCEPT_TAGS
+            + _SQL_STOCK_INDUSTRIES
             + _SQL_INDEXES
         )
         # ── 迁移: 为已存在的表添加新字段 ──
