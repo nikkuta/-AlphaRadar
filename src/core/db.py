@@ -257,6 +257,25 @@ CREATE TABLE IF NOT EXISTS xueqiu_summaries (
 CREATE INDEX IF NOT EXISTS idx_xueqiu_summary_generated ON xueqiu_summaries(generated_at);
 """
 
+# V3.13 AI 概念知识图谱 — 股票概念标签库
+_SQL_STOCK_CONCEPT_TAGS = """
+CREATE TABLE IF NOT EXISTS stock_concept_tags (
+    ts_code         TEXT NOT NULL,
+    name            TEXT,
+    tag             TEXT NOT NULL,
+    raw_tag         TEXT,
+    confidence      REAL DEFAULT 0.5,
+    source          TEXT DEFAULT 'ai',
+    generated_at    TEXT,
+    version         INTEGER DEFAULT 1,
+    reason          TEXT,
+    PRIMARY KEY (ts_code, tag)
+);
+CREATE INDEX IF NOT EXISTS idx_sct_tag ON stock_concept_tags(tag);
+CREATE INDEX IF NOT EXISTS idx_sct_ts_code ON stock_concept_tags(ts_code);
+CREATE INDEX IF NOT EXISTS idx_sct_generated ON stock_concept_tags(generated_at);
+"""
+
 _SQL_INDEXES = """
 CREATE INDEX IF NOT EXISTS idx_signals_date ON signals(date);
 CREATE INDEX IF NOT EXISTS idx_signals_code ON signals(ts_code);
@@ -300,6 +319,7 @@ def init_db():
             + _SQL_TRACKER_ALERT_LOG
             + _SQL_XUEQIU_POSTS
             + _SQL_XUEQIU_SUMMARIES
+            + _SQL_STOCK_CONCEPT_TAGS
             + _SQL_INDEXES
         )
         # ── 迁移: 为已存在的表添加新字段 ──
