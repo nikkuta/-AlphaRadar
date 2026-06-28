@@ -1,6 +1,6 @@
 # AlphaRadar AI 概念知识图谱方案
 
-> **版本**: V3.1 | **起草**: 2026-06-28 | **修订**: 2026-06-28（基于 DeepSeek 三次评审意见）  
+> **版本**: V3.2 | **起草**: 2026-06-28 | **修订**: 2026-06-28（基于 DeepSeek 三次 + Gemini 一次评审意见）  
 > **性质**: 产品设计 + 技术方案  
 > **范围**: 从「单只股票信号」升级到「股票-概念-股票」知识图谱，重构选股逻辑  
 > **文档目的**: 供 DeepSeek / Gemini / 人工评审，确认方向后再进入实现
@@ -247,8 +247,25 @@ MVP 阶段可用信息有限，主要依赖 AI 的常识推理 + 股票名称语
 - Tushare `stock_basic` 只返回 `industry`（申万行业），没有详细经营范围文本
 - 该行业分类与市场炒作概念经常脱节，所以 **prompt 不应强制 AI 依赖行业分类**
 - 主要依靠 AI 对股票名称、市场常识的理解来推断概念股
+- **MVP 阶段 prompt 应提供近 5 日价格行为上下文**（是否涨停、连板、大幅放量），帮助 AI 识别当前炒作概念
 - 用户可人工补充/修正最新概念标签（如京东方 → 玻璃基板）
 - 远期可考虑接入公司公告/新闻关键词增强
+
+**MVP 输入示例**：
+
+```json
+{
+  "ts_code": "000725.SZ",
+  "name": "京东方A",
+  "industry": "光学光电子",
+  "recent_price_action": {
+    "is_limit_up_5d": false,
+    "max_gain_5d": 12.5,
+    "volume_spike_days": 2,
+    "breakout_type": "放量突破年线"
+  }
+}
+```
 
 #### Prompt 设计
 
@@ -299,15 +316,42 @@ AI 模型有知识截止日期，无法自动知道「京东方最近炒玻璃�
 - 模型知识有截止日期，月度全量更新可能把「京东方 → 玻璃基板」修正回「京东方 → 光学」
 - 只有背离检测或人工介入才能改变 version > 1 的标签，保证修正成果的稳定性
 
-**触发条件 2：行情背离检测（更重要，但需避免误触发）**
-- 每天计算股票与其标签 peers 的价格相关性
-- 如果某只股票连续 **10 个交易日**与**所有主要概念**的 peers 都背离（每个主要概念的相关系数 < 0.3），才触发重新打标签
-- 触发后，新标签与旧标签差异过大时，先标记为「待人工确认」，不直接替换旧标签
+**触发条件 2：行情背离检测（基于 RS 相对强度，更快更灵敏）**
 
-**为什么这样设计**：
-- 避免短期利空（如减持、业绩低于预期）导致误触发
-- 避免只与某一个标签的 peers 背离就误判概念切换
-- 给人工审核留出缓冲，防止 AI 把龙头股的暂时弱势错误解读为概念切换
+利用 `indicators.py` 中已有的通达信原始 RS 指标（个股相对大盘的强度），检测股票与其概念基准的相对强度差：
+
+```python
+def detect_concept_divergence(ts_code, concept, days=3):
+    # 个股 RS（相对大盘）
+    stock_rs = get_rs(ts_code)
+    # 概念基准 RS：概念内所有成分股按成交额加权的平均 RS
+    concept_rs = get_weighted_concept_rs(concept)
+    
+    # 计算 RS 差值
+    delta_rs = stock_rs - concept_rs
+    
+    # 如果连续 3 天 ΔRS 超过 2 个标准差负偏离，且成交量放大
+    recent_delta = delta_rs[-days:]
+    if (recent_delta > 2 * delta_rs.std()).all():
+        return False  # 个股强于概念，不触发
+    if (recent_delta < -2 * delta_rs.std()).all() and volume_ratio(ts_code) >= 1.2:
+        return True  # 个股显著弱于概念，可能概念已切换
+    return False
+```
+
+**为什么用 RS 而不是价格相关性**：
+- A 股概念炒作周期短，10 天皮尔逊相关太迟钝
+- RS 指标已经剥离大盘影响，更能反映个股相对概念的真实强度
+- 3 天 + 2σ + 放量确认，比 10 天相关更及时
+
+**触发后处理**：
+- 新标签与旧标签差异过大时，先标记为「待人工确认」（version + 1）
+- 不直接替换旧标签，防止 AI 把龙头股的暂时弱势错误解读为概念切换
+
+**保留 10 天相关性作为后备**：
+- RS 检测适合短期概念切换
+- 10 天相关性检测适合长期趋势背离
+- 两者同时触发时，重标优先级最高
 
 **触发条件 3：新闻/公告增强（远期）**
 - 打标签时输入最近 1 个月的公司公告、新闻关键词
@@ -365,8 +409,10 @@ CREATE TABLE IF NOT EXISTS concept_aliases (
 for stock in signals + all_scanned_stocks:
     tags = get_tags(stock.ts_code)
     for tag, conf in tags.items():
-        # 权重：市值排名 40% + 成交额排名 30% + 标签置信度 30%
-        weight = stock.market_cap_rank * 0.4 + stock.volume_rank * 0.3 + conf * 0.3
+        # 权重：成交额 × 置信度（归一化）
+        # 成交额代表真实流动性，避免无流动性微盘股噪音
+        weight = stock.amount * conf
+        concept_amount[tag] += stock.amount
         concept_score[tag] += stock.final_score * weight
         concept_return[tag] += stock.daily_return * weight
         concept_count[tag] += weight
@@ -374,20 +420,27 @@ for stock in signals + all_scanned_stocks:
             concept_signal_count[tag] += 1
 
 for tag in concepts:
+    # 归一化权重
     strength = concept_score[tag] / concept_count[tag]
     avg_return = concept_return[tag] / concept_count[tag]
-    save_concept_strength(date, tag, strength, avg_return, ...)
+    # 成交额加权的概念绝对收益
+    concept_return_weighted = sum(
+        stock.daily_return * stock.amount * conf
+        for stock in stocks_in_concept
+    ) / sum(stock.amount * conf for stock in stocks_in_concept)
+    save_concept_strength(date, tag, strength, avg_return, concept_return_weighted, ...)
 ```
 
-**为什么加市值和成交量权重**：
-- 等权平均会让小盘股过度影响概念强度
-- 京东方（市值 2000 亿）涨 3% 对「玻璃基板」概念的影响，远大于沃格光电（市值 40 亿）涨 10%
-- 市值和成交额用**全市场 percentile** 归一化，避免绝对值差异过大
+**为什么用成交额 × 置信度加权**：
+- 成交额代表真实资金承载力和流动性，比市值更能反映市场当前关注
+- 避免无流动性微盘股（如 ST、僵尸股）对概念强度的过度影响
+- 保留中小盘高弹性股票的贡献，只要它们有真实成交
+- 公式量纲一致：amount × conf 都是「实际资金 × 置信度」，归一化后无单位
 
-**rank 计算基准**：
-- `market_cap_rank` = 该股票市值在全市场 5300 只股票中的分位数（0-1）
-- `volume_rank` = 该股票成交额在全市场 5300 只股票中的分位数（0-1）
-- 这样在不同概念之间可比：大盘股概念中排名第 1 的股票，和小盘股概念中排名第 1 的股票，weight 在同一量级
+**概念绝对收益计算**：
+$$ConceptReturn_t = \frac{\sum_{i \in Concept} (Amount_i \times Conf_i \times PctChg_{i,t})}{\sum_{i \in Concept} (Amount_i \times Conf_i)}$$
+
+这个公式反映的是：如果按成交额和标签置信度配置资金，该概念当日的真实收益。
 
 ### 3.4.1 概念归一化在管线中的位置
 
@@ -463,7 +516,7 @@ for concept in top_concepts:  # 今日强度前 20 的概念
     selected.extend(stocks_in_concept[:3])
 ```
 
-**第三步**：集中度控制（防止同一板块过度集中）
+**第三步**：集中度控制（动态板块敞口）
 
 ```python
 # 定义大板块映射（可手动维护，建议在 concept_aliases 表中增加 sector 字段）
@@ -477,26 +530,46 @@ SECTOR_MAP = {
     '玻璃基板': '半导体封装',
 }
 
-# 未映射的概念归入「其他」，同样受 2 只限制
+# 未映射的概念归入「其他」
 DEFAULT_SECTOR = '其他'
 
-# 限制单一大板块最多选 2 只
+# 根据市场状态动态调整板块上限
+def get_sector_limit(market_state):
+    """market_state 来自 market_radar.py 的宽度指标"""
+    if market_state == 'strong_trend':      # 共振向上，解除限制
+        return float('inf')
+    elif market_state == 'local_rotation':  # 局部轮动，宽松限制
+        return 4
+    else:                                   # 震荡/空头，严格限制
+        return 2
+
+sector_limit = get_sector_limit(get_market_state(date))
+
+# 应用板块限制
 sector_count = defaultdict(int)
 final_selected = []
 for stock in selected:
     sector = SECTOR_MAP.get(get_main_concept(stock), DEFAULT_SECTOR)
-    if sector_count[sector] < 2:
+    if sector_count[sector] < sector_limit:
         final_selected.append(stock)
         sector_count[sector] += 1
 ```
 
+**市场状态定义**（复用 `market_radar.py` 已有指标）：
+- `strong_trend`：`count_250y >= MA10` 且 `count_250y >= 30`（市场共振向上）
+- `local_rotation`：`count_250y` 在 MA10 附近波动，未形成统一趋势
+- `weak/choppy`：`count_250y < MA10` 或宽度不足
+
+**为什么动态控制**：
+- 强趋势市场应聚焦最强主线，限制会迫使系统买边缘弱势股（拔掉鲜花浇杂草）
+- 震荡/弱势市场应分散板块，降低单一主线退潮的回撤
+- 比绝对 2 只限制更符合动量交易哲学
+
 **维护策略**：
 - 首期手动维护 30-50 个核心概念的板块映射
-- 当 theme_radar 发现新概念时，先归入「其他」板块（也受 2 只限制）
+- 当 theme_radar 发现新概念时，先归入「其他」板块
 - 每周人工 review 一次「其他」板块中的概念，决定是否补充映射
 - 远期将 `sector` 字段并入 `concept_aliases` 表，统一维护
-
-这样可以避免「全局高分但概念弱势」的股票入选，同时挖掘「概念内最强但未进全局 TOP」的股票，并且控制单一大板块的过度暴露。
 
 ---
 
@@ -588,6 +661,15 @@ CPO 概念龙头：新易盛、中际旭创
 - 知识图谱作为「概念展开」层
 - 理想链路：`theme_radar 发现新概念 → 知识图谱补充成分股 → concept_strength 计算排名`
 
+#### 影响 4：macro_scorer.py 需要改造
+
+现有 `macro_scorer.py` 中的 `_batch_ai_concept_label()` 为信号股临时生成 AI 概念标签。知识图谱建成后，应改为：
+- 优先从 `stock_concept_tags` 读取持久化标签
+- 仅对无标签股票临时调用 AI，并写入表中
+- 主线匹配（Embedding）可引入 `concept_strength_daily` 排名做权重补偿
+
+**收益**：减少重复 AI 调用，概念标签成为可复用资产。
+
 ### 5.2 下游影响
 
 #### 影响 1：前端需要新增 Tab
@@ -608,10 +690,11 @@ CPO 概念龙头：新易盛、中际旭创
 |---|---|---|
 | AI 标签不准确 | 概念强度、关联分析错误 | 允许用户手动修正；定期抽样检查；MVP 验证准确率 > 80% |
 | 模型知识滞后 | 新题材标签缺失 | 行情背离检测触发重标；定期全量更新；远期接入新闻/公告 |
-| 行情背离误触发 | 强势股暂时弱势被误判为概念切换 | 10 天窗口 + 所有主要概念 peers 背离 + 人工确认 |
+| 行情背离误触发 | 强势股暂时弱势被误判为概念切换 | RS 相对强度 + 3 天 2σ + 放量确认；人工审核 |
 | 概念别名未合并 | CPO/共封装光学分裂，概念强度失真 | concept_aliases 归一化；先手动维护核心映射 |
 | 全量打标签耗时 | 首次运行几小时 | 分批异步执行；MVP 先只打 100-200 只 |
-| 加权公式偏差 | 概念强度可能失真 | 市值/成交量用全市场 percentile；历史数据验证 |
+| 加权公式偏差 | 概念强度可能失真 | 成交额 × 置信度归一化；反映真实资金承载力 |
+| 板块限制过严 | 强趋势市场错失主线 | 根据 market_radar 宽度动态调整板块上限 |
 | 存储膨胀 | 标签库变大 | 实际很小（<20MB），可忽略 |
 | 无概念股票丢失 | 冷门股在概念分析中不可见 | 兜底标签「其他/无明确概念」 |
 
@@ -634,6 +717,23 @@ CPO 概念龙头：新易盛、中际旭创
 - **`theme_radar.py` 做概念发现**：从当日强势股中 AI 聚类出市场正在炒作的新主题。
 - **知识图谱做概念展开**：给出每个概念的全成分股、强度排名、关联股票。
 - **前端展示**：可以同时显示「theme_radar 发现的新兴主题」和「知识图谱计算的概念强度榜」，两者互相验证。
+
+### 6.2 与 V3.9 macro_scorer.py 的集成
+
+现有代码中，`macro_scorer.py` 已经有一个 `_batch_ai_concept_label()` 函数，每次打分时临时为信号股生成 AI 概念标签，用于主线匹配（Embedding 相似度）。
+
+**改造方案**：
+1. 新建 `src/ai/concept_tagger.py`，作为**独立维护的全市场概念标签层**
+2. `macro_scorer.py` 中的 `_batch_ai_concept_label()` 改为：
+   - 优先从 `stock_concept_tags` 表读取标签
+   - 如果表中没有（如新信号股），再临时调用 AI 打标签并写入表中
+3. `scoring_engine.py` 的宏观维度（S_macro）主线匹配可以引入 `concept_strength_daily`：
+   - 如果股票命中的概念在当日排名前 3，给予额外权重补偿
+
+**收益**：
+- 避免每次打分都重复调用 AI 生成标签，节省 API 成本
+- 概念标签从「临时计算」升级为「持久资产」
+- 宏观打分能利用概念强度的全局排名信息
 
 ### 6.2 增强关系
 
@@ -752,22 +852,37 @@ Tushare 有 `concept` 接口，可以直接获取股票-概念关系。
 
 如果标签打不准，整个知识图谱都是错的。所以必须先做小规模对比测试（Kimi vs DeepSeek），确认标签质量后再扩展。
 
+### 9.4 V3.2 相对 V3.0/V3.1 的关键改进
+
+| 改进项 | V3.1 | V3.2 |
+|---|---|---|
+| 概念强度加权 | 市值 rank 40% + 成交量 rank 30% + conf 30% | 成交额 × 置信度归一化（量纲一致） |
+| 背离检测 | 10 天皮尔逊相关 | RS 相对强度 3 天 2σ + 放量确认 |
+| 板块集中度 | 硬限制 2 只 | 根据 market_radar 宽度动态调整 |
+| V3.9 集成 | 未提及 | 明确改造 macro_scorer.py，复用持久化标签 |
+| MVP 输入 | 仅股票名称 + 行业 | 增加近 5 日价格行为上下文 |
+
+### 9.5 当前状态
+
+经过 DeepSeek 三次评审和 Gemini 一次评审，方案的底层数学逻辑、系统边界、集成方式已经比较清晰。建议停止继续评审，进入 **Phase 1 MVP 实现**。
+
 ---
 
 ## 十、需要评审的问题
 
 1. **MVP 范围**：先 100-200 只核心股票是否合适？
-2. **AI 标签模型**：DeepSeek / Kimi 哪个更适合 A 股概念识别？是否需要对比测试？
+2. **AI 标签模型**：DeepSeek / Kimi 哪个更适合 A 股概念识别？用什么指标量化评估？
 3. **概念归一化**：首期手动维护 50-100 个别名映射是否足够？
 4. **标签时效性**：
-   - 行情背离检测改为「10 天 + 所有主要概念 peers 都背离 + 人工确认」，是否合理？
+   - RS 相对强度背离检测（3 天 + 2σ + 放量）是否比 10 天相关性更合理？
    - 月度全量更新跳过 `version > 1` 标签，是否合理？
-5. **concept_strength 加权**：市值/成交量用全市场 percentile，权重 40/30/30 是否合理？
+5. **concept_strength 加权**：成交额 × 置信度归一化加权，是否比 rank 加权更合理？
 6. **theme_radar 协同**：MVP 中增加「theme_radar 发现新概念 → 二级 AI 筛选候选股 → 增量打标签 → 计算概念强度」闭环，是否可行？
-7. **集中度控制**：单一大板块限 2 只 + 未映射概念归入「其他」也限 2 只，是否合理？
+7. **集中度控制**：根据 market_radar 宽度动态调整板块上限（强趋势不限，震荡限 2-4 只），是否合理？
 8. **兜底标签**：「其他/无明确概念」不参与 concept_strength 计算，只用于 peer 查询兜底，是否合理？
-9. **前端优先级**：MVP 阶段只做命令行/CSV 验证，是否接受暂时不做前端？
-10. **新闻增强**：当前是否值得投入接入新闻源，还是先靠行情背离检测解决时效性？
+9. **V3.9 集成**：`concept_tagger.py` 替代 `macro_scorer.py` 中的临时标签生成，是否可行？
+10. **前端优先级**：MVP 阶段只做命令行/CSV 验证，是否接受暂时不做前端？
+11. **新闻增强**：当前是否值得投入接入新闻源，还是先靠行情背离检测 + 人工修正解决时效性？
 
 ---
 
@@ -776,6 +891,7 @@ Tushare 有 `concept` 接口，可以直接获取股票-概念关系。
 - `src/ai/concept_tagger.py`（新建）
 - `src/ai/concept_normalizer.py`（新建）
 - `src/engine/concept_strength.py`（新建）
+- `src/engine/macro_scorer.py`（改造：复用持久化标签）
 - `src/core/db.py`（新增表）
 - `scripts/pipeline.py`（新增步骤）
 - `scripts/sync_to_supabase.py`（新增同步）
