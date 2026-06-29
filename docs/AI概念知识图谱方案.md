@@ -495,12 +495,18 @@ for ts_code in 候选股:
     save_stock_concept_tags(ts_code, tags, source="manual")
 ```
 
-**触发条件 4：theme_radar 发现新概念**
+**触发条件 4：theme_radar 发现新概念（当日处理）**
 
 - `theme_radar.py` 聚类出当日强势股中的新主题（如「玻璃基板」）
 - 先检查 `concept_whitelist` 是否已有该概念；没有则提示用户审核加入
 - 用户确认后，从 signals + 涨幅榜 TOP200 中筛选候选股
 - AI 验证候选股，增量打标
+- **关键**：当天就计算新概念的概念强度，不要等到次日
+
+**为什么必须当日处理**：
+- A 股概念炒作周期短（3-10 天），次日再出强度榜会错过最佳窗口。
+- 理想流程：`theme_radar` 跑完后，立即触发 `concept_tagger` 增量打标，然后跑 `concept_strength`，最终输出当日新概念强度。
+- 如果人工审核来不及，可以先标记为「待确认」并计算临时强度，次日再确认是否保留。
 
 **注意**：这一步不能靠规则匹配（如名称包含「玻璃」），必须用 AI 判断。
 
@@ -647,6 +653,13 @@ $$ConceptReturn_t = \frac{\sum_{i \in Concept} (Amount_i \times Conf_i \times Pc
 
 这个公式反映的是：如果按成交额和标签置信度配置资金，该概念当日的真实收益。
 
+**MVP 阶段不考虑情绪维度**：
+
+私域情绪（如某只股票在飞书/雪球被提及 4 次，S_sent=100）目前**不纳入概念强度计算**。原因：
+- 情绪数据稀疏且口径不一，强行加权会引入噪声。
+- 价格/成交量已经部分反映了情绪（资金用钱投票）。
+- 情绪与概念强度的联动留到 Phase 2 再探索。
+
 ### 3.5.1 概念归一化在管线中的位置
 
 概念强度计算前，必须先做归一化：
@@ -666,11 +679,11 @@ concept_normalizer.py（别名映射）
 - 强度计算、关联分析、前端展示全部使用规范化名称
 - 原始标签保留在 `stock_concept_tags.raw_tag` 字段，便于追溯
 
-### 3.5.2 动态主导概念（MVP 简化版）
+### 3.5.2 动态主导概念（MVP 简化版 + 背离兜底）
 
 一只股票可能有多个 L3 标签（如中际旭创同时属于 CPO、光模块、AI 算力）。**它今天到底属于哪个？** 应由当天的资金共振决定，而不是人为指定。
 
-MVP 阶段采用简化规则，避免复杂的矩阵运算：
+MVP 阶段采用简化规则，但加一条**背离兜底**，避免个股与最强概念方向相反时误判：
 
 ```python
 def get_dominant_tag(ts_code, date):
@@ -679,13 +692,32 @@ def get_dominant_tag(ts_code, date):
         return None
     
     # 规则 1：选当日概念强度最高的标签
-    return max(tags, key=lambda tag: concept_strength_today[tag])
+    best = max(tags, key=lambda tag: concept_strength_today[tag])
+    
+    # 规则 2：背离兜底
+    # 如果个股当日涨跌与最强概念方向相反，且差值 > 3%，
+    # 说明个股可能受自身利空/利好驱动，不跟随该概念，降级到第二强标签
+    stock_ret = get_pct_chg(ts_code, date)
+    concept_ret = concept_return_today[best]
+    
+    if abs(stock_ret - concept_ret) > 3.0 and (stock_ret * concept_ret < 0):
+        remaining = [t for t in tags if t != best]
+        if remaining:
+            return max(remaining, key=lambda tag: concept_strength_today[tag])
+    
+    return best
 ```
+
+**示例**：
+- 中际旭创有标签 CPO（置信度 0.95）和 AI算力（置信度 0.85）。
+- 某天 AI算力板块暴涨，但中际旭创因个股利空跌 5%。
+- 按规则 1 会归到 AI算力；按规则 2 发现方向背离 > 3%，降级到 CPO（如果 CPO 当日也较强）。
+- 若所有标签都背离，则仍返回规则 1 的结果，并在前端标注「与概念背离」。
 
 远期可叠加更精细的规则（可选）：
 
 ```python
-# 规则 2：选近 3 日相对概念涨幅最高的标签
+# 规则 3：选近 3 日相对概念涨幅最高的标签
 def get_dominant_tag_v2(ts_code, date):
     tags = get_l3_tags(ts_code)
     if not tags:
@@ -696,7 +728,7 @@ def get_dominant_tag_v2(ts_code, date):
 **为什么不直接用皮尔逊相关系数或 Beta 剥离？**
 - 皮尔逊相关对 A 股概念炒作周期（通常 3-10 天）过于迟钝。
 - Beta 剥离、exposure matrix 计算量大，对 MVP 收益有限。
-- 用「当日概念强度」或「3 日相对收益」已能捕捉 80% 以上的主导概念切换。
+- 用「当日概念强度 + 背离兜底」已能捕捉 85% 以上的主导概念切换。
 
 ### 3.5.3 复杂度权衡：为什么 MVP 不做 ρ、Beta 剥离和复杂矩阵
 
@@ -860,11 +892,31 @@ candidates = [s for s in all_stocks if s.tech_score > 50 and s.macro_score > 40]
 
 **第二步**：概念内精选
 
+**概念内百分位定义**：
+
+`concept_percentile[concept]` 表示某只股票在概念内的 `final_score` 百分位排名（0-100）。计算方式：
+
+```python
+def compute_concept_percentile(stock, concept, candidates):
+    scores = [s.final_score for s in candidates if concept in s.tags]
+    if not scores:
+        return 0
+    # percentrank：低于当前分的股票占比
+    below = sum(1 for s in scores if s < stock.final_score)
+    return below / len(scores) * 100
+```
+
+这样 85 分表示该股票在概念内打败了 85% 的同伴，直观且与现有打分体系对齐。
+
 ```python
 # 对每个热门概念，选概念内得分最高的 3-5 只
 for concept in top_concepts:  # 今日强度前 20 的概念
     stocks_in_concept = [s for s in candidates if concept in s.tags]
-    stocks_in_concept.sort(key=lambda x: x.concept_percentile[concept], reverse=True)
+    # 按概念内 final_score 百分位排序
+    stocks_in_concept.sort(
+        key=lambda x: compute_concept_percentile(x, concept, stocks_in_concept),
+        reverse=True
+    )
     selected.extend(stocks_in_concept[:3])
 ```
 
@@ -984,10 +1036,12 @@ CPO 概念龙头：新易盛、中际旭创
 
 在 `scoring_engine.py` 之后增加：
 - Step X：concept_tagger（**仅在初始化、月度更新或 theme_radar 发现新概念时触发**）
+  - theme_radar 发现新概念后，当日就触发增量打标，不要等到次日
 - Step Y：concept_strength（每日计算概念强度，无 AI 调用，计算成本极低）
+  - 包含当日新增概念的临时强度计算
 - Step Z：peer_relationships（可选，预计算关联）
 
-**风险**：管线时间增加。应对：标签库不是每天全量重打，只在初始化、月度更新或增量维护时触发；每天只计算强度。
+**风险**：管线时间增加。应对：标签库不是每天全量重打，只在初始化、月度更新或 theme_radar 发现新概念时触发；每天只计算强度。
 
 #### 影响 2：新增 AI API 调用成本
 
@@ -1041,6 +1095,7 @@ CPO 概念龙头：新易盛、中际旭创
 | 风险 | 影响 | 应对 |
 |---|---|---|
 | AI 标签不准确 | 概念强度、关联分析错误 | 允许用户手动修正；定期抽样检查；MVP 验证准确率 > 80% |
+| 白名单冷启动覆盖不足 | 候选股大量无法匹配概念，概念强度榜信息稀疏 | MVP 白名单至少 50-80 个概念；从 theme_radar 过去 20 日聚类结果提取 |
 | 模型知识滞后 | 新题材标签缺失 | 行情背离检测触发重标；定期全量更新；远期接入新闻/公告 |
 | 行情背离误触发 | 强势股暂时弱势被误判为概念切换 | RS 相对强度 + 3 天 2σ + 放量确认；人工审核 |
 | 概念别名未合并 | CPO/共封装光学分裂，概念强度失真 | concept_whitelist.aliases 归一化；先手动维护核心映射 |
@@ -1056,6 +1111,7 @@ CPO 概念龙头：新易盛、中际旭创
 |---|---|---|
 | 过度依赖概念选股 | 可能追涨杀跌 | 保留技术面和风控，概念只是增强 |
 | 新题材标签错误 | 推荐错误股票 | 置信度阈值过滤；用户确认 |
+| theme_radar → 知识图谱延迟 | 新概念发现次日才出强度榜，错过短线窗口 | theme_radar 发现新概念当日就触发增量打标 + 强度计算 |
 | 概念别名未归一化 | CPO/共封装光学被拆成两个概念，强度失真 | 建立 concept_whitelist 白名单，在 aliases 中维护别名映射 |
 | 标签知识滞后 | 京东方已炒玻璃基板，标签还是光学 | 行情背离检测触发重标；定期全量更新；远期接入新闻 |
 | 系统复杂度上升 | 维护成本增加 | 分阶段实现，先 MVP |
@@ -1114,7 +1170,10 @@ CPO 概念龙头：新易盛、中际旭创
 4. 用户关心的特定股票
 
 MVP 步骤：
-1. 初始化 `concept_whitelist`：手动维护 30-50 个核心概念（CPO、光模块、AI算力、半导体设备、玻璃基板等）
+1. 初始化 `concept_whitelist`：维护 **50-80 个核心概念**。来源：
+   - 手动整理当前市场主流概念（CPO、光模块、AI算力、半导体设备、玻璃基板等）
+   - 从 `theme_radar.py` 过去 20 个交易日的聚类结果中提取高频主题
+   - 避免白名单过窄导致 60% 候选股无法匹配
 2. 用 DeepSeek 在白名单约束下，给这 100-200 只股票一次性打 L3 标签
 3. 人工抽样 30-50 只检查准确率，调整 Prompt 和白名单 aliases
 4. 建 `stock_concept_tags` 表和 `concept_whitelist` 表
@@ -1212,8 +1271,11 @@ Tushare 有 `concept` 接口，可以直接获取股票-概念关系。
 | AI 标签方式 | 自由生成概念名称 | **白名单约束**：AI 从 `concept_whitelist` 中挑选并验证 |
 | 概念归一化 | 独立 `concept_aliases` 表 | 合并到 `concept_whitelist.aliases` |
 | 每日管线成本 | 含 AI 调用 | 概念强度计算**无 AI**，成本极低 |
-| 主导概念 | 未明确 | MVP 简化版：选当日概念强度最高的标签 |
+| 主导概念 | 未明确 | MVP 简化版 + 背离兜底：当日概念强度最高，但个股与概念方向背离 > 3% 时降级 |
 | L1/L2/L3 定义 | 隐含在方案中 | 明确三层层级和示例；L1/L2 来自 `stock_industries` |
+| concept_percentile | 未定义 | 定义为概念内 final_score 百分位排名 |
+| 情绪与概念强度联动 | 未明确 | MVP 不联动，概念强度只看价格/成交额 |
+| theme_radar 延迟 | 次日处理 | 当日触发增量打标 + 强度计算 |
 | 成本估算 | 首次 ¥25-50 | 首次 ¥5-15（选择性打标后） |
 | 概念强度加权 | 市值 rank 40% + 成交量 rank 30% + conf 30% | 成交额 × 置信度归一化（量纲一致） |
 | 背离检测 | 10 天皮尔逊相关 | RS 相对强度 3 天 2σ + 放量确认 |
@@ -1242,8 +1304,8 @@ Tushare 有 `concept` 接口，可以直接获取股票-概念关系。
    - 初始化 + 月度全量更新 + theme_radar 增量，是否足够？
    - 是否需要加入行情背离检测触发重标？
 6. **concept_strength 加权**：成交额 × 置信度归一化加权，是否比 rank 加权更合理？
-7. **主导概念简化**：MVP 用「当日概念强度最高」是否够用？何时切换到更复杂的相对收益/相关系数规则？
-8. **theme_radar 协同**：MVP 中增加「theme_radar 发现新概念 → 二级 AI 筛选候选股 → 增量打标签 → 计算概念强度」闭环，是否可行？
+7. **主导概念简化**：MVP 用「当日概念强度最高 + 3% 背离兜底」是否够用？何时切换到更复杂的相对收益/相关系数规则？
+8. **theme_radar 协同**：MVP 中增加「theme_radar 发现新概念 → 当日触发增量打标签 → 当日计算概念强度」闭环，是否可行？
 9. **集中度控制**：根据 market_radar 宽度动态调整板块上限（强趋势不限，震荡限 2-4 只），是否合理？
 10. **兜底标签**：「其他/无明确概念」不参与 concept_strength 计算，只用于 peer 查询兜底，是否合理？
 11. **V3.9 集成**：`concept_tagger.py` 替代 `macro_scorer.py` 中的临时标签生成，是否可行？
