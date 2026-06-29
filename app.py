@@ -85,11 +85,36 @@ async def cors_fallback_middleware(request: Request, call_next):
         response.headers["Access-Control-Allow-Credentials"] = "true"
     return response
 
-# ── 安全: Token & 速率限制 ─────────────────────────────────────────────────
+# ── 安全: Token & 速率限制 & 来源白名单 ────────────────────────────────────
 CHAT_TOKEN = os.getenv("CHAT_TOKEN", "").strip()
 RATE_LIMIT = 10          # 每 IP 每分钟最大请求数
 RATE_WINDOW = 60          # 时间窗口（秒）
 _rate_store: Dict[str, List[float]] = defaultdict(list)
+
+# 允许调用 /api/chat 的前端来源（兜底：防止 token 泄露后被直接 curl）
+_CHAT_ALLOWED_ORIGINS = [
+    "https://fanyucai.top",
+    "https://www.fanyucai.top",
+    "http://localhost:8080",
+    "http://127.0.0.1:8080",
+    "http://localhost:5173",
+]
+
+
+def _is_allowed_chat_origin(request: Request) -> bool:
+    """检查请求是否来自允许的前端来源。"""
+    origin = request.headers.get("origin", "")
+    referer = request.headers.get("referer", "")
+    if origin:
+        return origin in _CHAT_ALLOWED_ORIGINS or bool(
+            re.match(r"https://.*\.fanyucai\.top$", origin)
+        )
+    if referer:
+        for allowed in _CHAT_ALLOWED_ORIGINS:
+            if referer.startswith(allowed):
+                return True
+        return bool(re.match(r"https://.*\.fanyucai\.top/", referer))
+    return False
 
 
 def _clean_rate_store():
@@ -608,6 +633,10 @@ async def chat(request: Request):
             "messages": [...]        # 对话历史 [{role, content}, ...]
         }
     """
+    # ── 来源校验（即使 token 泄露，非授权来源也无法直接调用）──
+    if not _is_allowed_chat_origin(request):
+        return JSONResponse({"error": "非法来源"}, status_code=403)
+
     # ── Token 校验（支持 Header 或 Body 传 token）──
     if CHAT_TOKEN:
         client_token = request.headers.get("X-Chat-Token", "")

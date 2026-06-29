@@ -25,13 +25,21 @@ DOMAIN="chat.fanyucai.top"
 CADDYFILE="/etc/caddy/Caddyfile"
 
 # DeepSeek API Key — 从你本地 config/.env 复制
-# CHAT Token — 和前端里的一致
+# CHAT Token — 不再硬编码在前端，需自行设置一个复杂随机字符串
 if [ -z "$DEEPSEEK_API_KEY" ]; then
     log "请在下方输入你的 DeepSeek API Key（从本地 config/.env 复制）："
     read -r DEEPSEEK_API_KEY
 fi
 
-CHAT_TOKEN="${CHAT_TOKEN:-ar_84eb01ae}"
+if [ -z "$CHAT_TOKEN" ]; then
+    log "请在下方输入 AI 对话 Token（建议 32 位以上随机字符串，不再使用默认值）："
+    read -r CHAT_TOKEN
+fi
+
+if [ -z "$CHAT_TOKEN" ]; then
+    error "CHAT_TOKEN 不能为空，已中止部署。"
+    exit 1
+fi
 
 log "安装系统依赖..."
 apt-get update -qq

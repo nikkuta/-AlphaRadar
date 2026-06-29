@@ -2683,7 +2683,27 @@ const _isLocal = window.location.hostname === 'localhost' || window.location.hos
 const CHAT_API = _isLocal
     ? 'http://localhost:8000/api/chat'
     : '/api/chat';
-const CHAT_TOKEN = 'ar_84eb01ae';
+// 对话 Token 不再硬编码在源码中；首次使用时由用户输入并缓存在 localStorage。
+// 线上部署时，请在后端环境变量 CHAT_TOKEN 中设置一个复杂随机字符串。
+function getChatToken() {
+    let token = '';
+    try { token = localStorage.getItem('alpharadar_chat_token') || ''; } catch(e) {}
+    return token;
+}
+
+function setChatToken(token) {
+    try {
+        if (token) localStorage.setItem('alpharadar_chat_token', token.trim());
+        else localStorage.removeItem('alpharadar_chat_token');
+    } catch(e) {}
+}
+
+function promptChatToken() {
+    const token = prompt('请输入 AI 对话 Token（仅首次需要，后续自动记住）：');
+    if (token) setChatToken(token);
+    return getChatToken();
+}
+
 let _chatFallbackMode = false; // 降级模式：不发自定义 Header，避免 CORS preflight
 
 let chatState = {
@@ -2781,12 +2801,23 @@ async function sendModalChatMessage() {
     chatState.isStreaming = true;
     document.getElementById('modalChatSendBtn').disabled = true;
 
+    // 确保已输入对话 Token（仅首次需要）
+    if (!getChatToken()) {
+        const token = promptChatToken();
+        if (!token) {
+            chatState.isStreaming = false;
+            document.getElementById('modalChatSendBtn').disabled = false;
+            renderChatMsg('error', '未输入对话 Token，无法使用 AI 对话');
+            return;
+        }
+    }
+
     // 构造请求体（包含 token 用于降级模式）
     const reqBody = {
         signal_data: chatState.signalData,
         messages: chatState.messages.filter(m => m.role !== 'error' && !m.streaming)
             .map(m => ({ role: m.role, content: m.content })),
-        chat_token: CHAT_TOKEN,
+        chat_token: getChatToken(),
     };
 
     // 发送请求函数（支持正常模式和降级模式）
@@ -2794,7 +2825,9 @@ async function sendModalChatMessage() {
         const headers = {};
         if (mode === 'normal') {
             headers['Content-Type'] = 'application/json';
-            headers['X-Chat-Token'] = CHAT_TOKEN;
+            const chatToken = getChatToken() || promptChatToken();
+            if (!chatToken) throw new Error('未输入对话 Token');
+            headers['X-Chat-Token'] = chatToken;
         } else if (mode === 'no-header') {
             // 降级 1：不发自定义 Header，但仍发 application/json
             headers['Content-Type'] = 'application/json';
