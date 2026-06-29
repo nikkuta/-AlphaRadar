@@ -84,6 +84,26 @@
         .modal-overlay { position: fixed; inset: 0; z-index: 100; background: #0f172a;
             overflow-y: auto; }
         .modal-overlay.hidden { display: none; }
+        /* Token 输入弹窗（居中卡片，移动端友好） */
+        .token-dialog-overlay { position: fixed; inset: 0; z-index: 200; background: rgba(15, 23, 42, 0.85);
+            backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center;
+            padding: 16px; }
+        .token-dialog-overlay.hidden { display: none; }
+        .token-dialog { width: 100%; max-width: 400px; background: #1e293b; border: 1px solid rgba(148, 163, 184, 0.2);
+            border-radius: 16px; padding: 24px; box-shadow: 0 20px 50px rgba(0,0,0,0.4); }
+        .token-dialog h3 { margin: 0 0 8px 0; font-size: 18px; font-weight: 600; color: #f1f5f9; }
+        .token-dialog p { margin: 0 0 16px 0; font-size: 13px; line-height: 1.6; color: #94a3b8; }
+        .token-dialog input { width: 100%; box-sizing: border-box; background: #0f172a; border: 1px solid rgba(148, 163, 184, 0.25);
+            border-radius: 10px; padding: 12px 14px; color: #f8fafc; font-size: 14px; outline: none;
+            margin-bottom: 16px; }
+        .token-dialog input:focus { border-color: #38bdf8; box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.15); }
+        .token-dialog .token-actions { display: flex; gap: 10px; }
+        .token-dialog .token-actions button { flex: 1; padding: 11px 0; border-radius: 10px; font-size: 14px;
+            font-weight: 500; cursor: pointer; transition: all 0.15s; border: none; }
+        .token-dialog .token-actions .btn-primary { background: #0ea5e9; color: #fff; }
+        .token-dialog .token-actions .btn-primary:hover { background: #0284c7; }
+        .token-dialog .token-actions .btn-secondary { background: rgba(148, 163, 184, 0.15); color: #cbd5e1; }
+        .token-dialog .token-actions .btn-secondary:hover { background: rgba(148, 163, 184, 0.25); }
         body.kline-open .bottom-nav { display: none; }
         body.kline-open .tab-panel { display: none !important; }
         .modal-panel { width: 100%; min-height: 100vh; }
@@ -533,6 +553,19 @@
                     </div>
                 </div>
             </div>
+        </div>
+    </div>
+</div>
+
+<!-- AI 对话 Token 输入弹窗 -->
+<div id="chatTokenDialog" class="token-dialog-overlay hidden" onclick="if(event.target === this) closeChatTokenDialog(false)">
+    <div class="token-dialog" role="dialog" aria-modal="true" aria-labelledby="chatTokenTitle" onclick="event.stopPropagation()">
+        <h3 id="chatTokenTitle">请输入 AI 对话 Token</h3>
+        <p>首次使用 AI 对话需要输入 Token，后续将自动记住。Token 由后端 <code>CHAT_TOKEN</code> 环境变量提供。</p>
+        <input id="chatTokenInput" type="text" placeholder="粘贴或输入 Token" autocomplete="off" onkeydown="handleChatTokenKeydown(event)">
+        <div class="token-actions">
+            <button class="btn-secondary" onclick="closeChatTokenDialog(false)">取消</button>
+            <button class="btn-primary" onclick="closeChatTokenDialog(true)">确认</button>
         </div>
     </div>
 </div>
@@ -2698,10 +2731,48 @@ function setChatToken(token) {
     } catch(e) {}
 }
 
-function promptChatToken() {
-    const token = prompt('请输入 AI 对话 Token（仅首次需要，后续自动记住）：');
-    if (token) setChatToken(token);
-    return getChatToken();
+// Token 弹窗 Promise 控制器
+let _chatTokenResolver = null;
+
+function openChatTokenDialog() {
+    const dialog = document.getElementById('chatTokenDialog');
+    const input = document.getElementById('chatTokenInput');
+    if (!dialog || !input) return Promise.resolve('');
+
+    dialog.classList.remove('hidden');
+    input.value = '';
+    // 移动端键盘弹出后聚焦，延迟确保渲染完成
+    setTimeout(() => { input.focus(); }, 100);
+
+    return new Promise((resolve) => {
+        _chatTokenResolver = resolve;
+    });
+}
+
+function closeChatTokenDialog(confirm) {
+    const dialog = document.getElementById('chatTokenDialog');
+    const input = document.getElementById('chatTokenInput');
+    if (dialog) dialog.classList.add('hidden');
+
+    if (_chatTokenResolver) {
+        const token = confirm && input ? input.value.trim() : '';
+        if (token) setChatToken(token);
+        _chatTokenResolver(token);
+        _chatTokenResolver = null;
+    }
+}
+
+function handleChatTokenKeydown(e) {
+    if (e.key === 'Enter') {
+        e.preventDefault();
+        closeChatTokenDialog(true);
+    } else if (e.key === 'Escape') {
+        closeChatTokenDialog(false);
+    }
+}
+
+async function promptChatToken() {
+    return await openChatTokenDialog();
 }
 
 let _chatFallbackMode = false; // 降级模式：不发自定义 Header，避免 CORS preflight
@@ -2803,7 +2874,7 @@ async function sendModalChatMessage() {
 
     // 确保已输入对话 Token（仅首次需要）
     if (!getChatToken()) {
-        const token = promptChatToken();
+        const token = await promptChatToken();
         if (!token) {
             chatState.isStreaming = false;
             document.getElementById('modalChatSendBtn').disabled = false;
@@ -2825,7 +2896,7 @@ async function sendModalChatMessage() {
         const headers = {};
         if (mode === 'normal') {
             headers['Content-Type'] = 'application/json';
-            const chatToken = getChatToken() || promptChatToken();
+            const chatToken = getChatToken() || await promptChatToken();
             if (!chatToken) throw new Error('未输入对话 Token');
             headers['X-Chat-Token'] = chatToken;
         } else if (mode === 'no-header') {
