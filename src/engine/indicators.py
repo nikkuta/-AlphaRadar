@@ -270,6 +270,6 @@ if __name__ == "__main__":
         valid_rs = rs_result["rs"].dropna().astype(float)
         assert len(valid_rs) == 6, f"期望 6 个有效 RS 值，实际 {len(valid_rs)}"
         assert all(abs(v) < 0.01 for v in valid_rs), f"恒定比例下 RS 应≈0，实际 {valid_rs.tolist()}"
-        print("✅ RS 公式圣域自检通过")
+        print("[OK] RS 公式圣域自检通过")
 
     _sacred_check_rs_formula()

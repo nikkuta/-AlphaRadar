@@ -13,8 +13,8 @@ CYAN='\033[0;36m'
 NC='\033[0m'
 
 log()  { echo -e "${CYAN}[ECS]${NC} $1"; }
-ok()   { echo -e "${GREEN}[ ✓ ]${NC} $1"; }
-err()  { echo -e "${RED}[ ✗ ]${NC} $1"; exit 1; }
+ok()   { echo -e "${GREEN}[OK]${NC} $1"; }
+err()  { echo -e "${RED}[FAIL]${NC} $1"; exit 1; }
 
 # ── 检查 ──────────────────────────────────────────────────────────────────
 if [ "$EUID" -ne 0 ]; then err "请用 root 执行: sudo ./deploy_ecs.sh"; fi
@@ -171,7 +171,7 @@ sleep 1
 if curl -sf http://127.0.0.1:8000/api/health > /dev/null 2>&1; then
     ok "本地健康检查通过 (127.0.0.1:8000/api/health)"
 else
-    echo -e "${RED}[ ✗ ]${NC} 本地健康检查失败，检查: journalctl -u alpharadar-chat -n 20"
+    echo -e "${RED}[FAIL]${NC} 本地健康检查失败，检查: journalctl -u alpharadar-chat -n 20"
 fi
 
 echo ""
@@ -184,7 +184,7 @@ echo "  1. 在 fanyucai.top 的 DNS 添加 A 记录:"
 echo "     chat.fanyucai.top → $(curl -s ifconfig.me)"
 echo "  2. 等待 DNS 生效（1-10 分钟）"
 echo "  3. 访问 https://fanyucai.top 打开 K 线 Modal"
-echo "  4. 切换到「💬 对话」Tab 开始对话"
+echo "  4. 切换到「对话」Tab 开始对话"
 echo ""
 echo "服务管理:"
 echo "  重启对话: sudo systemctl restart alpharadar-chat"

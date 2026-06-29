@@ -26,7 +26,7 @@ from pathlib import Path
 try:
     from dotenv import load_dotenv, set_key
 except ImportError:
-    print("❌ 请先安装 python-dotenv: pip install python-dotenv")
+    print("[FAIL] 请先安装 python-dotenv: pip install python-dotenv")
     sys.exit(1)
 
 # ---------------------------------------------------------------------------
@@ -108,7 +108,7 @@ def _save_tokens_to_env(access_token: str, refresh_token: str):
     # 使用 dotenv 的 set_key 安全写入
     set_key(str(ENV_PATH), "FEISHU_USER_ACCESS_TOKEN", access_token)
     set_key(str(ENV_PATH), "FEISHU_REFRESH_TOKEN", refresh_token)
-    print(f"\n✅ Token 已写入 {ENV_PATH}")
+    print(f"\n[OK] Token 已写入 {ENV_PATH}")
 
 
 def _update_target_chat_id():
@@ -124,9 +124,9 @@ def _update_target_chat_id():
     new_id = input(f"  Chat ID [{current}]: ").strip()
     if new_id and new_id.startswith("oc_"):
         set_key(str(ENV_PATH), "TARGET_CHAT_ID", new_id)
-        print(f"  ✅ TARGET_CHAT_ID 已更新为: {new_id}")
+        print(f"  [OK] TARGET_CHAT_ID 已更新为: {new_id}")
     elif new_id:
-        print(f"  ⚠️  格式不对，需要以 oc_ 开头，已跳过")
+        print(f"  [WARN]  格式不对，需要以 oc_ 开头，已跳过")
     else:
         print(f"  ℹ️  保持当前值: {current}")
 
@@ -136,7 +136,7 @@ def _update_target_chat_id():
 # ---------------------------------------------------------------------------
 def main():
     if not APP_ID or not APP_SECRET:
-        print("❌ 请先在 .env 中配置 FEISHU_APP_ID 和 FEISHU_APP_SECRET")
+        print("[FAIL] 请先在 .env 中配置 FEISHU_APP_ID 和 FEISHU_APP_SECRET")
         sys.exit(1)
 
     print("=" * 60)
@@ -154,11 +154,11 @@ def main():
             access = inner.get("access_token", "")
             refresh = inner.get("refresh_token", existing_refresh)
             _save_tokens_to_env(access, refresh)
-            print(f"  ✅ Token 刷新成功！有效期 {inner.get('expires_in', '?')}s")
+            print(f"  [OK] Token 刷新成功！有效期 {inner.get('expires_in', '?')}s")
             print(f"\n  现在可以运行 python main.py 拉取小作文了。")
             return
         else:
-            print(f"  ⚠️  刷新失败: {result.get('msg', '未知错误')}")
+            print(f"  [WARN]  刷新失败: {result.get('msg', '未知错误')}")
             print(f"  将重新发起授权流程...\n")
 
     # 构造授权链接
@@ -183,7 +183,7 @@ def main():
 
     code = input("\n  请粘贴授权码 (code): ").strip()
     if not code:
-        print("  ❌ 未输入授权码，退出。")
+        print("  [FAIL] 未输入授权码，退出。")
         sys.exit(1)
 
     # 交换 token
@@ -191,7 +191,7 @@ def main():
     result = _exchange_token(code)
 
     if result.get("code") != 0:
-        print(f"  ❌ 换取 Token 失败: {result.get('msg', '未知错误')}")
+        print(f"  [FAIL] 换取 Token 失败: {result.get('msg', '未知错误')}")
         print(f"  完整响应: {json.dumps(result, ensure_ascii=False, indent=2)}")
         sys.exit(1)
 
@@ -202,7 +202,7 @@ def main():
     expires_in = inner.get("expires_in", "?")
     refresh_expires = inner.get("refresh_token_expires_in", "?")
 
-    print(f"\n  ✅ 授权成功！")
+    print(f"\n  [OK] 授权成功！")
     print(f"     access_token 有效期:  {expires_in}s")
     print(f"     refresh_token 有效期: {refresh_expires}s（约 {int(refresh_expires) // 86400 if isinstance(refresh_expires, int) else '?'} 天）")
 
@@ -213,7 +213,7 @@ def main():
     _update_target_chat_id()
 
     print(f"\n{'=' * 60}")
-    print(f"  🎉 全部完成！现在可以运行 python main.py 拉取小作文了。")
+    print(f"  [DONE] 全部完成！现在可以运行 python main.py 拉取小作文了。")
     print(f"  refresh_token 有效期内无需再次授权，脚本会自动刷新。")
     print(f"{'=' * 60}\n")
 

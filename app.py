@@ -193,22 +193,22 @@ def translate_chase_risk(
     来源: scoring_engine.py L420-433
     """
     if is_limit_up:
-        return (f"🔴 涨停封板({limit_pct}%涨跌幅) — "
+        return (f"[RED] 涨停封板({limit_pct}%涨跌幅) — "
                 f"今日无法买入，只能等次日。若明日高开>3%则放弃，等回踩MA5/MA10再考虑")
     elif pct_chg >= near_limit_pct:
-        return (f"🔴 接近涨停（距{limit_pct}%涨停线仅差{limit_pct - pct_chg:.1f}%）— "
+        return (f"[RED] 接近涨停（距{limit_pct}%涨停线仅差{limit_pct - pct_chg:.1f}%）— "
                 f"今日无法买入，只能等次日。若明日高开>3%则放弃")
     elif dist_ma10 > 12:
-        return (f"🔴 严重乖离MA10（{dist_ma10:+.1f}%）— "
+        return (f"[RED] 严重乖离MA10（{dist_ma10:+.1f}%）— "
                 f"短期涨幅过大，追高风险极高。强烈建议等回踩MA10({ma10:.2f})附近再介入")
     elif dist_ma10 > 7:
-        return (f"🟡 偏离MA10较多（{dist_ma10:+.1f}%）— "
+        return (f"[YELLOW] 偏离MA10较多（{dist_ma10:+.1f}%）— "
                 f"有一定追高风险，建议分批建仓或等回踩MA5({ma5:.2f})")
     elif dist_ma10 > 3:
-        return (f"🟢 偏离MA10适中（{dist_ma10:+.1f}%）— "
+        return (f"[GREEN] 偏离MA10适中（{dist_ma10:+.1f}%）— "
                 f"价格仍在合理区间，可直接参考当前价入场")
     else:
-        return (f"🟢 贴近MA10（{dist_ma10:+.1f}%）— "
+        return (f"[GREEN] 贴近MA10（{dist_ma10:+.1f}%）— "
                 f"价格有安全边际，回踩不破MA10是理想买点")
 
 
@@ -222,37 +222,37 @@ def build_market_narrative(
     """
     if climate == "green":
         if action == "高潮警报":
-            narrative = (f"🟢 多头·{momentum} → {action}。"
+            narrative = (f"[GREEN] 多头·{momentum} → {action}。"
                          f"大盘结构健康但宽度已达高潮，已有仓位需追踪止盈，不开新仓。仓位上限 0%。")
         elif action == "重拳出击":
-            narrative = (f"🟢 多头·{momentum} → {action}。"
+            narrative = (f"[GREEN] 多头·{momentum} → {action}。"
                          f"大盘 MA60/MA20 多头排列 + 新高数共振向上，安全做多环境。仓位可积极，上限 100%。")
         elif action == "防守主线":
-            narrative = (f"🟢 多头·{momentum} → {action}。"
+            narrative = (f"[GREEN] 多头·{momentum} → {action}。"
                          f"大盘结构仍在但动量衰减，只做主线方向，仓位减半，上限 50%。")
         elif action == "持守观望":
-            narrative = (f"🟢 多头·{momentum} → {action}。"
+            narrative = (f"[GREEN] 多头·{momentum} → {action}。"
                          f"大盘结构尚好但核心动量已跌破均线，趋势存疑，轻仓跟踪观察。仓位上限 30%。")
         else:
-            narrative = f"🟢 大盘多头趋势（{traffic_score}分）— 环境有利，可积极但仍需严格止损。"
+            narrative = f"[GREEN] 大盘多头趋势（{traffic_score}分）— 环境有利，可积极但仍需严格止损。"
     elif climate == "yellow":
         if action == "放量加仓":
-            narrative = (f"🟡 震荡·{momentum} → {action}。"
+            narrative = (f"[YELLOW] 震荡·{momentum} → {action}。"
                          f"大盘方向未定但新高持续扩散且成交放量，量价共振确认，"
                          f"可加码至 75% 仓位博弈主线。止损严格执行。")
         elif action == "控仓游击":
-            narrative = (f"🟡 震荡·{momentum} → {action}。"
+            narrative = (f"[YELLOW] 震荡·{momentum} → {action}。"
                          f"大盘偏弱但局部主线坚挺，缩到主线方向打游击，严格止损。仓位上限 50%。")
         elif action == "冰点试错":
-            narrative = (f"🟡 震荡·{momentum} → {action}。"
+            narrative = (f"[YELLOW] 震荡·{momentum} → {action}。"
                          f"市场宽度冰点，只允许 3 成仓博弈极品 VCP 结构。仓位上限 30%。")
         elif action == "全面防守":
-            narrative = (f"🟡 震荡·{momentum} → {action}。"
+            narrative = (f"[YELLOW] 震荡·{momentum} → {action}。"
                          f"大盘方向不明且宽度持续收缩，最多 3 成仓，防守为主。仓位上限 30%。")
         else:
-            narrative = f"🟡 大盘震荡趋势（{traffic_score}分）— 方向不明，收着打。"
+            narrative = f"[YELLOW] 大盘震荡趋势（{traffic_score}分）— 方向不明，收着打。"
     elif climate == "red":
-        narrative = (f"🔴 空头·绝对空头 → 关停交易。"
+        narrative = (f"[RED] 空头·绝对空头 → 关停交易。"
                      f"MA20+MA60 全面压制，市场极度危险，不开任何新仓，建议离场观望。仓位上限 0%。")
     else:
         narrative = f"大盘状态未知（{traffic_score}分），偏保守对待。"
@@ -270,7 +270,7 @@ def build_limit_warning(ts_code: str, is_limit_up: bool, pct_chg: float) -> str:
     is_20cm = ts_code.startswith(("30", "68"))
     limit_pct = 20 if is_20cm else 10
     if is_20cm and not is_limit_up and pct_chg >= 5:
-        return (f"\n⚠️ 重要：该股为{limit_pct}%涨跌幅限制，"
+        return (f"\n[WARN] 重要：该股为{limit_pct}%涨跌幅限制，"
                 f"今日涨幅{pct_chg:.1f}%仅为大阳线，绝非涨停板。"
                 f"禁止使用'涨停''封板''打板'等词汇。\n")
     return ""

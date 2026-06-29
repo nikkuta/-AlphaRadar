@@ -46,7 +46,7 @@ def get_stock_basic() -> pd.DataFrame:
       3. 下载成功后立即写入 cache/stocks.csv，供后续复用。
       4. 若 API 调用失败（限流/网络异常），打印错误并返回空 DataFrame。
 
-    ⚠️  Tushare 免费账户限流：每分钟 1 次、每小时 200 次。
+    [WARN]  Tushare 免费账户限流：每分钟 1 次、每小时 200 次。
          本缓存机制确保同一日内只触发 1 次真实请求。
     """
     cache_file = CACHE_DIR / "stocks.csv"

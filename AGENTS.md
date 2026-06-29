@@ -218,6 +218,15 @@ python tests/smoke_test.py --quick
 # V3 打分引擎集成测试（使用 mock 数据）
 python tests/test_v3_engine.py
 
+# Tracker 单元测试
+python tests/test_tracker_engine.py
+
+# 主线雷达单元测试
+python tests/test_theme_radar.py
+
+# 源码 emoji 回归测试
+python tests/test_no_emoji.py
+
 # 管线前置校验
 python scripts/preflight.py 20260624
 python scripts/preflight.py --quick
@@ -271,6 +280,7 @@ from core import db
 - 修改 `scoring_json` 结构时，必须同步前端。
 - 新增 SACRED 断言后，必须同步补充 `tests/smoke_test.py`。
 - 使用精确替换（StrReplaceFile）修改代码，禁止重写整个文件。
+- **运行时源码禁止 emoji/图标符号**：`.py` / `.sh` / `.bat` / `.ps1` 中的输出与注释应使用 ASCII 标记（如 `[OK]` `[WARN]` `[FAIL]`），避免 Windows GBK 终端编码报错；回归测试见 `tests/test_no_emoji.py`。
 
 ### 5.4 真相源
 
@@ -309,6 +319,18 @@ from core import db
 ### 6.3 集成测试 `tests/test_v3_engine.py`
 
 使用 mock/空库测试 V3 打分引擎：技术面区间、情绪空缓存降级、宏观空表兜底、融合 JSON 结构、管线可导入性。
+
+### 6.4 Tracker 测试 `tests/test_tracker_engine.py`
+
+覆盖 T+10 追踪器幂等保护、`--force` 覆盖、BOUNCE 端到端链路、提交后 `tracker_alert_log` 一致性校验。
+
+### 6.5 主线雷达测试 `tests/test_theme_radar.py`
+
+覆盖 AI 聚类结果严格限定在 TOP100、非 TOP100 股票剔除、三级价格回退（labeled → snapshot → daily_indicators）、prompt 约束文案。
+
+### 6.6 源码编码回归测试 `tests/test_no_emoji.py`
+
+扫描 `.py` / `.sh` / `.bat` / `.ps1` 运行时源码文件，禁止 emoji/图标符号，防止 Windows GBK 终端输出异常。
 
 ---
 

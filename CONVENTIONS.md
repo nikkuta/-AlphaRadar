@@ -45,12 +45,16 @@
 - PowerShell: 用 ; 不用 &&
 - DeepSeek API: 必须 thinking: disabled
 - Supabase URL: 不能带 /rest/v1/ 后缀
+- **Windows 终端默认 GBK 编码**：`.py` / `.sh` / `.bat` / `.ps1` 中的输出、注释、提示文案禁止使用 emoji / 彩色图标符号（如 🔴🟢🟡✅❌⚠️★✓✗🎉💬 等），统一使用 ASCII 标记（如 `[OK]` `[WARN]` `[FAIL]` `[RED]` `[GREEN]` `[YELLOW]` `[*]` `[BLOCK]`）。回归测试：`python tests/test_no_emoji.py`。
 
 ## 5. Harness 工具链（AI 编码安全网）
 项目已构建多层防御机制，确保 AI 编码不越界、文档与代码一致性：
 
 ### 5.1 冒烟测试 — `tests/smoke_test.py`
 30 秒验证所有 SACRED 不变量，无需 DB、无需网络。
+
+### 5.1-A 编码回归测试 — `tests/test_no_emoji.py`
+扫描运行时源码（`.py` / `.sh` / `.bat` / `.ps1`），禁止 emoji / 图标符号，防止 Windows GBK 终端输出乱码或抛 `UnicodeEncodeError`。
 ```powershell
 python tests/smoke_test.py          # 完整模式（9 项测试类）
 python tests/smoke_test.py --quick  # 快速模式（5 项核心）

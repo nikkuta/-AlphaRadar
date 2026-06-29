@@ -37,7 +37,7 @@ while True:
     time.sleep(0.1)
 
 conn.commit()
-print(f"  ✅ daily_indicators: {total:,} rows")
+print(f"  [OK] daily_indicators: {total:,} rows")
 
 # ── Step 2: 恢复 rs_daily ──
 print("[RECOVER] 从 Supabase 拉取 rs_daily...")
@@ -63,5 +63,5 @@ while True:
 
 conn.commit()
 conn.close()
-print(f"  ✅ rs_daily: {total2:,} rows")
+print(f"  [OK] rs_daily: {total2:,} rows")
 print(f"\n[DONE] 恢复完成: daily_indicators={total} rs_daily={total2}")

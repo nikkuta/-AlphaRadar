@@ -60,8 +60,8 @@ def get_top100_by_amount(snapshot_file: Path = None, trade_date: str = "") -> pd
     
     标脏降权策略（防止 Tushare 数据延迟导致前端显示过期数据）:
       - data_date == trade_date: 正常参与
-      - data_date == 前1日: ⚠️ 标脏, 成交额 × 0.7 降权（惩罚性）, 不参与 TOP10
-      - data_date ≤ 前2日: 🚫 直接踢出
+      - data_date == 前1日: [WARN] 标脏, 成交额 × 0.7 降权（惩罚性）, 不参与 TOP10
+      - data_date ≤ 前2日: [BLOCK] 直接踢出
     """
     fpath = snapshot_file or SNAPSHOT_FILE
     if not fpath.exists():
@@ -97,14 +97,14 @@ def get_top100_by_amount(snapshot_file: Path = None, trade_date: str = "") -> pd
             if "_drop" in df.columns:
                 drop_n = df["_drop"].sum()
                 if drop_n > 0:
-                    print(f"[THEME] 🚫 {drop_n} 只数据过期≥2天, 直接剔除")
+                    print(f"[THEME] [DROP] {drop_n} 只数据过期≥2天, 直接剔除")
                 df = df[~df["_drop"]]
             if "_penalty" in df.columns:
                 penalty_n = df["_penalty"].sum()
                 if penalty_n > 0:
                     df.loc[df["_penalty"], "amount"] *= 0.7
                     names = df[df["_penalty"]]["name"].tolist()
-                    print(f"[THEME] ⚠️ {penalty_n} 只数据延迟1天, 成交额×0.7: {', '.join(names[:5])}")
+                    print(f"[THEME] [WARN] {penalty_n} 只数据延迟1天, 成交额×0.7: {', '.join(names[:5])}")
 
     # 按成交额降序, 取 TOP 100
     df = df.sort_values("amount", ascending=False).head(100).reset_index(drop=True)
@@ -258,6 +258,153 @@ def _compute_altitude(ts_code: str) -> tuple:
         return "计算异常", 0
 
 
+def _load_daily_indicators_price_map(
+    conn, trade_date: str, codes: list
+) -> dict[str, dict]:
+    """从 daily_indicators 读取最新两交易日 close，计算 pct_chg 与 close。
+
+    用于 AI 聚类中可能混入的非 TOP100 股票做第三级价格回退。
+    返回: {ts_code: {"pct_chg": float, "close": float}, ...}
+    """
+    if not codes:
+        return {}
+
+    placeholders = ",".join("?" * len(codes))
+    rows = conn.execute(
+        f"SELECT date, ts_code, close FROM daily_indicators "
+        f"WHERE ts_code IN ({placeholders}) AND date <= ? "
+        f"ORDER BY ts_code, date DESC",
+        codes + [trade_date],
+    ).fetchall()
+
+    grouped: dict[str, list[tuple[str, float]]] = {}
+    for date, ts_code, close in rows:
+        grouped.setdefault(ts_code, []).append((date, close))
+
+    result = {}
+    for ts_code, items in grouped.items():
+        if not items or items[0][1] is None:
+            continue
+        today_close = float(items[0][1])
+        today_pct = 0.0
+        if len(items) >= 2 and items[1][1] not in (None, 0):
+            prev_close = float(items[1][1])
+            today_pct = (today_close - prev_close) / prev_close * 100
+        result[ts_code] = {
+            "pct_chg": round(today_pct, 2),
+            "close": round(today_close, 2),
+        }
+    return result
+
+
+def _enrich_clusters(
+    conn,
+    trade_date: str,
+    cluster_list: list,
+    labeled: list,
+    snapshot_file: Path = None,
+) -> list:
+    """为 AI 聚类结果补全 pct_chg / close，并剔除无法验证的股票。
+
+    回退优先级:
+      1. labeled TOP100 数据
+      2. snapshot_today.csv（非 stale 行）
+      3. daily_indicators 表（最新两交易日计算涨幅）
+
+    最终仍无价格的 stock 将被从集群中移除并打印警告。
+    """
+    if not cluster_list:
+        return cluster_list
+
+    # 1) TOP100 价格表
+    price_map = {
+        s["ts_code"]: {"pct_chg": s["pct_chg"], "close": s["close"]}
+        for s in labeled
+    }
+    top100_codes = set(price_map.keys())
+
+    # 2) 快照回退表（AI 聚类可能包含不在 TOP100 的关联票）
+    fpath = snapshot_file or SNAPSHOT_FILE
+    snap_map = {}
+    if fpath.exists():
+        _snap = pd.read_csv(fpath, dtype={"ts_code": str})
+        if "is_stale" in _snap.columns:
+            _stale_n = int(_snap["is_stale"].sum())
+            if _stale_n > 0:
+                _snap = _snap[~_snap["is_stale"]]
+                print(f"[THEME] 集群富化: 已过滤 {_stale_n} 只 stale 快照行")
+        snap_map = {
+            r["ts_code"]: {"pct_chg": r["pct_chg"], "close": r["close"]}
+            for _, r in _snap.iterrows()
+        }
+
+    # 3) daily_indicators 回退表：为格式异常导致 labeled/snapshot 未命中的 TOP100 股票兜底
+    needs_daily_lookup = []
+    for c in cluster_list:
+        for s in (c.get("stocks") or []):
+            code = s.get("code", "")
+            if not code:
+                continue
+            candidates = [code, code + ".SZ", code + ".SH", code + ".BJ"]
+            is_top100 = any(c in top100_codes for c in candidates)
+            if not is_top100:
+                continue
+            if any((key in price_map or key in snap_map) for key in candidates):
+                continue
+            needs_daily_lookup.extend(candidates)
+    needs_daily_lookup = list({c for c in needs_daily_lookup if "." in c})
+    daily_map = _load_daily_indicators_price_map(conn, trade_date, needs_daily_lookup)
+
+    def _lookup_price(code: str) -> dict | None:
+        """按优先级查找价格。"""
+        for src in (price_map, snap_map, daily_map):
+            for key in (code, code + ".SZ", code + ".SH", code + ".BJ"):
+                if key in src:
+                    return src[key]
+        return None
+
+    cleaned_clusters = []
+    for c in cluster_list:
+        kept_stocks = []
+        for s in (c.get("stocks") or []):
+            code = s.get("code", "")
+            if not code:
+                continue
+
+            # SACRED: 主线雷达集群只允许 TOP100 股票。
+            # AI 可能基于产业联想引入非 TOP100 关联票，必须在此过滤，防止前端展示无数据来源的股票。
+            candidates = [code, code + ".SZ", code + ".SH", code + ".BJ"]
+            is_top100 = any(c in top100_codes for c in candidates)
+            if not is_top100:
+                name = s.get("name", "?")
+                print(
+                    f"[THEME] [DROP] 集群 '{c.get('cluster_name', '?')}' 中 "
+                    f"{name}({code}) 不在 TOP100，已剔除"
+                )
+                continue
+
+            pm = _lookup_price(code)
+            if pm:
+                s["pct_chg"] = pm["pct_chg"]
+                s["close"] = pm["close"]
+                kept_stocks.append(s)
+            else:
+                name = s.get("name", "?")
+                print(
+                    f"[THEME] [DROP] 集群 '{c.get('cluster_name', '?')}' 中 "
+                    f"{name}({code}) 无法匹配价格数据，已剔除"
+                )
+        if kept_stocks:
+            c["stocks"] = kept_stocks
+            cleaned_clusters.append(c)
+        else:
+            print(
+                f"[THEME] [DROP] 集群 '{c.get('cluster_name', '?')}' 所有股票均无法验证，已清空"
+            )
+
+    return cleaned_clusters
+
+
 def compute_3d_labels(top100: pd.DataFrame, conn) -> list:
     """为 TOP 100 每只股票计算三维标签。
 
@@ -345,6 +492,8 @@ def _build_clustering_prompt(labeled_top100: list) -> str:
 {data_text}
 
 ## 规则一: 聚类定性规则 (判定它是谁)
+
+0. **【数据来源限制 —— 最高优先级】**：你输出的 `clusters[].stocks` 必须严格来自我提供的 TOP 100 列表。`code` 和 `name` 必须与列表完全一致，**严禁引入列表外的股票**。如果某个产业逻辑在 TOP 100 中没有足够标的，请将其归类为【轮动/诱多噪音】或直接在 clusters 中省略，不要编造关联股票。
 
 1. **【今日绝对主线】**：单一细分逻辑下必须扎堆出现 >= 3 只股票，且其中必须包含带有 [常驻中军] 和 [坚实大阳] 标签的标的。缺一不可！
 
@@ -519,28 +668,8 @@ def run_theme_radar(trade_date: str = None, dry_run: bool = False):
                     print(f"[WARNING] AI 返回不规范 cluster_type='{ct}'（集群：{c.get('cluster_name','?')}），降级为'轮动/诱多噪音'")
                     c["cluster_type"] = "轮动/诱多噪音"
 
-            # ── 用 labeled 数据补全每只股票的 pct_chg / close ──
-            price_map = {s["ts_code"]: {"pct_chg": s["pct_chg"], "close": s["close"]} for s in labeled}
-            # 构建快照回退表（AI 聚类可能包含不在 TOP100 的关联票）
-            # ── 过滤 stale 行：避免延迟数据污染集群的 pct_chg/close ──
-            _snap = pd.read_csv(SNAPSHOT_FILE, dtype={"ts_code": str})
-            if "is_stale" in _snap.columns:
-                _stale_n = int(_snap["is_stale"].sum())
-                if _stale_n > 0:
-                    _snap = _snap[~_snap["is_stale"]]
-                    print(f"[THEME] 集群富化: 已过滤 {_stale_n} 只 stale 快照行")
-            _snap_map = {r["ts_code"]: {"pct_chg": r["pct_chg"], "close": r["close"]} for _, r in _snap.iterrows()}
-            for c in cluster_list:
-                for s in (c.get("stocks") or []):
-                    code = s.get("code", "")
-                    # 1) 精确匹配 + 后缀兼容
-                    pm = price_map.get(code) or price_map.get(code + ".SZ") or price_map.get(code + ".SH")
-                    # 2) 快照回退（AI 可能纳入非 TOP100 的关联股票）
-                    if not pm:
-                        pm = _snap_map.get(code) or _snap_map.get(code + ".SZ") or _snap_map.get(code + ".SH")
-                    if pm:
-                        s["pct_chg"] = pm["pct_chg"]
-                        s["close"] = pm["close"]
+            # ── 用 labeled / 快照 / daily_indicators 三级回退补全价格，并剔除无数据股票 ──
+            cluster_list = _enrich_clusters(conn, TRADE_DATE, cluster_list, labeled, SNAPSHOT_FILE)
 
             # 按 cluster_type 分类展示
             mains = [c for c in cluster_list if c.get("cluster_type") == "今日绝对主线"]
@@ -549,7 +678,7 @@ def run_theme_radar(trade_date: str = None, dry_run: bool = False):
             noise = [c for c in cluster_list if c.get("cluster_type") in ("轮动/诱多噪音", "轮动噪音")]
 
             if mains:
-                print(f"\n  ★ 绝对主线 ({len(mains)} 条):")
+                print(f"\n  [*] 绝对主线 ({len(mains)} 条):")
                 for m in mains:
                     stocks_info = m.get("stocks", [])
                     stocks_str = ", ".join(
@@ -560,7 +689,7 @@ def run_theme_radar(trade_date: str = None, dry_run: bool = False):
                     print(f"      → {m.get('core_logic', '')}")
 
             if emerging:
-                print(f"\n  ★ 新主线发车 ({len(emerging)} 条):")
+                print(f"\n  [*] 新主线发车 ({len(emerging)} 条):")
                 for e in emerging:
                     stocks_info = e.get("stocks", [])
                     stocks_str = ", ".join(
@@ -570,7 +699,7 @@ def run_theme_radar(trade_date: str = None, dry_run: bool = False):
                     print(f"    {e.get('cluster_name', '?')}: {stocks_str}")
 
             if defense:
-                print(f"\n  ★ 防守阵地 ({len(defense)} 条):")
+                print(f"\n  [*] 防守阵地 ({len(defense)} 条):")
                 for d in defense:
                     stocks_info = d.get("stocks", [])
                     stocks_str = ", ".join(
@@ -580,10 +709,10 @@ def run_theme_radar(trade_date: str = None, dry_run: bool = False):
                     print(f"    {d.get('cluster_name', '?')}: {stocks_str}")
 
             if noise:
-                print(f"\n  ★ 轮动噪音 ({len(noise)} 条)")
+                print(f"\n  [*] 轮动噪音 ({len(noise)} 条)")
 
             if summary:
-                print(f"\n  ★ 市场总结: {summary}")
+                print(f"\n  [*] 市场总结: {summary}")
 
         # 4. 写入 SQLite
         if not DRY_RUN:

@@ -79,6 +79,12 @@ def _parse_args() -> argparse.Namespace:
         default=datetime.now().strftime("%Y%m%d"),
         help="目标日期 YYYYMMDD，默认今天",
     )
+    parser.add_argument(
+        "--force",
+        "-f",
+        action="store_true",
+        help="强制重新判定（覆盖 tracker_eval_date 幂等保护，用于修复数据不一致）",
+    )
     return parser.parse_args()
 
 
@@ -130,6 +136,35 @@ def _calc_trading_days(conn, ts_code: str, signal_date: str, eval_date: str) -> 
         (ts_code, signal_date, eval_date),
     )
     return cursor.fetchone()[0]
+
+
+def _verify_alert_log(conn, date: str, expected_alerts: list[tuple[str, str]]) -> bool:
+    """提交后校验：确认预期写入 tracker_alert_log 的记录真实落盘。
+
+    返回 True 表示一致；False 表示有 signals 已判定为买点但 log 缺失/不一致。
+    """
+    if not expected_alerts:
+        return True
+
+    cursor = conn.execute(
+        "SELECT ts_code, alert FROM tracker_alert_log WHERE date = ?",
+        (date,),
+    )
+    actual = {r[0]: r[1] for r in cursor.fetchall()}
+
+    missing = []
+    for ts_code, alert in expected_alerts:
+        if actual.get(ts_code) != alert:
+            missing.append((ts_code, alert, actual.get(ts_code)))
+
+    if missing:
+        print(f"\n[WARN] tracker_alert_log 校验失败：{len(missing)} 条预期买点未正确写入")
+        for ts_code, exp, got in missing:
+            print(f"  {ts_code}: expected {exp}, got {got}")
+        return False
+
+    print(f"\n[OK] tracker_alert_log 校验通过：{len(expected_alerts)} 条买点已落盘")
+    return True
 
 
 def _load_daily_data(conn, date: str, ts_codes: list) -> pd.DataFrame:
@@ -334,17 +369,22 @@ def main():
         pooled = _pool_new_signals(conn, date)
         print(f"[POOL] 新入池 {pooled} 只信号")
 
+        force = args.force
+        if force:
+            print("[MODE] 强制重新判定 (--force)")
+
         # ── Step 2: 查询所有 TRACKING 记录 ──
         # SACRED: tracker_eval_date != date 保证同日幂等——同一交易日多次运行 tracker
         # 不会重复累积 tracker_days 或提前触发买点判定。删除此条件将导致 T0 股票被
         # 第二次运行时误判为 T1 而产生虚假买点信号。
+        # --force 参数仅在人工修复数据不一致时使用。
         cursor = conn.execute(
             """SELECT date, ts_code, tracker_days, tracker_warning, name
                FROM signals
                WHERE tracker_status = 'TRACKING' AND tracker_days < ?
-                 AND (tracker_eval_date IS NULL OR tracker_eval_date != ?)
+                 AND (? OR tracker_eval_date IS NULL OR tracker_eval_date != ?)
                ORDER BY date, ts_code""",
-            (TRACKING_DAYS_LIMIT, date),
+            (TRACKING_DAYS_LIMIT, force, date),
         )
         tracking = cursor.fetchall()
         if not tracking:
@@ -360,6 +400,7 @@ def main():
 
         # ── Step 4: 逐只判定 ──
         stats = {"dead": 0, "expired": 0, "bounce": 0, "pocket": 0, "warning": 0, "skip": 0}
+        expected_alerts: list[tuple[str, str]] = []
 
         for t0_date, ts_code, tracker_days, yesterday_warning, name in tracking:
             code_df = df_all[df_all["ts_code"] == ts_code].copy()
@@ -411,14 +452,25 @@ def main():
             # SACRED: alert_log 按 date+ts_code 去重写入，保证每个交易日仅一条快照
             # 删除此 INSERT 将导致追踪提醒无法按日期回溯历史买点
             if alert is not None:
-                conn.execute(
-                    "INSERT OR IGNORE INTO tracker_alert_log (date, ts_code, alert, signal_date, name, tracker_days, pct_chg) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (date, ts_code, alert, t0_date, name, new_days, today_pct_chg),
+                expected_alerts.append((ts_code, alert))
+                cursor = conn.execute(
+                    "SELECT 1 FROM tracker_alert_log WHERE date = ? AND ts_code = ?",
+                    (date, ts_code),
                 )
+                if cursor.fetchone() is None:
+                    conn.execute(
+                        "INSERT INTO tracker_alert_log (date, ts_code, alert, signal_date, name, tracker_days, pct_chg) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                        (date, ts_code, alert, t0_date, name, new_days, today_pct_chg),
+                    )
+                else:
+                    print(f"[WARN] tracker_alert_log 记录已存在，跳过写入: {date} {ts_code}")
 
         conn.commit()
 
-        # ── Step 5: 汇总 ──
+        # ── Step 5b: 提交后校验 ──
+        _verify_alert_log(conn, date, expected_alerts)
+
+        # ── Step 6: 汇总 ──
         print(f"\n{'='*60}")
         print("[DONE] 追踪判定完成")
         print(f"  DEAD:     {stats['dead']}")

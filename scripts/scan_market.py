@@ -342,7 +342,7 @@ def main():
                 "is_stale": is_stale,
             })
         snap_df = pd.DataFrame(snapshot_rows).nlargest(100, "amount")
-        # ⚠️ snapshot_today.csv 在 DB commit 成功之后才写入（见下方 Step 3 之后）
+        # [WARN] snapshot_today.csv 在 DB commit 成功之后才写入（见下方 Step 3 之后）
         # 防止 scan 崩溃时 snapshot 已更新但 DB 未更新，导致下游读到陈旧数据
 
     # ── Step 3: 写入 SQLite ──────────────────────────────────────────────
@@ -413,7 +413,7 @@ def main():
             _KEY_INDICES = {"000985.CSI": "中证全指", "399303.SZ": "国证2000", "931643.CSI": "科创创业50"}
             for row in index_rows:
                 if row["ts_code"] in _KEY_INDICES:
-                    print(f"  ★ {row['name']}: {row.get('close', 0):.2f} | MA60={row.get('ma60', 'N/A')}")
+                    print(f"  [*] {row['name']}: {row.get('close', 0):.2f} | MA60={row.get('ma60', 'N/A')}")
 
         conn.commit()
         print("[DB] SQLite 写入完成。")

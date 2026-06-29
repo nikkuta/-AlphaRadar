@@ -73,7 +73,7 @@ def _load_daily_cache(target_date: str) -> list | None:
         if data and isinstance(data, list):
             return data
     except Exception as e:
-        print(f"  [FEISHU-CACHE] ⚠ 日缓存读取失败: {e}")
+        print(f"  [FEISHU-CACHE] [WARN] 日缓存读取失败: {e}")
     return None
 
 
@@ -83,9 +83,9 @@ def _save_daily_cache(target_date: str, essays: list) -> None:
     try:
         with open(cache_file, "w", encoding="utf-8") as f:
             json.dump(essays, f, ensure_ascii=False, indent=2)
-        print(f"  [FEISHU-CACHE] ✔ 已缓存 {len(essays)} 条 → {cache_file.name}")
+        print(f"  [FEISHU-CACHE] [OK] 已缓存 {len(essays)} 条 → {cache_file.name}")
     except Exception as e:
-        print(f"  [FEISHU-CACHE] ⚠ 日缓存写入失败: {e}")
+        print(f"  [FEISHU-CACHE] [WARN] 日缓存写入失败: {e}")
 
 
 def _load_all_essays() -> list:
@@ -97,7 +97,7 @@ def _load_all_essays() -> list:
             data = json.load(f)
         return data if isinstance(data, list) else []
     except Exception as e:
-        print(f"  [FEISHU-CACHE] ⚠ 全量帖子加载失败: {e}")
+        print(f"  [FEISHU-CACHE] [WARN] 全量帖子加载失败: {e}")
         return []
 
 
@@ -108,9 +108,9 @@ def _save_all_essays(essays: list) -> None:
     try:
         with open(ALL_CACHE_FILE, "w", encoding="utf-8") as f:
             json.dump(essays_sorted, f, ensure_ascii=False, indent=2)
-        print(f"  [FEISHU-CACHE] ✔ 全量已保存 {len(essays_sorted)} 条 → {ALL_CACHE_FILE.name}")
+        print(f"  [FEISHU-CACHE] [OK] 全量已保存 {len(essays_sorted)} 条 → {ALL_CACHE_FILE.name}")
     except Exception as e:
-        print(f"  [FEISHU-CACHE] ⚠ 全量帖子保存失败: {e}")
+        print(f"  [FEISHU-CACHE] [WARN] 全量帖子保存失败: {e}")
 
 
 def _merge_to_all(essays: list) -> int:
@@ -128,7 +128,7 @@ def _merge_to_all(essays: list) -> int:
 
     if added > 0:
         _save_all_essays(existing)
-        print(f"  [FEISHU-CACHE] ✔ 全量新增 {added} 条（去重后）")
+        print(f"  [FEISHU-CACHE] [OK] 全量新增 {added} 条（去重后）")
     else:
         print(f"  [FEISHU-CACHE] ℹ 全量无新增（全部已存在）")
 
@@ -271,7 +271,7 @@ def _cleanup_old_cache() -> None:
         except ValueError:
             continue
     if removed_files > 0:
-        print(f"  [FEISHU-CACHE] ✔ 清理了 {removed_files} 个过期日缓存文件（>{CACHE_RETENTION_DAYS}天）")
+        print(f"  [FEISHU-CACHE] [OK] 清理了 {removed_files} 个过期日缓存文件（>{CACHE_RETENTION_DAYS}天）")
 
     # ── 裁剪全量库：丢弃超期条目 ──────────────────────────────────────────────
     cutoff_str = cutoff.strftime("%Y-%m-%d")
@@ -290,7 +290,7 @@ def _cleanup_old_cache() -> None:
 
     if removed_count > 0:
         _save_all_essays(pruned)
-        msg = f"  [FEISHU-CACHE] ✔ 全量库裁剪 {removed_count} 条（>{CACHE_RETENTION_DAYS}天），剩余 {len(pruned)} 条"
+        msg = f"  [FEISHU-CACHE] [OK] 全量库裁剪 {removed_count} 条（>{CACHE_RETENTION_DAYS}天），剩余 {len(pruned)} 条"
         if protected_count > 0:
             msg += f"（含 {protected_count} 条受保护）"
         print(msg)
@@ -330,11 +330,11 @@ def fetch_feishu_essays(target_date: str = None) -> list:
         from feishu_service.pull_feishu_messages import fetch_latest_essays
         raw_essays = fetch_latest_essays()
     except ImportError as e:
-        print(f"[FEISHU] ❌ 无法导入飞书服务: {e}")
+        print(f"[FEISHU] [FAIL] 无法导入飞书服务: {e}")
         print(f"  请确认 feishu_spider/ 目录存在且完整")
         return []
     except Exception as e:
-        print(f"[FEISHU] ❌ 飞书 API 调用异常: {e}")
+        print(f"[FEISHU] [FAIL] 飞书 API 调用异常: {e}")
         return []
 
     if not raw_essays:
@@ -345,7 +345,7 @@ def fetch_feishu_essays(target_date: str = None) -> list:
 
     # ③ 格式适配
     adapted = _adapt_feishu_to_legacy(raw_essays)
-    print(f"[FEISHU] ✔ 获取到 {len(adapted)} 条小作文（格式已适配）")
+    print(f"[FEISHU] [OK] 获取到 {len(adapted)} 条小作文（格式已适配）")
 
     # ④ 写入日缓存
     _save_daily_cache(target_date, adapted)
@@ -409,7 +409,7 @@ if __name__ == "__main__":
         cache_file = _daily_cache_path(target_date or datetime.now().strftime("%Y%m%d"))
         if cache_file.exists():
             cache_file.unlink()
-            print(f"[FEISHU-CACHE] ✔ 已清除日缓存: {cache_file.name}")
+            print(f"[FEISHU-CACHE] [OK] 已清除日缓存: {cache_file.name}")
             print("  下次运行将重新拉取飞书 API")
         else:
             print(f"[FEISHU-CACHE] ℹ 缓存文件不存在: {cache_file.name}")

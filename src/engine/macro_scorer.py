@@ -138,7 +138,7 @@ def _fetch_market_cap(date: str) -> pd.DataFrame:
         return df[df["trade_date"] == date]
 
     except Exception as e:
-        print(f"  [MACRO] ⚠ Tushare daily_basic 调用失败: {e}")
+        print(f"  [MACRO] [WARN] Tushare daily_basic 调用失败: {e}")
         return pd.DataFrame()
 
 
@@ -410,7 +410,7 @@ def _batch_ai_concept_label(signals: List[Dict[str, Any]], date: str) -> Dict[st
         if isinstance(concepts, dict):
             return concepts
     except Exception as e:
-        print(f"  [MACRO] ⚠ AI 概念标注失败: {e}")
+        print(f"  [MACRO] [WARN] AI 概念标注失败: {e}")
 
     return {}
 
@@ -645,7 +645,7 @@ def batch_compute_macro(
     if not market_cap_df.empty:
         print(f"  [MACRO] 市值数据: {len(market_cap_df)} 只股票")
     else:
-        print("  [MACRO] ⚠ 市值数据获取失败，风格匹配将降级")
+        print("  [MACRO] [WARN] 市值数据获取失败，风格匹配将降级")
 
     # AI 概念标注（批量一次调用，替代 Tushare 静态行业）
     print("  [MACRO] AI 概念标注...")
@@ -653,7 +653,7 @@ def batch_compute_macro(
     if concept_map:
         print(f"  [MACRO] AI 概念标注完成: {len(concept_map)}/{len(signals)} 只")
     else:
-        print("  [MACRO] ⚠ AI 概念标注失败，降级使用 Tushare 行业")
+        print("  [MACRO] [WARN] AI 概念标注失败，降级使用 Tushare 行业")
 
     results = {}
     for sig in signals:

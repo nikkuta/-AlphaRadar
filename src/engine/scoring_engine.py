@@ -420,9 +420,9 @@ def run_scoring_engine(date: str = None, dry_run: bool = False) -> List[Dict[str
 
                 resonance_tag = ""
                 if result["scoring_engine"]["engine_states"]["resonance_strength"] == "strong":
-                    resonance_tag = " ★强共振★"
+                    resonance_tag = " [强共振]"
                 elif result["scoring_engine"]["engine_states"]["resonance_strength"] == "weak":
-                    resonance_tag = " ☆弱共振☆"
+                    resonance_tag = " [弱共振]"
                 print(
                     f"  [{i}/{len(signals)}] ({pct}%) {ts_code} {name} "
                     f"总={scores['total_score']} "

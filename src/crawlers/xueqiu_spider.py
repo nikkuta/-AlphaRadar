@@ -258,12 +258,12 @@ class XueqiuCrawler:
             for c in self._page.cookies():
                 if c.get("name") == "xq_is_login" and str(c.get("value")) == "1":
                     self._logged_in = True
-                    self._log("登录状态: 已登录 ✅")
+                    self._log("登录状态: 已登录 [OK]")
                     return
         except Exception:
             pass
         self._logged_in = False
-        self._log("登录状态: 未登录 ⚠️（page≥2 需要 Cookie，page=1 可匿名访问）")
+        self._log("登录状态: 未登录 [WARN]（page≥2 需要 Cookie，page=1 可匿名访问）")
 
     def close(self):
         """关闭浏览器。"""

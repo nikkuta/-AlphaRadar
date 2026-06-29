@@ -21,9 +21,11 @@ DB_PATH = _DB_DIR / "alpha_radar.db"
 
 
 def _configure_connection(conn: sqlite3.Connection) -> sqlite3.Connection:
-    """统一配置连接参数（WAL 模式 + 合理同步级别）。"""
+    """统一配置连接参数（WAL 模式 + 合理同步级别 + 忙等待）。"""
     conn.execute("PRAGMA journal_mode=WAL;")
     conn.execute("PRAGMA synchronous=NORMAL;")
+    # Windows 下多进程/长事务场景避免 "database is locked" 瞬错
+    conn.execute("PRAGMA busy_timeout = 30000;")
     return conn
 
 # ── 建表 SQL ────────────────────────────────────────────────────────────────────

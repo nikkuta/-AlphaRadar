@@ -695,13 +695,13 @@ def run_market_radar(trade_date: str = None, dry_run: bool = False):
         # 3. 趋势判定
         print("\n[RADAR] Step 3: 趋势状态机...")
         light = compute_traffic_light(index_info, breadth, count_250y_ma10, count_250y_yesterday, width_history, ratio=amount_ratio)
-        print(f"  ★ 气候: {light['climate'].upper()}")
-        print(f"  ★ 动量: {light['momentum']}")
-        print(f"  ★ 操作: {light['action']} (仓位上限: {light['max_position']}%)")
+        print(f"  [*] 气候: {light['climate'].upper()}")
+        print(f"  [*] 动量: {light['momentum']}")
+        print(f"  [*] 操作: {light['action']} (仓位上限: {light['max_position']}%)")
         if light.get("width_50_extreme"):
-            print(f"  ★ width_50 极端: {light['width_50_extreme']}")
+            print(f"  [*] width_50 极端: {light['width_50_extreme']}")
         if light.get("width_50_note"):
-            print(f"  ★ width_50 修正: {light['width_50_note']}")
+            print(f"  [*] width_50 修正: {light['width_50_note']}")
 
         # 4. 风格 Delta
         print("\n[RADAR] Step 4: 风格 Delta...")
@@ -744,7 +744,8 @@ def run_market_radar(trade_date: str = None, dry_run: bool = False):
         # 汇总
         print(f"\n{'='*60}")
         print(f"[RADAR] 趋势判定汇总:")
-        print(f"  {'🟢' if light['climate']=='green' else '🟡' if light['climate']=='yellow' else '🔴'} "
+        climate_marker = {"green": "[GREEN]", "yellow": "[YELLOW]", "red": "[RED]"}.get(light['climate'], "[UNKNOWN]")
+        print(f"  {climate_marker} "
               f"{light['climate'].upper()} — {light['momentum']} — {light['action']}")
         print(f"  风格: {style['style']} (Delta={style['delta']}%)")
         print(f"{'='*60}")

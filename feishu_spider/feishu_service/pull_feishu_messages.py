@@ -117,7 +117,7 @@ def _refresh_user_token() -> str:
     # 先获取 app_access_token
     app_token = _get_app_access_token()
     if not app_token:
-        print("[飞书服务] ⚠ 获取 app_access_token 失败")
+        print("[飞书服务] [WARN] 获取 app_access_token 失败")
         return ""
 
     try:
@@ -132,11 +132,11 @@ def _refresh_user_token() -> str:
         )
         data = resp.json()
     except Exception as e:
-        print(f"[飞书服务] ⚠ Token 刷新网络异常：{e}")
+        print(f"[飞书服务] [WARN] Token 刷新网络异常：{e}")
         return ""
 
     if data.get("code") != 0:
-        print(f"[飞书服务] ⚠ Token 刷新失败：{data.get('msg', '未知错误')}")
+        print(f"[飞书服务] [WARN] Token 刷新失败：{data.get('msg', '未知错误')}")
         return ""
 
     # v1 响应包裹在 data 中
@@ -153,7 +153,7 @@ def _refresh_user_token() -> str:
         # 同步更新运行时环境变量
         os.environ["FEISHU_USER_ACCESS_TOKEN"] = new_access
         os.environ["FEISHU_REFRESH_TOKEN"] = new_refresh
-        print(f"[飞书服务] ✔  User Token 自动刷新成功（有效期 {expires}s）")
+        print(f"[飞书服务] [OK]  User Token 自动刷新成功（有效期 {expires}s）")
         return new_access
 
     return ""
@@ -298,13 +298,13 @@ def fetch_latest_essays() -> list[dict]:
         list[dict]：每个元素形如 {"time": "YYYY-MM-DD HH:mm:ss", "content": "纯文本"}
     """
     if not TARGET_CHAT_ID:
-        print("[飞书服务] ❌ TARGET_CHAT_ID 未配置，请检查 backend/.env")
+        print("[飞书服务] [FAIL] TARGET_CHAT_ID 未配置，请检查 backend/.env")
         return []
 
     # 获取可用 token（自动刷新）
     access_token = _get_access_token()
     if not access_token:
-        print("[飞书服务] ❌ 无可用 Token，请先运行 python feishu_auth.py 完成授权。")
+        print("[飞书服务] [FAIL] 无可用 Token，请先运行 python feishu_auth.py 完成授权。")
         return []
 
     headers = {
@@ -337,20 +337,20 @@ def fetch_latest_essays() -> list[dict]:
                 timeout=REQUEST_TIMEOUT,
             )
         except requests.exceptions.Timeout:
-            print(f"[飞书服务] ❌ 请求超时（>{REQUEST_TIMEOUT}s）")
+            print(f"[飞书服务] [FAIL] 请求超时（>{REQUEST_TIMEOUT}s）")
             return None
         except requests.exceptions.ConnectionError as e:
-            print(f"[飞书服务] ❌ 网络连接失败：{e}")
+            print(f"[飞书服务] [FAIL] 网络连接失败：{e}")
             return None
         except requests.exceptions.RequestException as e:
-            print(f"[飞书服务] ❌ 请求异常：{e}")
+            print(f"[飞书服务] [FAIL] 请求异常：{e}")
             return None
 
         # ── JSON 解析 ──
         try:
             data = resp.json()
         except (json.JSONDecodeError, ValueError):
-            print(f"[飞书服务] ❌ HTTP {resp.status_code}，响应非 JSON：{resp.text[:300]}")
+            print(f"[飞书服务] [FAIL] HTTP {resp.status_code}，响应非 JSON：{resp.text[:300]}")
             return None
 
         # ── Token 过期自动刷新重试一次 ──
@@ -367,7 +367,7 @@ def fetch_latest_essays() -> list[dict]:
                     )
                     data = resp.json()
                 except Exception as e:
-                    print(f"[飞书服务] ❌ 重试失败：{e}")
+                    print(f"[飞书服务] [FAIL] 重试失败：{e}")
                     return None
             else:
                 _print_token_expired_warning()
@@ -379,7 +379,7 @@ def fetch_latest_essays() -> list[dict]:
             if err_code == TOKEN_EXPIRED_CODE:
                 _print_token_expired_warning()
             else:
-                print(f"[飞书服务] ❌ HTTP {resp.status_code} · code={err_code}, msg={data.get('msg', '未知错误')}")
+                print(f"[飞书服务] [FAIL] HTTP {resp.status_code} · code={err_code}, msg={data.get('msg', '未知错误')}")
             return None
 
         # ── 业务错误码检查 ──
@@ -388,7 +388,7 @@ def fetch_latest_essays() -> list[dict]:
             if code == TOKEN_EXPIRED_CODE:
                 _print_token_expired_warning()
             else:
-                print(f"[飞书服务] ❌ API 业务错误：code={code}, msg={data.get('msg', '未知错误')}")
+                print(f"[飞书服务] [FAIL] API 业务错误：code={code}, msg={data.get('msg', '未知错误')}")
             return None
 
         return data
@@ -458,7 +458,7 @@ def fetch_latest_essays() -> list[dict]:
             time.sleep(PAGE_DELAY)
 
     if page_count > 1:
-        print(f"[飞书服务] ✔ 分页完成，共 {page_count} 页、{len(essays)} 条消息")
+        print(f"[飞书服务] [OK] 分页完成，共 {page_count} 页、{len(essays)} 条消息")
 
     return essays
 

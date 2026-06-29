@@ -701,14 +701,14 @@ def run_pipeline(
     if not skip_preflight:
         print(f"\n[PIPELINE] [PREFLIGHT] 运行管线前置校验...")
         preflight_cmd = [sys.executable, "scripts/preflight.py", date]
-        preflight_result = subprocess.run(preflight_cmd, capture_output=True, text=True)
+        preflight_result = subprocess.run(preflight_cmd, capture_output=True, text=True, encoding="utf-8")
         print(preflight_result.stdout)
         if preflight_result.returncode != 0:
-            print("[PIPELINE] [PREFLIGHT] ❌ 前置校验失败，管线终止")
+            print("[PIPELINE] [PREFLIGHT] [FAIL] 前置校验失败，管线终止")
             if preflight_result.stderr:
                 print(preflight_result.stderr)
             return False
-        print("[PIPELINE] [PREFLIGHT] ✅ 前置校验通过，继续执行\n")
+        print("[PIPELINE] [PREFLIGHT] [OK] 前置校验通过，继续执行\n")
 
     # ── WAL checkpoint: 确保前序 backfill/gap-fill 连接已完全释放 ──
     # 避免 scan 子进程在 Windows 下因 WAL 未刷盘而写库被锁 (database is locked)
