@@ -144,8 +144,9 @@ Tushare 的行业分类是传统行业分类，与市场炒作概念不匹配。
                             ↓
 ┌─────────────────────────────────────────────────────────────┐
 │                   本地 SQLite 存储                            │
+│  stock_industries（东财 L1/L2/L3 行业分类）                   │
+│  concept_whitelist（概念白名单与别名）                        │
 │  stock_concept_tags（股票-概念关系）                          │
-│  concept_aliases（概念别名映射）                              │
 │  concept_strength_daily（每日概念强度）                       │
 │  stock_peer_relationships（预计算关联股票）                   │
 └─────────────────────────────────────────────────────────────┘
@@ -175,6 +176,26 @@ Tushare 的行业分类是传统行业分类，与市场炒作概念不匹配。
 
 ### 3.2 数据表设计
 
+#### 表 0：concept_whitelist（概念白名单，本地）
+
+```sql
+CREATE TABLE IF NOT EXISTS concept_whitelist (
+    canonical_tag TEXT PRIMARY KEY,  -- 规范名称，如 CPO
+    aliases       TEXT,              -- JSON 数组：["共封装光学", "Co-Packaged Optics"]
+    sector        TEXT,              -- 大板块，如 AI硬件
+    is_active     INTEGER DEFAULT 1, -- 1=启用，0=过时停用
+    created_at    TEXT,
+    updated_at    TEXT,
+    created_by    TEXT DEFAULT 'manual'  -- manual / ai / system
+);
+```
+
+**说明**：
+- 该表待后续加入 `src/core/db.py`。
+- `aliases` 用于 AI 输出归一化。
+- `sector` 用于后续大板块集中度控制。
+- `is_active` 控制概念是否参与当日强度计算。
+
 #### 表 1：stock_concept_tags（本地 + 可选云端）
 
 ```sql
@@ -193,7 +214,7 @@ CREATE INDEX idx_sct_tag ON stock_concept_tags(tag);
 CREATE INDEX idx_sct_ts_code ON stock_concept_tags(ts_code);
 ```
 
-**数据量估算**：5300 只股票 × 平均 8 个标签 = 约 4.2 万条记录，约 5-10 MB。
+**数据量估算**：按选择性打标 1000 只股票 × 平均 6 个标签 = 约 6000 条记录，约 1-2 MB。若扩展到全市场 5300 只，约为 4.2 万条记录。
 
 #### 表 2：concept_strength_daily（本地 + 云端）
 
@@ -239,16 +260,16 @@ CREATE INDEX idx_spr_a ON stock_peer_relationships(ts_code_a);
 
 | 层级 | 标签 | 来源 | 更新频率 |
 |------|------|------|---------|
-| L1 基座层 | 银行 | Tushare 申万一级 / 东方财富一级行业 | 几乎不变 |
-| L2 产业链层 | 国有大型银行 | Tushare 申万二级 / 东方财富二级行业 | 几乎不变 |
+| L1 基座层 | 银行 | `stock_industries.industry_l1`（东财一级行业） | 几乎不变 |
+| L2 产业链层 | 国有大型银行 | `stock_industries.industry_l2`（东财二级行业） | 几乎不变 |
 | L3 炒作层 | `Null` 或「高股息」「中特估」 | LLM / 人工 | 低频维护 |
 
 **案例 2：中际旭创（典型动量龙头）**
 
 | 层级 | 标签 | 来源 | 更新频率 |
 |------|------|------|---------|
-| L1 基座层 | 通信设备 | Tushare 申万一级 / 东方财富一级行业 | 几乎不变 |
-| L2 产业链层 | 通信网络设备及器件 | Tushare 申万二级 / 东方财富三级行业 | 几乎不变 |
+| L1 基座层 | 通信设备 | `stock_industries.industry_l1`（东财一级行业） | 几乎不变 |
+| L2 产业链层 | 通信网络设备及器件 | `stock_industries.industry_l3`（东财三级行业） | 几乎不变 |
 | L3 炒作层 | 光模块、CPO、北美算力链、800G/1.6T | LLM | 低频维护 |
 
 **关键规则**：
@@ -260,11 +281,71 @@ CREATE INDEX idx_spr_a ON stock_peer_relationships(ts_code_a);
 
 | 标签层级 | 含义 | 典型来源 | 更新频率 | 是否调用 AI |
 |---------|------|---------|---------|------------|
-| L1 基座层 | 公司底层生计（如银行、通信设备） | Tushare 申万一级 / 东方财富一级行业 | 跟随数据源，几乎不变 | 否 |
-| L2 产业链层 | 公司上下游位置（如通信网络设备） | Tushare 申万二级 / 东方财富二三级行业 | 跟随数据源，几乎不变 | 否 |
-| L3 炒作层 | 当前资金共识载体（如 CPO、光模块） | LLM 打标 / 人工修正 | 初始化 + 月度更新 + theme_radar 增量 | 是 |
+| L1 基座层 | 公司底层生计（如银行、通信设备） | `stock_industries.industry_l1`（东财/Tushare） | 跟随数据源，几乎不变 | 否 |
+| L2 产业链层 | 公司上下游位置（如通信网络设备） | `stock_industries.industry_l2/l3`（东财/Tushare） | 跟随数据源，几乎不变 | 否 |
+| L3 炒作层 | 当前资金共识载体（如 CPO、光模块） | `stock_concept_tags`（LLM 在白名单约束下打标 / 人工修正） | 初始化 + 月度更新 + theme_radar 增量 | 是 |
 
-### 3.3 AI 标签生成器
+### 3.3 概念白名单：AI 不是自由发挥，而是按清单验证
+
+为了让概念标签可控、可维护、可归一，必须引入 **概念白名单（concept_whitelist）**。AI 不再自由创造概念名称，而是**从白名单中挑选并给出置信度**。
+
+#### 为什么需要白名单
+
+如果没有白名单，直接让 AI 给股票打标签，会出现三类问题：
+
+1. **同名异义**：CPO、共封装光学、Co-Packaged Optics 被当成不同概念。
+2. **异名同义**：光模块、光通信、光学模块、光纤模块同时存在，概念强度被拆散。
+3. **AI 造词**：模型可能输出「高速光互联」这种只有它自己用的词，无法和市场上其他股票关联。
+
+白名单 solves 以上所有问题。
+
+#### 概念白名单表设计（待加入 `src/core/db.py`）
+
+```sql
+CREATE TABLE IF NOT EXISTS concept_whitelist (
+    canonical_tag TEXT PRIMARY KEY,  -- 规范名称，如 CPO
+    aliases       TEXT,              -- JSON 数组：["共封装光学", "Co-Packaged Optics"]
+    sector        TEXT,              -- 大板块，如 AI硬件、半导体
+    is_active     INTEGER DEFAULT 1, -- 1=启用，0=过时停用
+    created_at    TEXT,
+    updated_at    TEXT,
+    created_by    TEXT DEFAULT 'manual'  -- manual / ai / system
+);
+```
+
+**字段说明**：
+- `canonical_tag`：全系统统一使用的规范名称。
+- `aliases`：AI 可能输出的各种叫法，统一归一化到 `canonical_tag`。
+- `sector`：用于后续大板块集中度控制。
+- `is_active`：概念过时后不下线历史数据，只是不再参与当日强度计算。
+
+#### 人工维护流程
+
+```
+你在同花顺/雪球看到新概念
+        ↓
+把 canonical_tag + aliases 加入 concept_whitelist
+        ↓
+从同花顺复制相关股票列表（候选股）
+        ↓
+AI 对候选股逐只验证：「是否真的属于该概念？」并给出置信度
+        ↓
+通过的写入 stock_concept_tags
+```
+
+AI 的角色从「创造者」降级为「验证者 + 置信度打分器」，这样标签质量完全可控。
+
+#### 过时概念处理
+
+不要物理删除，只需：
+
+```sql
+UPDATE concept_whitelist SET is_active = 0 WHERE canonical_tag = '元宇宙';
+```
+
+概念强度计算时只读取 `is_active = 1` 的概念。历史标签保留在 `stock_concept_tags` 中，便于回测和追溯。
+
+### 3.4 AI 标签生成器
 
 #### 设计原则：标签是低频维护的静态资产
 
@@ -325,17 +406,19 @@ MVP 阶段可用信息有限，主要依赖 AI 的常识推理 + 股票名称语
 
 其余股票的 L3 标签直接置空，或兜底为 `['其他/无明确概念']`，不参与 `concept_strength` 计算。
 
-#### Prompt 设计
+#### Prompt 设计（白名单约束版）
 
 ```
-你是一位 A 股市场概念分析专家。请根据以下股票信息，给出该股票当前市场最相关的 3-8 个概念标签。
+你是一位 A 股市场概念分析专家。请根据以下股票信息，从给定的概念白名单中，挑选该股票最相关的 3-8 个概念标签。
 
 要求：
-1. 标签要反映当前市场炒作概念，而不是传统申万行业
+1. 只能使用白名单中的概念；如果都不相关，允许返回空列表
 2. 每个标签给一个 0-1 的置信度；置信度代表业务相关度，不是股价表现
-3. 标签要具体，优先使用当前市场常用术语
-4. 允许一只股票有多个标签；若无明确概念，允许返回空列表
-5. 输出严格 JSON
+3. 允许一只股票有多个标签
+4. 输出严格 JSON
+
+概念白名单：
+{concept_whitelist}
 
 股票信息：
 {stock_info}
@@ -351,6 +434,11 @@ MVP 阶段可用信息有限，主要依赖 AI 的常识推理 + 股票名称语
 }
 ```
 
+**白名单维护说明**：
+- 白名单由用户维护，AI 不能创造新概念。
+- 当市场出现新概念（如「谷歌概念」），用户先将其加入白名单，再让 AI 对相关候选股验证。
+- AI 输出中的 `tag` 必须是 `concept_whitelist.canonical_tag` 中的值，否则由 `concept_normalizer.py` 按 `aliases` 归一化。
+
 #### 模型选择
 
 | 模型 | 优点 | 缺点 |
@@ -361,7 +449,7 @@ MVP 阶段可用信息有限，主要依赖 AI 的常识推理 + 股票名称语
 
 **建议**：先用 Kimi 和 DeepSeek 各打 100 只热门股做对比，选效果更好的。
 
-### 3.3.1 标签更新机制
+### 3.4.1 标签更新机制
 
 AI 模型有知识截止日期，无法自动知道「京东方最近炒玻璃基板」。必须建立标签更新机制，但更新频率应远低于每日。
 
@@ -379,7 +467,44 @@ AI 模型有知识截止日期，无法自动知道「京东方最近炒玻璃�
 - 模型知识有截止日期，月度全量更新可能把「京东方 → 玻璃基板」修正回「京东方 → 光学」
 - 只有背离检测或人工介入才能改变 version > 1 的标签，保证修正成果的稳定性
 
-**触发条件 2：行情背离检测（基于 RS 相对强度，更快更灵敏）**
+**触发条件 3：白名单新增概念（最常用、最可控）**
+
+这是日常维护的主要方式：
+
+1. 你在同花顺/雪球看到新概念（如「谷歌概念」「华为昇腾」）
+2. 将 `canonical_tag`、`aliases`、`sector` 加入 `concept_whitelist`
+3. 从同花顺复制相关股票列表作为候选股
+4. 调用 AI 对候选股逐只验证：「是否真的属于该概念？」并输出置信度
+5. 通过的写入 `stock_concept_tags`，`source = 'manual'` 或 `'ai'`
+
+**示例**：
+```python
+# 用户新增白名单概念
+add_concept_whitelist(
+    canonical_tag="谷歌概念",
+    aliases=["Google概念", "Google合作"],
+    sector="AI应用"
+)
+
+# 用户给出候选股
+候选股 = ["300418.SZ", "002230.SZ", "600570.SH"]
+
+# AI 验证并打分
+for ts_code in 候选股:
+    tags = tag_stock_with_whitelist(ts_code, whitelist=["谷歌概念"])
+    save_stock_concept_tags(ts_code, tags, source="manual")
+```
+
+**触发条件 4：theme_radar 发现新概念**
+
+- `theme_radar.py` 聚类出当日强势股中的新主题（如「玻璃基板」）
+- 先检查 `concept_whitelist` 是否已有该概念；没有则提示用户审核加入
+- 用户确认后，从 signals + 涨幅榜 TOP200 中筛选候选股
+- AI 验证候选股，增量打标
+
+**注意**：这一步不能靠规则匹配（如名称包含「玻璃」），必须用 AI 判断。
+
+**触发条件 5：行情背离检测（基于 RS 相对强度，可选）**
 
 利用 `indicators.py` 中已有的通达信原始 RS 指标（个股相对大盘的强度），检测股票与其概念基准的相对强度差：
 
@@ -416,7 +541,7 @@ def detect_concept_divergence(ts_code, concept, days=3):
 - 10 天相关性检测适合长期趋势背离
 - 两者同时触发时，重标优先级最高
 
-**触发条件 3：新闻/公告增强（远期）**
+**触发条件 6：新闻/公告增强（远期）**
 - 打标签时输入最近 1 个月的公司公告、新闻关键词
 - 需要先有稳定的新闻源接入
 
@@ -424,9 +549,9 @@ def detect_concept_divergence(ts_code, concept, days=3):
 - `stock_concept_tags` 表中的 `version` 字段记录标签版本
 - 历史标签保留，便于回测和追踪概念切换
 
-### 3.3.2 概念归一化
+### 3.4.2 概念归一化
 
-A 股同一个概念有多种叫法，必须合并：
+A 股同一个概念有多种叫法，必须合并到规范名称。
 
 | 别名 | 规范名称 |
 |---|---|
@@ -434,25 +559,28 @@ A 股同一个概念有多种叫法，必须合并：
 | 玻璃基板 / 玻璃基板封装 / TGV | 玻璃基板 |
 | HBM / 高带宽存储 / 堆叠存储 | HBM |
 
-新增 `concept_aliases` 表：
+**归一化来源**：`concept_whitelist.aliases` 字段。
 
-```sql
-CREATE TABLE IF NOT EXISTS concept_aliases (
-    canonical_tag TEXT NOT NULL,  -- 规范名称
-    alias         TEXT NOT NULL,  -- 别名
-    source        TEXT,           -- manual / ai
-    PRIMARY KEY (canonical_tag, alias)
-);
+白名单表中的 `aliases` 存储 JSON 数组：
+
+```json
+{
+  "canonical_tag": "CPO",
+  "aliases": ["共封装光学", "Co-Packaged Optics", "共封装光学技术"]
+}
 ```
 
 处理流程：
 1. AI 输出原始标签（如「共封装光学」）
-2. `concept_normalizer.py` 查询别名表，映射到规范名称（如「CPO」）
-3. 若遇到未知别名，用 AI 辅助判断是否需要新增映射，最终人工确认
+2. `concept_normalizer.py` 查询白名单的 `aliases`，映射到 `canonical_tag`（如「CPO」）
+3. 若遇到未知别名，说明该概念还未进入白名单，应先人工审核再加入
 
-首期可手动维护 50-100 个核心概念的别名映射，后续让 AI 自动发现新别名。
+**为什么不用独立的 `concept_aliases` 表？**
+- 白名单已经包含 `canonical_tag` 和 `aliases`，可以一物多用。
+- 如果需要更复杂的别名管理（如一个别名对应多个规范名称的历史变迁），可后期拆出独立表。
+- MVP 阶段建议只用白名单的 `aliases` 字段，减少表数量。
 
-### 3.3.3 无概念股票的兜底
+### 3.4.3 无概念股票的兜底
 
 全市场有部分股票（ST、冷门行业、缺乏市场关注）可能无法打上有效概念标签。这些股票不应在管线中「静默消失」。
 
@@ -464,14 +592,21 @@ CREATE TABLE IF NOT EXISTS concept_aliases (
 
 这样保证所有股票在知识图谱中都有节点，同时避免无意义标签污染概念强度榜。
 
-### 3.4 概念强度计算
+### 3.5 概念强度计算
 
 每天 `scoring_engine.py` 跑完后，执行：
 
 ```python
+# 只计算白名单里启用的概念
+active_tags = get_active_concept_whitelist()
+
 for stock in signals + all_scanned_stocks:
     tags = get_tags(stock.ts_code)
     for tag, conf in tags.items():
+        # 跳过非白名单、已停用、兜底标签
+        if tag not in active_tags or tag == '其他/无明确概念':
+            continue
+        
         # 权重：成交额 × 置信度（归一化）
         # 成交额代表真实流动性，避免无流动性微盘股噪音
         weight = stock.amount * conf
@@ -482,7 +617,9 @@ for stock in signals + all_scanned_stocks:
         if stock.ts_code in signals:
             concept_signal_count[tag] += 1
 
-for tag in concepts:
+for tag in active_tags:
+    if concept_count[tag] == 0:
+        continue
     # 归一化权重
     strength = concept_score[tag] / concept_count[tag]
     avg_return = concept_return[tag] / concept_count[tag]
@@ -493,6 +630,11 @@ for tag in concepts:
     ) / sum(stock.amount * conf for stock in stocks_in_concept)
     save_concept_strength(date, tag, strength, avg_return, concept_return_weighted, ...)
 ```
+
+**白名单过滤的作用**：
+- 过时概念（`is_active = 0`）不会出现在当日概念强度榜。
+- 历史标签仍保留在 `stock_concept_tags`，便于回测。
+- 避免 AI 输出的异常标签污染概念强度。
 
 **为什么用成交额 × 置信度加权**：
 - 成交额代表真实资金承载力和流动性，比市值更能反映市场当前关注
@@ -505,7 +647,7 @@ $$ConceptReturn_t = \frac{\sum_{i \in Concept} (Amount_i \times Conf_i \times Pc
 
 这个公式反映的是：如果按成交额和标签置信度配置资金，该概念当日的真实收益。
 
-### 3.4.1 概念归一化在管线中的位置
+### 3.5.1 概念归一化在管线中的位置
 
 概念强度计算前，必须先做归一化：
 
@@ -524,7 +666,7 @@ concept_normalizer.py（别名映射）
 - 强度计算、关联分析、前端展示全部使用规范化名称
 - 原始标签保留在 `stock_concept_tags.raw_tag` 字段，便于追溯
 
-### 3.4.2 动态主导概念（MVP 简化版）
+### 3.5.2 动态主导概念（MVP 简化版）
 
 一只股票可能有多个 L3 标签（如中际旭创同时属于 CPO、光模块、AI 算力）。**它今天到底属于哪个？** 应由当天的资金共振决定，而不是人为指定。
 
@@ -556,7 +698,7 @@ def get_dominant_tag_v2(ts_code, date):
 - Beta 剥离、exposure matrix 计算量大，对 MVP 收益有限。
 - 用「当日概念强度」或「3 日相对收益」已能捕捉 80% 以上的主导概念切换。
 
-### 3.4.3 复杂度权衡：为什么 MVP 不做 ρ、Beta 剥离和复杂矩阵
+### 3.5.3 复杂度权衡：为什么 MVP 不做 ρ、Beta 剥离和复杂矩阵
 
 在 Gemini 的原始提议中，为了精确衡量「一只股票今天到底属于哪个概念」，引入了皮尔逊相关系数 ρ、Beta 剥离算子和 exposure matrix。这些工具在数学上严谨，但对 MVP 阶段过重。下面逐项说明取舍理由。
 
@@ -671,7 +813,7 @@ return max(tags, key=lambda tag: concept_strength_today[tag] * 0.7 + relative_re
 | Phase 3 | 强度 + 相对收益 + 量价共振 | RS 相对强度 | 进一步优化 |
 | 远期 | 全量 Exposure Matrix + ρ | Beta 剥离 | 数据科学家介入后再考虑 |
 
-### 3.5 个股关联分析
+### 3.6 个股关联分析
 
 给定一只股票，找到关联股票：
 
@@ -704,7 +846,7 @@ def find_peer_stocks(ts_code, top_n=10):
     return sorted(ranked, key=lambda x: (x['relation_score'], x['final_score']), reverse=True)[:top_n]
 ```
 
-### 3.6 选股逻辑优化
+### 3.7 选股逻辑优化
 
 当前：按全局 `final_score` 排序，取 TOP。
 
@@ -729,7 +871,7 @@ for concept in top_concepts:  # 今日强度前 20 的概念
 **第三步**：集中度控制（动态板块敞口）
 
 ```python
-# 定义大板块映射（可手动维护，建议在 concept_aliases 表中增加 sector 字段）
+# 定义大板块映射（可手动维护，在 concept_whitelist 表的 sector 字段中维护）
 SECTOR_MAP = {
     'CPO': 'AI硬件',
     '光模块': 'AI硬件',
@@ -779,7 +921,7 @@ for stock in selected:
 - 首期手动维护 30-50 个核心概念的板块映射
 - 当 theme_radar 发现新概念时，先归入「其他」板块
 - 每周人工 review 一次「其他」板块中的概念，决定是否补充映射
-- 远期将 `sector` 字段并入 `concept_aliases` 表，统一维护
+- 远期将板块映射作为 `concept_whitelist.sector` 的扩展，统一维护
 
 ---
 
@@ -901,7 +1043,7 @@ CPO 概念龙头：新易盛、中际旭创
 | AI 标签不准确 | 概念强度、关联分析错误 | 允许用户手动修正；定期抽样检查；MVP 验证准确率 > 80% |
 | 模型知识滞后 | 新题材标签缺失 | 行情背离检测触发重标；定期全量更新；远期接入新闻/公告 |
 | 行情背离误触发 | 强势股暂时弱势被误判为概念切换 | RS 相对强度 + 3 天 2σ + 放量确认；人工审核 |
-| 概念别名未合并 | CPO/共封装光学分裂，概念强度失真 | concept_aliases 归一化；先手动维护核心映射 |
+| 概念别名未合并 | CPO/共封装光学分裂，概念强度失真 | concept_whitelist.aliases 归一化；先手动维护核心映射 |
 | 全量打标签耗时 | 首次运行几小时 | 只给 500-1000 只活跃股票打标；MVP 先只打 100-200 只 |
 | 加权公式偏差 | 概念强度可能失真 | 成交额 × 置信度归一化；反映真实资金承载力 |
 | 板块限制过严 | 强趋势市场错失主线 | 根据 market_radar 宽度动态调整板块上限 |
@@ -914,7 +1056,7 @@ CPO 概念龙头：新易盛、中际旭创
 |---|---|---|
 | 过度依赖概念选股 | 可能追涨杀跌 | 保留技术面和风控，概念只是增强 |
 | 新题材标签错误 | 推荐错误股票 | 置信度阈值过滤；用户确认 |
-| 概念别名未归一化 | CPO/共封装光学被拆成两个概念，强度失真 | 建立 concept_aliases 表，先手动维护核心映射 |
+| 概念别名未归一化 | CPO/共封装光学被拆成两个概念，强度失真 | 建立 concept_whitelist 白名单，在 aliases 中维护别名映射 |
 | 标签知识滞后 | 京东方已炒玻璃基板，标签还是光学 | 行情背离检测触发重标；定期全量更新；远期接入新闻 |
 | 系统复杂度上升 | 维护成本增加 | 分阶段实现，先 MVP |
 
@@ -972,16 +1114,17 @@ CPO 概念龙头：新易盛、中际旭创
 4. 用户关心的特定股票
 
 MVP 步骤：
-1. 用 DeepSeek 给这 100-200 只股票一次性打 L3 标签
-2. 人工抽样 30-50 只检查准确率，调整 Prompt
-3. 建 `stock_concept_tags` 表和 `concept_aliases` 表
-4. 建 `concept_strength_daily` 表
-5. 跑 5-10 个交易日，每天盘后计算概念强度（无 AI）
-6. 用命令行/CSV 输出概念强度榜和个股关联，肉眼验证：
+1. 初始化 `concept_whitelist`：手动维护 30-50 个核心概念（CPO、光模块、AI算力、半导体设备、玻璃基板等）
+2. 用 DeepSeek 在白名单约束下，给这 100-200 只股票一次性打 L3 标签
+3. 人工抽样 30-50 只检查准确率，调整 Prompt 和白名单 aliases
+4. 建 `stock_concept_tags` 表和 `concept_whitelist` 表
+5. 建 `concept_strength_daily` 表
+6. 跑 5-10 个交易日，每天盘后计算概念强度（无 AI）
+7. 用命令行/CSV 输出概念强度榜和个股关联，肉眼验证：
    - CPO、半导体、AI 算力等主流概念是否排名合理
    - 中际旭创、新易盛等同概念股票的关联是否正确
-7. **不急着做前端**，先验证核心假设
-8. 可选：当 `theme_radar.py` 发现新概念时，尝试对 10-20 只候选股增量打标，测试增量维护流程
+8. **不急着做前端**，先验证核心假设
+9. 可选：当 `theme_radar.py` 发现新概念时，先加白名单，再对 10-20 只候选股增量打标，测试增量维护流程
 
 **MVP 退出标准**：
 - 标签准确率 > 80%（人工抽查 50 只）
@@ -1066,9 +1209,11 @@ Tushare 有 `concept` 接口，可以直接获取股票-概念关系。
 |---|---|---|
 | 标签生成频率 | 每月全量更新，管线中触发 | 明确**低频维护**；只在初始化、月度、theme_radar 发现新概念时触发 |
 | 打标范围 | 全市场 5300 只 | **选择性打标**：只给 500-1000 只活跃股票打 L3 |
+| AI 标签方式 | 自由生成概念名称 | **白名单约束**：AI 从 `concept_whitelist` 中挑选并验证 |
+| 概念归一化 | 独立 `concept_aliases` 表 | 合并到 `concept_whitelist.aliases` |
 | 每日管线成本 | 含 AI 调用 | 概念强度计算**无 AI**，成本极低 |
 | 主导概念 | 未明确 | MVP 简化版：选当日概念强度最高的标签 |
-| L1/L2/L3 定义 | 隐含在方案中 | 明确三层层级和示例 |
+| L1/L2/L3 定义 | 隐含在方案中 | 明确三层层级和示例；L1/L2 来自 `stock_industries` |
 | 成本估算 | 首次 ¥25-50 | 首次 ¥5-15（选择性打标后） |
 | 概念强度加权 | 市值 rank 40% + 成交量 rank 30% + conf 30% | 成交额 × 置信度归一化（量纲一致） |
 | 背离检测 | 10 天皮尔逊相关 | RS 相对强度 3 天 2σ + 放量确认 |
@@ -1077,7 +1222,13 @@ Tushare 有 `concept` 接口，可以直接获取股票-概念关系。
 
 ### 9.5 当前状态
 
-经过 DeepSeek、Gemini 及成本落地性评审，方案在分层架构、置信度机制、强度计算逻辑上已清晰。V3.3 重点修正了标签更新频率和打标范围，使其从「全市场每日/每月重打」降级为「选择性股票低频维护 + 每日无 AI 强度计算」。建议进入 **Phase 1 MVP 实现**，先验证 100-200 只核心股票的标签质量和概念强度排名。
+经过 DeepSeek、Gemini 及成本落地性评审，方案在分层架构、置信度机制、强度计算逻辑上已清晰。V3.3 重点修正了：
+
+1. 标签更新频率：从「全市场每日/每月重打」降级为「选择性股票低频维护 + 每日无 AI 强度计算」。
+2. 标签生成方式：从「AI 自由创造概念」改为「白名单约束下 AI 验证」。
+3. L1/L2 来源：明确复用 `stock_industries` 表，不再重复打标。
+
+建议进入 **Phase 1 MVP 实现**，先验证 100-200 只核心股票的标签质量和概念强度排名。
 
 ---
 
@@ -1107,7 +1258,7 @@ Tushare 有 `concept` 接口，可以直接获取股票-概念关系。
 - `src/ai/concept_normalizer.py`（新建）
 - `src/engine/concept_strength.py`（新建）
 - `src/engine/macro_scorer.py`（改造：复用持久化标签）
-- `src/core/db.py`（新增表）
+- `src/core/db.py`（新增 `concept_whitelist` 表；`stock_concept_tags`、`stock_industries` 已存在）
 - `scripts/pipeline.py`（新增步骤）
 - `scripts/sync_to_supabase.py`（新增同步）
 - `frontend/index.html`（新增概念 Tab）
