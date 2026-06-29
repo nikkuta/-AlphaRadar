@@ -50,18 +50,44 @@ def _daily_cache_path(target_date: str) -> Path:
     return NEWS_CACHE_DIR / f"{DAILY_CACHE_PREFIX}{target_date}.json"
 
 
-def _load_daily_cache(target_date: str) -> list | None:
-    """读取日缓存。命中返回 list[dict]，未命中/失败返回 None。"""
+def _load_daily_cache(target_date: str, expected_user_ids: list[str] | None = None) -> list | None:
+    """读取日缓存。命中返回 list[dict]，未命中/失败/用户缺失返回 None。
+
+    expected_user_ids: 若提供，缓存中必须覆盖全部指定用户，否则视为脏缓存。
+    """
     cache_file = _daily_cache_path(target_date)
     if not cache_file.exists():
         return None
     try:
         with open(cache_file, "r", encoding="utf-8") as f:
             data = json.load(f)
-        return data if isinstance(data, list) else None
+        if not isinstance(data, list):
+            return None
+
+        # 脏缓存检测：用户覆盖度不足时视为未命中
+        if expected_user_ids:
+            cached_user_ids = {str(p.get("user_id", "")) for p in data}
+            missing = set(str(uid) for uid in expected_user_ids) - cached_user_ids
+            if missing:
+                names = _user_id_to_name(missing)
+                print(f"  [XUEQIU-CACHE] WARN 日缓存缺失用户 {missing}（{names}），视为脏缓存，重新抓取")
+                return None
+
+        return data
     except Exception as e:
         print(f"  [XUEQIU-CACHE] WARN 日缓存读取失败: {e}")
     return None
+
+
+def _user_id_to_name(user_ids: set) -> str:
+    """用户 ID 集合 → 名称字符串（用于日志）。"""
+    try:
+        from config.settings import XUEQIU_USERS
+        mapping = {u["user_id"]: u.get("name", "") for u in XUEQIU_USERS}
+    except Exception:
+        mapping = {}
+    names = [mapping.get(uid, uid) for uid in user_ids]
+    return ", ".join(names)
 
 
 def _save_daily_cache(target_date: str, posts: list) -> None:
@@ -242,6 +268,8 @@ def fetch_xueqiu_posts(
     limit: int | None = None,
     user_config: dict[str, int] | None = None,
     skip_spider: bool = False,
+    force: bool = False,
+    raise_on_error: bool = False,
 ) -> list:
     """拉取指定日期所有监控大V的动态。
 
@@ -254,6 +282,8 @@ def fetch_xueqiu_posts(
         limit: 每用户默认条数
         user_config: 每用户差异化条数
         skip_spider: True 时只读缓存，不启动爬虫
+        force: True 时跳过缓存强制重新抓取
+        raise_on_error: True 时爬虫异常直接抛出（默认吞掉并返回空列表）
 
     Returns:
         list[dict] 动态列表
@@ -264,21 +294,22 @@ def fetch_xueqiu_posts(
     print(f"  目标日期: {target_date}")
     print(f"{'─'*50}")
 
-    # ① 优先读日缓存
-    cached = _load_daily_cache(target_date)
-    if cached is not None:
-        print(f"  [XUEQIU-CACHE HIT] {target_date}: {len(cached)} 条动态（来自本地缓存）")
-        _store_posts_to_sqlite(cached, target_date)
-        _log_fetch_summary(cached, target_date, "CACHE")
-        return cached
-
-    if skip_spider:
-        print("  [XUEQIU] INFO skip_spider=True，无缓存则跳过")
-        return []
-
     ids = user_ids or XUEQIU_USER_IDS
     if not ids:
         print("  [XUEQIU] WARN 未配置 XUEQIU_USER_IDS，跳过抓取")
+        return []
+
+    # ① 优先读日缓存（force 时跳过，并检查用户覆盖度防止脏缓存）
+    if not force:
+        cached = _load_daily_cache(target_date, expected_user_ids=ids)
+        if cached is not None:
+            print(f"  [XUEQIU-CACHE HIT] {target_date}: {len(cached)} 条动态（来自本地缓存）")
+            _store_posts_to_sqlite(cached, target_date)
+            _log_fetch_summary(cached, target_date, "CACHE")
+            return cached
+
+    if skip_spider:
+        print("  [XUEQIU] INFO skip_spider=True，无缓存则跳过")
         return []
 
     # ② 启动爬虫
@@ -292,6 +323,8 @@ def fetch_xueqiu_posts(
             )
     except Exception as e:
         print(f"  [XUEQIU] FAIL 爬虫异常: {e}")
+        if raise_on_error:
+            raise
         return []
 
     # ②b 过滤掉置顶帖/精华帖等超出时间窗口的动态
@@ -303,6 +336,7 @@ def fetch_xueqiu_posts(
         _merge_to_all(posts)
         _store_posts_to_sqlite(posts, target_date)
     else:
+        # 空结果也写入缓存，避免反复请求；但 force 不重写已有缓存
         _save_daily_cache(target_date, [])
 
     _log_fetch_summary(posts, target_date, "FETCH")
@@ -418,12 +452,37 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="雪球大V动态适配器")
     parser.add_argument("date", nargs="?", default=None, help="目标日期 YYYY-MM-DD，默认今天")
     parser.add_argument("--skip-spider", action="store_true", help="只读缓存，不启动爬虫")
+    parser.add_argument("--force", action="store_true", help="强制重新抓取，忽略本地缓存")
     parser.add_argument("--for-summary", action="store_true", help="打印按 user_id 分组的摘要输入")
     args = parser.parse_args()
 
     if args.for_summary:
         groups = get_xueqiu_posts_for_summary(args.date or date.today().isoformat())
         print(json.dumps(groups, ensure_ascii=False, indent=2))
-    else:
-        posts = fetch_xueqiu_posts(args.date, skip_spider=args.skip_spider)
-        print(f"共 {len(posts)} 条动态")
+        sys.exit(0)
+
+    target_date = args.date or date.today().isoformat()
+    expected_ids = set(XUEQIU_USER_IDS)
+
+    try:
+        posts = fetch_xueqiu_posts(
+            target_date,
+            skip_spider=args.skip_spider,
+            force=args.force,
+            raise_on_error=True,
+        )
+    except Exception as e:
+        print(f"[EXIT] 爬虫异常，退出码 1: {e}")
+        sys.exit(1)
+
+    actual_ids = {str(p.get("user_id", "")) for p in posts}
+    missing_ids = expected_ids - actual_ids
+
+    print(f"\n共 {len(posts)} 条动态，覆盖 {len(actual_ids)}/{len(expected_ids)} 位大V")
+
+    if missing_ids:
+        names = _user_id_to_name(missing_ids)
+        print(f"[EXIT] 缺失大V: {names}，退出码 1")
+        sys.exit(1)
+
+    sys.exit(0)

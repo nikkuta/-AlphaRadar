@@ -327,3 +327,27 @@ ALTER TABLE xueqiu_summaries ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Public read xueqiu_summaries" ON xueqiu_summaries;
 CREATE POLICY "Public read xueqiu_summaries" ON xueqiu_summaries
     FOR SELECT USING (true);
+
+-- ── 11. xueqiu_posts 雪球大V原始动态 ──────────────────────────
+CREATE TABLE IF NOT EXISTS xueqiu_posts (
+    date            TEXT NOT NULL,
+    user_id         TEXT NOT NULL,
+    user_name       TEXT,
+    post_id         TEXT NOT NULL,
+    datetime        TEXT,
+    relative_time   TEXT,
+    content         TEXT,
+    content_hash    TEXT,
+    like_count      INTEGER DEFAULT 0,
+    comment_count   INTEGER DEFAULT 0,
+    repost_count    INTEGER DEFAULT 0,
+    post_url        TEXT,
+    fetched_at      TEXT,
+    PRIMARY KEY (post_id)
+);
+CREATE INDEX IF NOT EXISTS idx_xueqiu_posts_date ON xueqiu_posts(date);
+CREATE INDEX IF NOT EXISTS idx_xueqiu_posts_user ON xueqiu_posts(user_id);
+ALTER TABLE xueqiu_posts ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Public read xueqiu_posts" ON xueqiu_posts;
+CREATE POLICY "Public read xueqiu_posts" ON xueqiu_posts
+    FOR SELECT USING (true);

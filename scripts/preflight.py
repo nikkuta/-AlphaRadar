@@ -110,10 +110,10 @@ def check_l4_smoke() -> tuple[bool, str]:
 
 
 def check_l5_xueqiu_gaps(date: str, lookback_days: int = 5) -> tuple[bool, str]:
-    """L5: 检查最近 N 个交易日内是否有缺失的大V摘要日期。"""
+    """L5: 检查最近 N 个交易日内大V摘要是否完整（日期 + 用户覆盖度）。"""
     try:
         import tushare as ts
-        from settings import TUSHARE_TOKEN
+        from settings import TUSHARE_TOKEN, XUEQIU_USER_IDS
         from core.db import get_connection
 
         ts.set_token(TUSHARE_TOKEN)
@@ -129,24 +129,53 @@ def check_l5_xueqiu_gaps(date: str, lookback_days: int = 5) -> tuple[bool, str]:
         trading_days = cal[cal['is_open'] == 1]['cal_date'].tolist()
         trading_days = sorted(trading_days)[-lookback_days:]
 
+        expected_users = set(XUEQIU_USER_IDS)
+        if not expected_users:
+            return True, "L5 [WARN] 未配置 XUEQIU_USER_IDS，跳过覆盖度检查"
+
         conn = get_connection()
+        start_iso = f"{trading_days[0][:4]}-{trading_days[0][4:6]}-{trading_days[0][6:8]}"
         rows = conn.execute(
-            "SELECT DISTINCT date FROM xueqiu_summaries WHERE date >= ? ORDER BY date",
-            (f"{trading_days[0][:4]}-{trading_days[0][4:6]}-{trading_days[0][6:8]}",)
+            "SELECT date, user_id FROM xueqiu_summaries WHERE date >= ? ORDER BY date",
+            (start_iso,)
         ).fetchall()
         conn.close()
 
         existing_dates = {r[0] for r in rows}
         trading_days_iso = [f"{d[:4]}-{d[4:6]}-{d[6:8]}" for d in trading_days]
-        missing = [d for d in trading_days_iso if d not in existing_dates]
+        missing_dates = [d for d in trading_days_iso if d not in existing_dates]
 
-        if missing:
-            cmds = "\n".join([f"  python scripts/pipeline.py {d.replace('-', '')}" for d in missing])
-            return True, (
-                f"L5 [WARN] 最近 {len(trading_days)} 个交易日中，以下日期缺失大V摘要: {', '.join(missing)}\n"
+        messages = []
+        if missing_dates:
+            cmds = "\n".join([f"  python scripts/pipeline.py {d.replace('-', '')}" for d in missing_dates])
+            messages.append(
+                f"L5 [WARN] 最近 {len(trading_days)} 个交易日中，"
+                f"以下日期缺失大V摘要: {', '.join(missing_dates)}\n"
                 f"  如需补跑，可执行:\n{cmds}"
             )
-        return True, f"L5 [OK] 最近 {len(trading_days)} 个交易日大V摘要无缺失"
+
+        # 用户覆盖度检查
+        users_by_date: dict[str, set[str]] = {}
+        for d, uid in rows:
+            if d in trading_days_iso:
+                users_by_date.setdefault(d, set()).add(uid)
+
+        coverage_issues = []
+        for d in trading_days_iso:
+            actual_users = users_by_date.get(d, set())
+            missing_users = expected_users - actual_users
+            if missing_users:
+                coverage_issues.append(f"{d}: 缺失 {len(missing_users)} 位大V ({', '.join(sorted(missing_users))})")
+
+        if coverage_issues:
+            messages.append(
+                "L5 [WARN] 以下交易日大V摘要覆盖不完整:\n  "
+                + "\n  ".join(coverage_issues)
+            )
+
+        if messages:
+            return True, "\n".join(messages)
+        return True, f"L5 [OK] 最近 {len(trading_days)} 个交易日大V摘要无缺失且用户覆盖完整"
     except Exception as e:
         return True, f"L5 [WARN] 大V摘要缺口检查失败: {e}"
 

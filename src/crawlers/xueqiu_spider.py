@@ -218,17 +218,40 @@ class XueqiuCrawler:
 
         self._log("启动 Chrome ...")
         co = ChromiumOptions()
+
+        # 关键：自动选择空闲调试端口，避免 9222 被占用时握手 404
+        co.auto_port(True)
+
         if self._headless:
             co.headless(True)
             co.set_argument("--headless=new")
+
+        # 反检测 + 稳定参数（Windows / Linux 无头兼容）
         co.set_user_agent(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
             "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         )
         co.set_argument("--disable-blink-features", "AutomationControlled")
         co.set_argument("--no-sandbox")
+        co.set_argument("--disable-dev-shm-usage")
+        co.set_argument("--disable-gpu")
+        co.set_argument("--disable-web-security", "false")
+        co.set_argument("--window-size", "1280,720")
 
-        self._page = ChromiumPage(co)
+        # 启动失败时重试 3 次（端口释放/浏览器启动竞争）
+        last_err = None
+        for attempt in range(1, 4):
+            try:
+                self._page = ChromiumPage(co)
+                break
+            except Exception as e:
+                last_err = e
+                self._log(f"  Chrome 启动失败（尝试 {attempt}/3）: {e}")
+                if attempt < 3:
+                    time.sleep(1.5)
+        else:
+            raise RuntimeError(f"Chrome 启动失败，已重试 3 次: {last_err}")
+
         self._log("Chrome 已启动")
 
         self._page.get("https://xueqiu.com/")
@@ -275,37 +298,59 @@ class XueqiuCrawler:
             self._page = None
             self._log("Chrome 已关闭")
 
-    def _fetch_api_page(self, user_id: str, page_num: int) -> tuple[list[dict], str | None]:
-        """请求 API 的单页数据。"""
+    def _fetch_api_page(
+        self, user_id: str, page_num: int, retries: int = 3
+    ) -> tuple[list[dict], str | None]:
+        """请求 API 的单页数据，支持 WAF/限流重试。"""
         if self._page is None:
             return [], "浏览器未启动"
 
         url = f"{self.API_BASE}?user_id={user_id}&page={page_num}"
-        self._log(f"  请求 API page={page_num}")
 
-        try:
-            self._page.get(url)
-            time.sleep(2)
-        except Exception as e:
-            return [], f"请求失败: {e}"
+        last_err = None
+        for attempt in range(1, retries + 1):
+            self._log(f"  请求 API page={page_num} (尝试 {attempt}/{retries})")
 
-        html = self._page.html or ""
-        m = re.search(r'<pre>(.*?)</pre>', html, re.DOTALL)
-        if not m:
-            if "aliyun_waf" in html or "_waf_" in html:
-                return [], "被 WAF 拦截"
-            return [], "未找到 JSON 数据"
+            try:
+                self._page.get(url)
+                time.sleep(2)
+            except Exception as e:
+                last_err = f"请求失败: {e}"
+                time.sleep(1)
+                continue
 
-        try:
-            data = json.loads(m.group(1))
-        except json.JSONDecodeError as e:
-            return [], f"JSON 解析失败: {e}"
+            html = self._page.html or ""
+            m = re.search(r'<pre>(.*?)</pre>', html, re.DOTALL)
+            if not m:
+                if "aliyun_waf" in html or "_waf_" in html:
+                    last_err = "被 WAF 拦截"
+                    # WAF 时指数退避
+                    delay = 2 ** (attempt - 1) + random.random()
+                    self._log(f"  命中 WAF，{delay:.1f}s 后重试")
+                    time.sleep(delay)
+                    continue
+                return [], "未找到 JSON 数据"
 
-        if "error_description" in data:
-            return [], data["error_description"]
+            try:
+                data = json.loads(m.group(1))
+            except json.JSONDecodeError as e:
+                return [], f"JSON 解析失败: {e}"
 
-        statuses = data.get("statuses", data.get("list", []))
-        return statuses, None
+            if "error_description" in data:
+                err_msg = data["error_description"]
+                # 限流/服务端忙时重试
+                if any(k in err_msg.lower() for k in ("rate", "too many", "busy", "limit")):
+                    last_err = err_msg
+                    delay = 2 ** (attempt - 1) + random.random()
+                    self._log(f"  API 错误，{delay:.1f}s 后重试: {err_msg}")
+                    time.sleep(delay)
+                    continue
+                return [], err_msg
+
+            statuses = data.get("statuses", data.get("list", []))
+            return statuses, None
+
+        return [], last_err or "请求重试耗尽"
 
     def fetch_user_posts(
         self,

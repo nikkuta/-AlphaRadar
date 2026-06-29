@@ -227,6 +227,9 @@ python tests/test_theme_radar.py
 # 源码 emoji 回归测试
 python tests/test_no_emoji.py
 
+# 雪球爬虫单元测试
+python tests/test_xueqiu.py
+
 # 管线前置校验
 python scripts/preflight.py 20260624
 python scripts/preflight.py --quick
@@ -312,7 +315,7 @@ from core import db
 - L2：SQLite `signals` 表含必要列。
 - L3：`cache/daily/` 缓存存在（仅警告）。
 - L4：冒烟测试。
-- L5：近 5 个交易日雪球摘要无缺口（仅警告）。
+- L5：近 5 个交易日雪球摘要无缺口且覆盖全部配置大V（仅警告）。
 
 `--quick` 只跑 L0。
 
@@ -331,6 +334,10 @@ from core import db
 ### 6.6 源码编码回归测试 `tests/test_no_emoji.py`
 
 扫描 `.py` / `.sh` / `.bat` / `.ps1` 运行时源码文件，禁止 emoji/图标符号，防止 Windows GBK 终端输出异常。
+
+### 6.7 雪球爬虫测试 `tests/test_xueqiu.py`
+
+覆盖 Cookie 解析、HTML 清洗、status 标准化、±7 天窗口过滤、posts_hash、摘要幂等、日缓存脏数据检测、`fetch_xueqiu_posts` force/skip/error 行为。
 
 ---
 
