@@ -14,7 +14,7 @@ PROJECT_ROOT=$(pwd)
 echo "[HOOK] L4: Smoke test (quick)..."
 python tests/smoke_test.py --quick
 if [ $? -ne 0 ]; then
-    echo "[HOOK] ❌ Smoke test failed. Commit aborted."
+    echo "[HOOK] [FAIL] Smoke test failed. Commit aborted."
     echo "[HOOK] Run 'python tests/smoke_test.py' for details."
     exit 1
 fi
@@ -23,10 +23,10 @@ fi
 echo "[HOOK] L0: Preflight (quick)..."
 python scripts/preflight.py --quick
 if [ $? -ne 0 ]; then
-    echo "[HOOK] ❌ Preflight failed. Commit aborted."
+    echo "[HOOK] [FAIL] Preflight failed. Commit aborted."
     echo "[HOOK] Run 'python scripts/preflight.py' for details."
     exit 1
 fi
 
-echo "[HOOK] ✅ All checks passed. Proceeding with commit."
+echo "[HOOK] [OK] All checks passed. Proceeding with commit."
 exit 0
