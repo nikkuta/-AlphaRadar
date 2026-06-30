@@ -37,6 +37,7 @@ AlphaRadar V1 — 全自动管线 (Pipeline)
 
 import sys
 import os
+import io
 import json
 import signal
 import time
@@ -44,6 +45,12 @@ import subprocess
 import platform
 from datetime import datetime
 from pathlib import Path
+
+# Windows GBK 控制台兼容：强制 stdout/stderr 使用 UTF-8，无法编码字符用替换符
+# 避免子进程输出中的异常字节导致 print 时崩溃
+if sys.platform == "win32":
+    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
+    sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8", errors="replace")
 
 # ── 项目根目录 ─────────────────────────────────────────────────────────────────
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -523,7 +530,7 @@ def _kill_port_8000():
             # netstat -ano | findstr :8000 → 提取 LISTENING 行的 PID
             result = subprocess.run(
                 ["cmd", "/c", 'netstat -ano | findstr :8000 | findstr LISTENING'],
-                capture_output=True, text=True, timeout=5
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5
             )
             for line in result.stdout.strip().split("\n"):
                 parts = line.strip().split()
@@ -531,7 +538,7 @@ def _kill_port_8000():
                     pid = parts[-1]
                     subprocess.run(
                         ["taskkill", "/PID", pid, "/F"],
-                        capture_output=True, timeout=5
+                        capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5
                     )
                     print(f"[CHAT] taskkill 已释放端口 8000 (PID={pid})")
                     time.sleep(1)
@@ -539,7 +546,7 @@ def _kill_port_8000():
         else:
             result = subprocess.run(
                 ["fuser", "-k", "8000/tcp"],
-                capture_output=True, text=True, timeout=5
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5
             )
             if "8000" in (result.stdout + result.stderr):
                 print("[CHAT] fuser 已释放端口 8000")
@@ -701,7 +708,7 @@ def run_pipeline(
     if not skip_preflight:
         print(f"\n[PIPELINE] [PREFLIGHT] 运行管线前置校验...")
         preflight_cmd = [sys.executable, "scripts/preflight.py", date]
-        preflight_result = subprocess.run(preflight_cmd, capture_output=True, text=True, encoding="utf-8")
+        preflight_result = subprocess.run(preflight_cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
         print(preflight_result.stdout)
         if preflight_result.returncode != 0:
             print("[PIPELINE] [PREFLIGHT] [FAIL] 前置校验失败，管线终止")

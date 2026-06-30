@@ -252,16 +252,18 @@ def score_single_stock(
     style_match = macro_result.get("style_match", {})
     theme_match = macro_result.get("theme_match", {})
     climate_label = {"green": "多头", "yellow": "震荡", "red": "空头"}.get(traffic.get("climate", ""), traffic.get("climate", "?"))
+    style_label = style_match.get("style", "?")
+    cap_label = style_match.get("cap_label", "未知")
     macro_reason = (
         f"大盘{climate_label}趋势({traffic.get('score',0)}分)。"
-        f"市值匹配今日{style_match.get('style','?')}风格({style_match.get('score',0)}分)。"
+        f"市值匹配今日{style_label}风格（{cap_label}）({style_match.get('score',0)}分)。"
         f"业务与主线【{theme_match.get('matched_theme','无主线')}】相似度{theme_match.get('similarity',0):.2f}({theme_match.get('score',0)}分)。"
     )
 
     # ── 结构化打分明细 ────────────────────────────────────
     macro_breakdown = [
         {"reason": f"大盘{climate_label}趋势", "points": traffic.get("score", 0)},
-        {"reason": f"市值匹配今日{style_match.get('style','?')}风格", "points": style_match.get("score", 0)},
+        {"reason": f"市值匹配今日{style_label}风格（{cap_label}）", "points": style_match.get("score", 0)},
     ]
     if theme_match.get("matched_theme") and theme_match["matched_theme"] != "无主线":
         macro_breakdown.append({

@@ -10,10 +10,16 @@ AlphaRadar Harness — 管线前置校验 (Pipeline Pre-flight)
 
 import sys
 import os
+import io
 import subprocess
 import argparse
 from pathlib import Path
 from datetime import datetime, timedelta
+
+# Windows GBK 控制台兼容：强制 stdout/stderr 使用 UTF-8，无法编码字符用替换符
+if sys.platform == "win32":
+    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
+    sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8", errors="replace")
 
 # ── 路径注入 ──────────────────────────────────────────────────────────
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -98,7 +104,7 @@ def check_l4_smoke() -> tuple[bool, str]:
     try:
         result = subprocess.run(
             [sys.executable, str(smoke_script), "--quick"],
-            capture_output=True, text=True, timeout=60,
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
         )
         if result.returncode != 0:
             return False, f"L4 [FAIL] 冒烟测试失败:\n{result.stdout}\n{result.stderr}"

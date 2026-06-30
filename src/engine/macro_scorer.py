@@ -100,15 +100,28 @@ def _get_traffic_light_score(date: str) -> Dict[str, Any]:
 #  4b: 风格偏好匹配分 (30分)
 # ═══════════════════════════════════════════════════════════════════════════════
 
+def _is_a_share(ts_code: str) -> bool:
+    """判断是否为 A 股主板/创业板/科创板（排除 B 股、北交所、新三板等）。"""
+    code = ts_code.split(".")[0] if "." in ts_code else ts_code
+    return (
+        code.startswith("60")    # 上证主板
+        or code.startswith("00")  # 深证主板
+        or code.startswith("30")  # 创业板
+        or code.startswith("68")  # 科创板
+    )
+
+
 def _fetch_market_cap(date: str) -> pd.DataFrame:
-    """从 Tushare daily_basic 获取全市场总市值，带缓存。"""
+    """从 Tushare daily_basic 获取 A 股主板/创业板/科创板总市值，带缓存。"""
     # 检查缓存
     if MARKET_CAP_CACHE_FILE.exists():
         df = pd.read_csv(MARKET_CAP_CACHE_FILE, dtype={"ts_code": str, "trade_date": str})
         if date in df["trade_date"].values:
             cache_mtime = MARKET_CAP_CACHE_FILE.stat().st_mtime
             if datetime.fromtimestamp(cache_mtime).date() == datetime.now().date():
-                return df[df["trade_date"] == date]
+                df = df[df["trade_date"] == date]
+                df = df[df["ts_code"].apply(_is_a_share)]
+                return df
 
     # 调用 Tushare
     try:
@@ -125,9 +138,17 @@ def _fetch_market_cap(date: str) -> pd.DataFrame:
         if df is None or df.empty:
             return pd.DataFrame()
 
+        # 只保留 A 股主板/创业板/科创板，排除 B 股/北交所/新三板
+        before = len(df)
+        df = df[df["ts_code"].apply(_is_a_share)]
+        filtered = before - len(df)
+        if filtered:
+            print(f"  [MACRO] 过滤非 A 股样本: {filtered} 只")
+
         # 合并写入缓存（增量）
         if MARKET_CAP_CACHE_FILE.exists():
             existing = pd.read_csv(MARKET_CAP_CACHE_FILE, dtype={"ts_code": str, "trade_date": str})
+            existing = existing[existing["ts_code"].apply(_is_a_share)]
             df = pd.concat([existing, df], ignore_index=True)
             df.drop_duplicates(subset=["ts_code", "trade_date"], keep="last", inplace=True)
 
