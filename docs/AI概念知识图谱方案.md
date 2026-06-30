@@ -1,6 +1,6 @@
 # AlphaRadar AI 概念知识图谱方案
 
-> **版本**: V3.3 | **起草**: 2026-06-28 | **修订**: 2026-06-29（基于成本与落地性评审，明确标签低频维护、强度每日计算）  
+> **版本**: V3.4 | **起草**: 2026-06-28 | **修订**: 2026-06-30（升级为 3+1 正交双轨模型，吸收 DeepSeek 实现层优化建议）  
 > **性质**: 产品设计 + 技术方案  
 > **范围**: 从「单只股票信号」升级到「股票-概念-股票」知识图谱，重构选股逻辑  
 > **文档目的**: 供 DeepSeek / Gemini / 人工评审，确认方向后再进入实现
@@ -931,7 +931,7 @@ $$W_{i,k,t} = C_{i,k} \times \max(0, \rho_{i,k,t}) \times \Phi(\Delta RS_{i,t})$
 
 ```python
 def get_dominant_tag(ts_code, date):
-    tags = get_l3_tags(ts_code)
+    tags = get_l4_tags(ts_code)
     if not tags:
         return None
     return max(tags, key=lambda tag: concept_strength_today[tag])
