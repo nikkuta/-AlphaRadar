@@ -2546,6 +2546,9 @@ function renderModalEssays(signal) {
         return;
     }
 
+    // 按时间倒序排列，最新的显示在最上面
+    essays.sort((a, b) => (b.datetime || '').localeCompare(a.datetime || ''));
+
     listEl.innerHTML = `
         <h3 class="text-xs text-slate-500 font-semibold mb-2 uppercase tracking-wider">📄 原文 (${essays.length} 篇)</h3>
         ${essays.map((e, i) => `
