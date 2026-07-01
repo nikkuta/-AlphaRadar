@@ -211,9 +211,9 @@ def score_single_stock(
         sent_result = compute_sentiment_score(ts_code, stock_name, date)
     s_sent = sent_result["score"]
 
-    # ── Agent D 摘要（仅当 N ≥ 1） ───────────────────────────
+    # ── Agent D 摘要（当存在关联小作文时生成，含历史保留小作文） ──
     sentiment_summary = ""
-    if sent_result["mention_count"] >= 1:
+    if sent_result.get("matched_essays"):
         try:
             from ai.sentiment_summarizer import summarize_sentiment
             sentiment_summary = summarize_sentiment(
@@ -224,7 +224,12 @@ def score_single_stock(
 
     # 如果有摘要，更新情绪原因
     if sentiment_summary:
-        sent_reason = f"近5日捕捉到{sent_result['mention_count']}篇独立私域发酵。核心逻辑：【{sentiment_summary}】"
+        total_essays = len(sent_result.get("matched_essays", []))
+        recent_essays = sent_result.get("mention_count", 0)
+        if recent_essays == 0 and total_essays > 0:
+            sent_reason = f"近5日无私域发酵，历史关联 {total_essays} 篇小作文；核心逻辑：【{sentiment_summary}】"
+        else:
+            sent_reason = f"近5日捕捉到{recent_essays}篇独立私域发酵。核心逻辑：【{sentiment_summary}】"
     else:
         sent_reason = sent_result["reason"]
 
@@ -278,6 +283,7 @@ def score_single_stock(
 
     sentiment_breakdown = []
     N = sent_result.get("mention_count", 0)
+    total_essays = len(sent_result.get("matched_essays", []))
     if N > 0:
         sentiment_breakdown.append({
             "reason": f"近5日捕捉到{N}篇独立私域提及",
@@ -287,6 +293,17 @@ def score_single_stock(
             sentiment_breakdown.append({
                 "reason": f"{sentiment_summary}",
                 "points": None,  # 纯信息项，不加分
+            })
+    elif total_essays > N:
+        # 有近 5 日外的历史关联小作文保留展示
+        sentiment_breakdown.append({
+            "reason": f"近5日无私域提及，历史关联 {total_essays} 篇小作文保留展示",
+            "points": 0,
+        })
+        if sentiment_summary:
+            sentiment_breakdown.append({
+                "reason": f"{sentiment_summary}",
+                "points": None,
             })
     else:
         sentiment_breakdown.append({

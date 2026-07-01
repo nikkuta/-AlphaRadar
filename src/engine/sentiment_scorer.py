@@ -82,6 +82,33 @@ def _load_essays_for_window(target_date: str) -> List[Dict[str, str]]:
     return all_essays
 
 
+def _load_historical_essays_for_stock(ts_code: str, stock_name: str) -> List[Dict[str, str]]:
+    """从全量缓存中加载所有曾提到该股票的小作文（不限时间窗口）。
+
+    用途：保证曾被信号关联过的小作文在股票后续重新入选时仍可被展示，
+    避免仅因超过 5 日回溯窗口就无法查看历史关联小作文。
+    注意：这些历史小作文不参与 mention_count / sentiment_score 计算，
+    仅用于前端展示与摘要生成。
+    """
+    from crawlers.feishu_adapter import _load_all_essays
+
+    all_essays = _load_all_essays()
+    matched = []
+    seen_hashes = set()
+    for essay in all_essays:
+        content = essay.get("content", "")
+        if _match_stock_in_text(content, ts_code, stock_name):
+            h = essay.get("content_hash", "")
+            if h and h not in seen_hashes:
+                seen_hashes.add(h)
+                matched.append({
+                    "datetime": essay.get("datetime", ""),
+                    "content": content,
+                    "content_hash": h,
+                })
+    return matched
+
+
 def _match_stock_in_text(text: str, ts_code: str, stock_name: str) -> bool:
     """判断一篇小作文是否提到了给定的股票。
 
@@ -131,34 +158,43 @@ def compute_sentiment_score(
             "reason": str,           # 一句话说明
         }
     """
-    all_essays = _load_essays_for_window(target_date)
-
-    # 在全部小作文中匹配该股票
-    matched = []
+    # ── 近期小作文（5 日窗口，用于计分） ──
+    recent_essays = _load_essays_for_window(target_date)
+    recent_matched = []
     seen_hashes = set()
-    for essay in all_essays:
+    for essay in recent_essays:
         content = essay.get("content", "")
         if _match_stock_in_text(content, ts_code, stock_name):
             h = essay.get("content_hash", "")
             if h and h not in seen_hashes:  # 按 content_hash 去重
                 seen_hashes.add(h)
-                matched.append({
+                recent_matched.append({
                     "datetime": essay.get("datetime", ""),
                     "content": content,
                     "content_hash": h,
                 })
 
-    N = len(matched)
+    N = len(recent_matched)
 
-    # 阶梯映射
+    # 阶梯映射（仅基于近 5 日提及次数，避免历史小作文干扰当前情绪分）
     if N <= 3:
         score = SCORE_MAP.get(N, 0)
     else:
         score = SCORE_MAP_DEFAULT  # N >= 4 → 100
 
+    # ── 历史关联小作文（不限时间窗口，仅用于展示） ──
+    # 保证曾被信号关联过的小作文不被“超过 5 日窗口”而隐藏
+    historical_matched = _load_historical_essays_for_stock(ts_code, stock_name)
+    for essay in historical_matched:
+        if essay["content_hash"] not in seen_hashes:
+            seen_hashes.add(essay["content_hash"])
+
     # 生成原因说明
-    if N == 0:
+    H = len(historical_matched)
+    if N == 0 and H == 0:
         reason = "近5日无私域提及，完全依靠技术面与宏观面裸跑"
+    elif N == 0 and H > 0:
+        reason = f"近5日无私域提及，历史关联 {H} 篇小作文仍保留展示"
     elif N == 1:
         reason = "1篇私域提及，有资金或研究员开始尝试预热"
     elif N == 2:
@@ -171,7 +207,7 @@ def compute_sentiment_score(
     return {
         "score": score,
         "mention_count": N,
-        "matched_essays": matched,
+        "matched_essays": recent_matched + historical_matched,
         "reason": reason,
     }
 
@@ -192,24 +228,44 @@ def batch_compute_sentiment(
     Returns:
         {ts_code: sentiment_result_dict, ...}
     """
-    all_essays = _load_essays_for_window(target_date)
+    from crawlers.feishu_adapter import _load_all_essays
 
-    if not all_essays:
-        # 无飞书数据 → 全部返回 N=0
-        results = {}
-        for sig in signals:
-            code = sig.get("ts_code", "")
-            name = sig.get("name", "")
-            results[code] = {
-                "score": 0,
-                "mention_count": 0,
-                "matched_essays": [],
-                "reason": "无私域数据（飞书缓存为空）",
-            }
-        return results
+    recent_essays = _load_essays_for_window(target_date)
+    all_essays = _load_all_essays()  # 用于历史关联小作文兜底
 
     # 预处理：构建内容索引（避免 O(n*m) 重复遍历）
-    # 对所有小作文，构建股票匹配关系
+    # 对每篇小作文，预先计算它匹配哪些股票
+    code_to_name = {sig.get("ts_code", ""): sig.get("name", "") for sig in signals if sig.get("ts_code")}
+    stock_match_index: Dict[str, List[Dict[str, str]]] = {code: [] for code in code_to_name}
+    seen_recent_hashes: Dict[str, set] = {code: set() for code in code_to_name}
+    seen_historical_hashes: Dict[str, set] = {code: set() for code in code_to_name}
+
+    # ① 近期小作文索引
+    for essay in recent_essays:
+        content = essay.get("content", "")
+        h = essay.get("content_hash", "")
+        for code, name in code_to_name.items():
+            if _match_stock_in_text(content, code, name) and h and h not in seen_recent_hashes[code]:
+                seen_recent_hashes[code].add(h)
+                stock_match_index[code].append({
+                    "datetime": essay.get("datetime", ""),
+                    "content": content,
+                    "content_hash": h,
+                })
+
+    # ② 历史关联小作文索引（不限时间窗口，仅展示不计分）
+    for essay in all_essays:
+        content = essay.get("content", "")
+        h = essay.get("content_hash", "")
+        for code, name in code_to_name.items():
+            if _match_stock_in_text(content, code, name) and h and h not in seen_recent_hashes[code] and h not in seen_historical_hashes[code]:
+                seen_historical_hashes[code].add(h)
+                stock_match_index[code].append({
+                    "datetime": essay.get("datetime", ""),
+                    "content": content,
+                    "content_hash": h,
+                })
+
     results: Dict[str, Dict[str, Any]] = {}
     for sig in signals:
         code = sig.get("ts_code", "")
@@ -217,28 +273,19 @@ def batch_compute_sentiment(
         if not code:
             continue
 
-        matched = []
-        seen_hashes = set()
-        for essay in all_essays:
-            content = essay.get("content", "")
-            if _match_stock_in_text(content, code, name):
-                h = essay.get("content_hash", "")
-                if h and h not in seen_hashes:
-                    seen_hashes.add(h)
-                    matched.append({
-                        "datetime": essay.get("datetime", ""),
-                        "content": content,
-                        "content_hash": h,
-                    })
+        recent_matched_count = len(seen_recent_hashes.get(code, set()))
+        historical_matched_count = len(seen_historical_hashes.get(code, set()))
+        N = recent_matched_count
 
-        N = len(matched)
         if N <= 3:
             score = SCORE_MAP.get(N, 0)
         else:
             score = SCORE_MAP_DEFAULT
 
-        if N == 0:
+        if N == 0 and historical_matched_count == 0:
             reason = "近5日无私域提及，完全依靠技术面与宏观面裸跑"
+        elif N == 0 and historical_matched_count > 0:
+            reason = f"近5日无私域提及，历史关联 {historical_matched_count} 篇小作文仍保留展示"
         elif N == 1:
             reason = "1篇私域提及，有资金或研究员开始尝试预热"
         elif N == 2:
@@ -251,7 +298,7 @@ def batch_compute_sentiment(
         results[code] = {
             "score": score,
             "mention_count": N,
-            "matched_essays": matched,
+            "matched_essays": stock_match_index.get(code, []),
             "reason": reason,
         }
 
