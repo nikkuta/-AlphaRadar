@@ -4,7 +4,7 @@ AlphaRadar V3.8 — 飞书情绪匹配与频次统计模块
 
 核心理念: "自然日去重频次法 (Unique Frequency Method)"
 
-  1. 从 feishu_adapter 加载飞书消息（近 5 个自然日）
+  1. 从 feishu_adapter 加载飞书消息（近 7 个自然日）
   2. 对每只股票，在消息内容中匹配股票名称/代码
   3. 按 content_hash 去重后统计独立提及次数 N
   4. 阶梯映射 (V3.8): N=0→0分, N=1→25分, N=2→50分, N=3→75分, N≥4→100分
@@ -31,7 +31,7 @@ for _p in [_SRC_DIR, str(_PROJECT_ROOT)]:
 from config.settings import NEWS_CACHE_DIR
 
 # ── 常量 ──────────────────────────────────────────────────────────────────────
-SENTIMENT_LOOKBACK_DAYS = 5   # 自然日回溯天数（含今天）
+SENTIMENT_LOOKBACK_DAYS = 7   # 自然日回溯天数（含今天）
 
 # 阶梯映射 (V3.8: 5档重校准)
 SCORE_MAP = {0: 0, 1: 25, 2: 50, 3: 75}
@@ -86,7 +86,7 @@ def _load_historical_essays_for_stock(ts_code: str, stock_name: str) -> List[Dic
     """从全量缓存中加载所有曾提到该股票的小作文（不限时间窗口）。
 
     用途：保证曾被信号关联过的小作文在股票后续重新入选时仍可被展示，
-    避免仅因超过 5 日回溯窗口就无法查看历史关联小作文。
+    避免仅因超过 7 日回溯窗口就无法查看历史关联小作文。
     注意：这些历史小作文不参与 mention_count / sentiment_score 计算，
     仅用于前端展示与摘要生成。
     """
@@ -158,7 +158,7 @@ def compute_sentiment_score(
             "reason": str,           # 一句话说明
         }
     """
-    # ── 近期小作文（5 日窗口，用于计分） ──
+    # ── 近期小作文（7 日窗口，用于计分） ──
     recent_essays = _load_essays_for_window(target_date)
     recent_matched = []
     seen_hashes = set()
@@ -176,14 +176,14 @@ def compute_sentiment_score(
 
     N = len(recent_matched)
 
-    # 阶梯映射（仅基于近 5 日提及次数，避免历史小作文干扰当前情绪分）
+    # 阶梯映射（仅基于近 7 日提及次数，避免历史小作文干扰当前情绪分）
     if N <= 3:
         score = SCORE_MAP.get(N, 0)
     else:
         score = SCORE_MAP_DEFAULT  # N >= 4 → 100
 
     # ── 历史关联小作文（不限时间窗口，仅用于展示） ──
-    # 保证曾被信号关联过的小作文不被“超过 5 日窗口”而隐藏
+    # 保证曾被信号关联过的小作文不被“超过 7 日窗口”而隐藏
     historical_matched = _load_historical_essays_for_stock(ts_code, stock_name)
     for essay in historical_matched:
         if essay["content_hash"] not in seen_hashes:
@@ -192,9 +192,9 @@ def compute_sentiment_score(
     # 生成原因说明
     H = len(historical_matched)
     if N == 0 and H == 0:
-        reason = "近5日无私域提及，完全依靠技术面与宏观面裸跑"
+        reason = "近7日无私域提及，完全依靠技术面与宏观面裸跑"
     elif N == 0 and H > 0:
-        reason = f"近5日无私域提及，历史关联 {H} 篇小作文仍保留展示"
+        reason = f"近7日无私域提及，历史关联 {H} 篇小作文仍保留展示"
     elif N == 1:
         reason = "1篇私域提及，有资金或研究员开始尝试预热"
     elif N == 2:
@@ -208,7 +208,7 @@ def compute_sentiment_score(
         "score": score,
         "mention_count": N,
         "matched_essays": recent_matched + historical_matched,
-        "recent_matched_essays": recent_matched,  # 仅近5日，用于 AI 摘要生成
+        "recent_matched_essays": recent_matched,  # 仅近7日，用于 AI 摘要生成
         "reason": reason,
     }
 
@@ -290,9 +290,9 @@ def batch_compute_sentiment(
             score = SCORE_MAP_DEFAULT
 
         if N == 0 and historical_matched_count == 0:
-            reason = "近5日无私域提及，完全依靠技术面与宏观面裸跑"
+            reason = "近7日无私域提及，完全依靠技术面与宏观面裸跑"
         elif N == 0 and historical_matched_count > 0:
-            reason = f"近5日无私域提及，历史关联 {historical_matched_count} 篇小作文仍保留展示"
+            reason = f"近7日无私域提及，历史关联 {historical_matched_count} 篇小作文仍保留展示"
         elif N == 1:
             reason = "1篇私域提及，有资金或研究员开始尝试预热"
         elif N == 2:
@@ -306,7 +306,7 @@ def batch_compute_sentiment(
             "score": score,
             "mention_count": N,
             "matched_essays": stock_match_index.get(code, []),
-            "recent_matched_essays": recent_match_index.get(code, []),  # 仅近5日，用于 AI 摘要
+            "recent_matched_essays": recent_match_index.get(code, []),  # 仅近7日，用于 AI 摘要
             "reason": reason,
         }
 

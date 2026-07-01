@@ -533,7 +533,7 @@ def build_data_message(signal_data: Dict[str, Any]) -> str:
   主线匹配: {theme_name}（相似度{theme_similarity:.2f}，{theme_score}/30）
   AI概念: {ai_concept} | 市值: {stock_style}（风格{style_score}/30）
 【情绪面】
-{mention_count > 0 and f'私域提及 {mention_count} 篇' or '近5日无私域提及'}
+{mention_count > 0 and f'私域提及 {mention_count} 篇' or '近7日无私域提及'}
 {f'核心逻辑: {sentiment_summary}' if sentiment_summary else ''}
 ══ 第四层：参考 ══
 三维诊断（技术/宏观/情绪内部诊断，可引用但不要复述）:

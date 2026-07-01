@@ -1753,7 +1753,7 @@ function applySignalFilter(signals) {
                 </td>
                 <td class="px-1 py-2 text-center font-mono text-[10px] sm:text-xs text-slate-400">${tech}</td>
                 <td class="px-1 py-2 text-center font-mono text-[10px] sm:text-xs text-slate-400">${macro}</td>
-                <td class="px-1 py-2 text-center font-mono text-[10px] sm:text-xs text-slate-400">${sent}${hasHistoricalOnly ? '<span class="text-[8px] text-slate-600 align-top ml-0.5" title="近5日无私域提及，但有历史小作文参考">*</span>' : ''}</td>
+                <td class="px-1 py-2 text-center font-mono text-[10px] sm:text-xs text-slate-400">${sent}${hasHistoricalOnly ? '<span class="text-[8px] text-slate-600 align-top ml-0.5" title="近7日无私域提及，但有历史小作文参考">*</span>' : ''}</td>
                 <td class="px-2 sm:px-3 py-2 text-slate-400 text-[10px] sm:text-xs whitespace-nowrap">${s.industry || '—'}</td>
             </tr>
             <tr id="${detailId}" class="expand-detail">
@@ -1761,8 +1761,8 @@ function applySignalFilter(signals) {
                     <div class="py-2 sm:py-3 space-y-2 border-t border-slate-700/20">
                         ${s.private_sentiment ? `
                         <div class="bg-violet-500/5 border border-violet-500/15 rounded p-2">
-                            <span class="text-[10px] text-violet-400 font-semibold uppercase tracking-wider">${(scores.sentiment_score || 0) > 0 ? 'Agent D · 近5日私域摘要' : 'Agent D · 历史私域摘要（参考）'}</span>
-                            ${(scores.sentiment_score || 0) === 0 ? '<span class="text-[10px] text-slate-500 ml-2">近5日无私域提及，情绪分 0</span>' : ''}
+                            <span class="text-[10px] text-violet-400 font-semibold uppercase tracking-wider">${(scores.sentiment_score || 0) > 0 ? 'Agent D · 近7日私域摘要' : 'Agent D · 历史私域摘要（参考）'}</span>
+                            ${(scores.sentiment_score || 0) === 0 ? '<span class="text-[10px] text-slate-500 ml-2">近7日无私域提及，情绪分 0</span>' : ''}
                             <p class="text-xs text-slate-400 mt-0.5 leading-relaxed">${s.private_sentiment}</p>
                         </div>` : ''}
                     </div>
@@ -2544,7 +2544,7 @@ function renderModalEssays(signal) {
     // 摘要标签动态化
     const headerEl = document.querySelector('#modalAgentD h3');
     if (headerEl) {
-        headerEl.textContent = sentScore > 0 ? 'Agent D · 近5日私域摘要' : 'Agent D · 历史私域摘要（参考）';
+        headerEl.textContent = sentScore > 0 ? 'Agent D · 近7日私域摘要' : 'Agent D · 历史私域摘要（参考）';
     }
     document.getElementById('modalAgentDText').textContent = signal.private_sentiment || '暂无小作文';
 
@@ -2575,7 +2575,7 @@ function renderModalEssays(signal) {
         // 兼容 YYYYMMDD 与 YYYY-MM-DD：Safari/部分浏览器无法解析 20260701
         const normSignalDate = String(signalDate).replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3');
         const cutoff = new Date(normSignalDate);
-        cutoff.setDate(cutoff.getDate() - 5);
+        cutoff.setDate(cutoff.getDate() - 7);
         cutoff.setHours(0, 0, 0, 0);
         if (!isNaN(cutoff.getTime())) {
             recentEssays = essays.filter(e => {
@@ -2608,7 +2608,7 @@ function renderModalEssays(signal) {
     }
 
     listEl.innerHTML = `
-        ${renderEssaySection('📄 近5日小作文（计入情绪分）', recentEssays, false)}
+        ${renderEssaySection('📄 近7日小作文（计入情绪分）', recentEssays, false)}
         ${renderEssaySection('📄 历史关联小作文（参考）', historicalEssays, true)}
     `;
 }
