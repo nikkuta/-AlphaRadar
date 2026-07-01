@@ -44,6 +44,25 @@ def send_feishu_message(webhook_url: str, content: str) -> bool:
         return False
 
 
+def send_pipeline_start(date: str, options: dict | None = None) -> bool:
+    """Send pipeline start notification to Feishu.
+
+    Args:
+        date: trade date in YYYYMMDD
+        options: optional dict of pipeline options (e.g. skip flags)
+    """
+    webhook_url = os.getenv("FEISHU_WEBHOOK_URL", "").strip()
+    if not webhook_url:
+        print("[NOTIFY] FEISHU_WEBHOOK_URL not configured, skipping start notification")
+        return False
+
+    lines = [f"[START] AlphaRadar pipeline started - {date}"]
+    if options:
+        opts = ", ".join(f"{k}={v}" for k, v in options.items())
+        lines.append(f"Options: {opts}")
+    return send_feishu_message(webhook_url, "\n".join(lines))
+
+
 def send_pipeline_report(date: str, total_duration: float, results: dict) -> bool:
     """Send pipeline execution report to Feishu.
 

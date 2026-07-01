@@ -45,12 +45,14 @@ import subprocess
 import platform
 from datetime import datetime
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 # Windows GBK 控制台兼容：强制 stdout/stderr 使用 UTF-8，无法编码字符用替换符
 # 避免子进程输出中的异常字节导致 print 时崩溃
 if sys.platform == "win32":
-    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
-    sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8", errors="replace")
+    # line_buffering=True 保证重定向到文件/管道时也能实时逐行刷新，避免后台日志 0 字节
+    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace", line_buffering=True)
+    sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8", errors="replace", line_buffering=True)
 
 # ── 项目根目录 ─────────────────────────────────────────────────────────────────
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -64,7 +66,7 @@ if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
 
 from settings import TUSHARE_TOKEN, LOCAL_DATA_START_DATE  # noqa: E402
-from core.notify import send_pipeline_report  # noqa: E402
+from core.notify import send_pipeline_report, send_pipeline_start  # noqa: E402
 
 # ── Pending 回填策略 ──────────────────────────────────────────────────────────
 # 默认只处理最近 N 个交易日的 pending，避免历史僵尸 pending 无限拖累管线速度
@@ -515,6 +517,58 @@ def _run_step(step_name: str, cmd: list, timeout: int = 3600) -> dict:
         return {"success": False, "duration": duration, "message": str(e)}
 
 
+def _run_step_capture(step_name: str, cmd: list, timeout: int = 3600) -> dict:
+    """执行单个管线步骤并捕获输出，用于并行步骤避免日志交错。
+
+    与 _run_step 的区别：本函数会等子进程结束后统一打印输出，
+    适合多个短步骤并发执行的场景。
+    """
+    start_time = time.time()
+    step_env = os.environ.copy()
+    step_env.setdefault("PYTHONIOENCODING", "utf-8")
+
+    try:
+        result = subprocess.run(
+            cmd,
+            cwd=str(PROJECT_ROOT),
+            timeout=timeout,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=step_env,
+        )
+        duration = time.time() - start_time
+        success = result.returncode == 0
+
+        output_lines = [
+            f"\n{'='*60}",
+            f"[PIPELINE] {step_name}",
+            f"[CMD] {' '.join(cmd)}",
+            f"{'='*60}",
+        ]
+        if result.stdout:
+            output_lines.append(result.stdout.rstrip())
+        if success:
+            output_lines.append(f"\n[OK] {step_name} 完成 ({duration:.1f}s)")
+        else:
+            output_lines.append(f"\n[FAIL] {step_name} 退出码: {result.returncode} ({duration:.1f}s)")
+            if result.stderr:
+                output_lines.append(result.stderr.rstrip())
+        print("\n".join(output_lines))
+        return {"success": success, "duration": duration, "message": "OK" if success else f"Exit code: {result.returncode}"}
+
+    except subprocess.TimeoutExpired:
+        duration = time.time() - start_time
+        print(f"\n[TIMEOUT] {step_name} 超时 ({timeout}s)")
+        return {"success": False, "duration": duration, "message": f"Timeout ({timeout}s)"}
+
+    except Exception as e:
+        duration = time.time() - start_time
+        print(f"\n[ERROR] {step_name} 异常: {e}")
+        return {"success": False, "duration": duration, "message": str(e)}
+
+
 # ═══════════════════════════════════════════════════════════════════════════════
 #  主管线
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -609,7 +663,7 @@ def _start_chat_service() -> dict:
             popen_kwargs["start_new_session"] = True
 
         proc = subprocess.Popen(
-            [sys.executable, str(PROJECT_ROOT / "app.py")],
+            [sys.executable, "-u", str(PROJECT_ROOT / "app.py")],
             **popen_kwargs,
         )
 
@@ -698,6 +752,22 @@ def run_pipeline(
         print(f"#  调试: scan_limit={scan_limit}")
     print(f"{'#'*60}")
 
+    # 发送管线启动通知（可选，不影响管线结果）
+    try:
+        start_options = {
+            "skip_feishu": skip_feishu,
+            "skip_xueqiu": skip_xueqiu,
+            "skip_radar": skip_radar,
+            "skip_theme": skip_theme,
+            "skip_scoring": skip_scoring,
+            "skip_visual": skip_visual,
+            "skip_tracker": skip_tracker,
+            "skip_sync": skip_sync,
+        }
+        send_pipeline_start(date, start_options)
+    except Exception as e:
+        print(f"[NOTIFY] 发送启动通知时出错: {e}")
+
     # ── 数据就绪预检：确保 Tushare 今天日线已更新 ────────────────────────────
     print(f"\n[PIPELINE] [WAIT] 等待 Tushare 日线数据就绪 ({date})...")
     if not _wait_for_tushare_data(date):
@@ -707,7 +777,7 @@ def run_pipeline(
     # Phase 4: 前置校验
     if not skip_preflight:
         print(f"\n[PIPELINE] [PREFLIGHT] 运行管线前置校验...")
-        preflight_cmd = [sys.executable, "scripts/preflight.py", date]
+        preflight_cmd = [sys.executable, "-u", "scripts/preflight.py", date]
         preflight_result = subprocess.run(preflight_cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
         print(preflight_result.stdout)
         if preflight_result.returncode != 0:
@@ -729,7 +799,7 @@ def run_pipeline(
         print(f"[PIPELINE] [WAL] checkpoint 跳过: {_e}")
 
     # ── Step 1: 全市场扫描 ────────────────────────────────
-    scan_cmd = [sys.executable, "scripts/scan_market.py", date]
+    scan_cmd = [sys.executable, "-u", "scripts/scan_market.py", date]
     if scan_limit > 0:
         scan_cmd.append(f"--scan-limit={scan_limit}")
     results["scan"] = _run_step("Step 1/7: 全市场扫描 (Tushare)", scan_cmd)
@@ -768,24 +838,35 @@ def run_pipeline(
         print("[PIPELINE] 阻断所有依赖 scan 的下游步骤。")
         print()
 
-    # ── Step 2: 飞书私域爬虫（独立于 scan，可单独执行）────────────────────────
+    # ── Step 2 + 2b: 飞书私域爬虫 与 雪球大V动态抓取 并行执行 ────────────────
+    # 两者均不依赖 scan 产出，仅依赖日期，可以并发以节省总耗时
+    parallel_tasks = {}
     if skip_feishu:
         print(f"\n[SKIP] Step 2/7: 飞书私域小作文拉取 (--skip-feishu)")
         results["feishu"] = {"success": True, "duration": 0, "message": "Skipped"}
     else:
         feishu_script = str(PROJECT_ROOT / "src" / "crawlers" / "feishu_adapter.py")
-        feishu_cmd = [sys.executable, feishu_script, date]
-        results["feishu"] = _run_step("Step 2/7: 飞书私域小作文拉取", feishu_cmd, timeout=120)
+        feishu_cmd = [sys.executable, "-u", feishu_script, date]
+        parallel_tasks["feishu"] = ("Step 2/7: 飞书私域小作文拉取", feishu_cmd, 120)
 
-    # ── Step 2b: 雪球大V动态抓取（独立于 scan，与飞书平行）────────────────────
     if skip_xueqiu:
         print(f"\n[SKIP] Step 2b/7: 雪球大V动态抓取 (--skip-xueqiu)")
         results["xueqiu"] = {"success": True, "duration": 0, "message": "Skipped"}
     else:
         xueqiu_date = f"{date[:4]}-{date[4:6]}-{date[6:8]}"  # YYYYMMDD → YYYY-MM-DD
         xueqiu_script = str(PROJECT_ROOT / "src" / "crawlers" / "xueqiu_adapter.py")
-        xueqiu_cmd = [sys.executable, xueqiu_script, xueqiu_date]
-        results["xueqiu"] = _run_step("Step 2b/7: 雪球大V动态抓取", xueqiu_cmd, timeout=300)
+        xueqiu_cmd = [sys.executable, "-u", xueqiu_script, xueqiu_date]
+        parallel_tasks["xueqiu"] = ("Step 2b/7: 雪球大V动态抓取", xueqiu_cmd, 300)
+
+    if parallel_tasks:
+        print(f"\n[PIPELINE] 并行执行: {', '.join(parallel_tasks.keys())}")
+        with ThreadPoolExecutor(max_workers=len(parallel_tasks)) as executor:
+            futures = {
+                key: executor.submit(_run_step_capture, name, cmd, timeout)
+                for key, (name, cmd, timeout) in parallel_tasks.items()
+            }
+            for key, future in futures.items():
+                results[key] = future.result()
 
     # ── Step 2c: 雪球大V AI 摘要（依赖 Step 2b，不依赖 scan）──────────────────
     if skip_xueqiu or not results.get("xueqiu", {}).get("success"):
@@ -794,7 +875,7 @@ def run_pipeline(
     else:
         xueqiu_date = f"{date[:4]}-{date[4:6]}-{date[6:8]}"  # YYYYMMDD → YYYY-MM-DD
         summary_script = str(PROJECT_ROOT / "src" / "ai" / "xueqiu_summarizer.py")
-        summary_cmd = [sys.executable, summary_script, xueqiu_date]
+        summary_cmd = [sys.executable, "-u", summary_script, xueqiu_date]
         results["xueqiu_summary"] = _run_step("Step 2c/7: 雪球大V AI 摘要", summary_cmd, timeout=300)
 
     # ── scan 失败阻断检查：以下步骤依赖 scan 产出 ───────────────────────────
@@ -817,7 +898,7 @@ def run_pipeline(
             print(f"\n[SKIP] Step 3/7: 大盘趋势 (--skip-radar)")
             results["radar"] = {"success": True, "duration": 0, "message": "Skipped"}
         else:
-            radar_cmd = [sys.executable, "src/radar/market_radar.py", date]
+            radar_cmd = [sys.executable, "-u", "src/radar/market_radar.py", date]
             results["radar"] = _run_step("Step 3/7: 大盘趋势", radar_cmd, timeout=300)
 
         # ── Step 4: 主线雷达 ────────────────────────────────────────────────────
@@ -825,7 +906,7 @@ def run_pipeline(
             print(f"\n[SKIP] Step 4/7: 主线雷达 (--skip-theme)")
             results["theme"] = {"success": True, "duration": 0, "message": "Skipped"}
         else:
-            theme_cmd = [sys.executable, "src/radar/theme_radar.py", date]
+            theme_cmd = [sys.executable, "-u", "src/radar/theme_radar.py", date]
             results["theme"] = _run_step("Step 4/7: 主线雷达 TOP100+AI聚类", theme_cmd, timeout=600)
 
         # ── Step 5: V3.0 三维融合打分 ───────────────────────────────────────────
@@ -833,7 +914,7 @@ def run_pipeline(
             print(f"\n[SKIP] Step 5/7: V3.0 打分引擎 (--skip-scoring)")
             results["scoring"] = {"success": True, "duration": 0, "message": "Skipped"}
         else:
-            scoring_cmd = [sys.executable, "src/engine/scoring_engine.py", date]
+            scoring_cmd = [sys.executable, "-u", "src/engine/scoring_engine.py", date]
             # 如果跳过了飞书私域，情绪维度会自动降级为 0
             results["scoring"] = _run_step("Step 5/7: V3.0 三维融合打分", scoring_cmd, timeout=1800)
 
@@ -842,7 +923,7 @@ def run_pipeline(
             print(f"\n[SKIP] Step 5b/7: AI 视觉评分 (--skip-visual)")
             results["visual"] = {"success": True, "duration": 0, "message": "Skipped"}
         else:
-            visual_cmd = [sys.executable, "scripts/visual_scorer.py", date, f"--model={visual_model}"]
+            visual_cmd = [sys.executable, "-u", "scripts/visual_scorer.py", date, f"--model={visual_model}"]
             if not visual_fallback:
                 visual_cmd.append("--no-fallback")
             results["visual"] = _run_step("Step 5b/7: AI 视觉图形评分", visual_cmd, timeout=1800)
@@ -852,7 +933,7 @@ def run_pipeline(
             print(f"\n[SKIP] Step 5c/7: MA10 动量追踪 (--skip-tracker)")
             results["tracker"] = {"success": True, "duration": 0, "message": "Skipped"}
         else:
-            tracker_cmd = [sys.executable, "scripts/tracker_engine.py", date]
+            tracker_cmd = [sys.executable, "-u", "scripts/tracker_engine.py", date]
             results["tracker"] = _run_step("Step 5c/7: T+10 MA10 动量守恒追踪", tracker_cmd, timeout=600)
 
     # ── Step 6: Supabase 同步 ──────────────────────────────────────────────
@@ -861,11 +942,11 @@ def run_pipeline(
         print(f"\n[SKIP] Step 6/7: Supabase 同步 (--skip-sync)")
         results["sync"] = {"success": True, "duration": 0, "message": "Skipped"}
     else:
-        sync_cmd = [sys.executable, "scripts/sync_to_supabase.py", date]
+        sync_cmd = [sys.executable, "-u", "scripts/sync_to_supabase.py", date]
         results["sync"] = _run_step("Step 6/7: Supabase 数据同步", sync_cmd, timeout=600)
         # tracker_engine 会更新历史信号日的 tracker 字段，必须全量同步 signals 表兜底
         if results["sync"]["success"]:
-            signals_sync_cmd = [sys.executable, "scripts/sync_to_supabase.py", "--table", "signals"]
+            signals_sync_cmd = [sys.executable, "-u", "scripts/sync_to_supabase.py", "--table", "signals"]
             results["sync_signals"] = _run_step("Step 6b/7: Supabase signals 全量同步", signals_sync_cmd, timeout=300)
 
     # ── Step 7: 对话代理服务（默认跳过，ECS 已接管；--start-chat 启用本地服务）──
