@@ -2535,18 +2535,31 @@ function renderModalScoring(signal) {
 
 // ── 小作文渲染：AI 摘要 + 原文列表 ─────────────────────
 function renderModalEssays(signal) {
-    // 摘要
+    // 解析 sentiment_score，用于动态标签
+    let scoring = {};
+    try { scoring = JSON.parse(signal.scoring_json || '{}').scoring_engine || {}; } catch(e) {}
+    const sentScore = scoring.scores?.sentiment_score || 0;
+
+    // 摘要标签动态化
+    const headerEl = document.querySelector('#modalAgentD h3');
+    if (headerEl) {
+        headerEl.textContent = sentScore > 0 ? 'Agent D · 近5日私域摘要' : 'Agent D · 历史私域摘要（参考）';
+    }
     document.getElementById('modalAgentDText').textContent = signal.private_sentiment || '暂无小作文';
 
     // 原文列表
     const listEl = document.getElementById('modalEssaysList');
     let essays = [];
     if (signal.matched_essays) {
-        try { essays = typeof signal.matched_essays === 'string' ? JSON.parse(signal.matched_essays) : signal.matched_essays; } catch(e) {}
+        try { essays = typeof signal.matched_essays === 'string' ? JSON.parse(signal.matched_essays) : signal.matched_essays; } catch(e) {
+            console.warn('[renderModalEssays] matched_essays parse failed:', e);
+        }
     }
 
     if (!essays || essays.length === 0) {
-        listEl.innerHTML = '';
+        listEl.innerHTML = signal.private_sentiment
+            ? '<p class="text-xs text-slate-500 mt-2">小作文原文未加载或已过期</p>'
+            : '';
         return;
     }
 
