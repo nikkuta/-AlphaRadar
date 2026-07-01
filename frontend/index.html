@@ -1715,6 +1715,9 @@ function applySignalFilter(signals) {
         const tech = scores.tech_score ?? '-';
         const macro = scores.macro_score ?? '-';
         const sent = scores.sentiment_score ?? '-';
+        let matchedEssays = [];
+        try { matchedEssays = s.matched_essays ? JSON.parse(s.matched_essays) : []; } catch(e) {}
+        const hasHistoricalOnly = (scores.sentiment_score || 0) === 0 && matchedEssays.length > 0;
         const isResonance = scoring?.engine_states?.is_resonance_active || false;
 
         const ts = s.total_score || 0;
@@ -1749,7 +1752,7 @@ function applySignalFilter(signals) {
                 </td>
                 <td class="px-1 py-2 text-center font-mono text-[10px] sm:text-xs text-slate-400">${tech}</td>
                 <td class="px-1 py-2 text-center font-mono text-[10px] sm:text-xs text-slate-400">${macro}</td>
-                <td class="px-1 py-2 text-center font-mono text-[10px] sm:text-xs text-slate-400">${sent}</td>
+                <td class="px-1 py-2 text-center font-mono text-[10px] sm:text-xs text-slate-400">${sent}${hasHistoricalOnly ? '<span class="text-[8px] text-slate-600 align-top ml-0.5" title="近5日无私域提及，但有历史小作文参考">*</span>' : ''}</td>
                 <td class="px-2 sm:px-3 py-2 text-slate-400 text-[10px] sm:text-xs whitespace-nowrap">${s.industry || '—'}</td>
             </tr>
             <tr id="${detailId}" class="expand-detail">
@@ -1757,7 +1760,8 @@ function applySignalFilter(signals) {
                     <div class="py-2 sm:py-3 space-y-2 border-t border-slate-700/20">
                         ${s.private_sentiment ? `
                         <div class="bg-violet-500/5 border border-violet-500/15 rounded p-2">
-                            <span class="text-[10px] text-violet-400 font-semibold uppercase tracking-wider">Agent D · 私域摘要</span>
+                            <span class="text-[10px] text-violet-400 font-semibold uppercase tracking-wider">${(scores.sentiment_score || 0) > 0 ? 'Agent D · 近5日私域摘要' : 'Agent D · 历史私域摘要（参考）'}</span>
+                            ${(scores.sentiment_score || 0) === 0 ? '<span class="text-[10px] text-slate-500 ml-2">近5日无私域提及，情绪分 0</span>' : ''}
                             <p class="text-xs text-slate-400 mt-0.5 leading-relaxed">${s.private_sentiment}</p>
                         </div>` : ''}
                     </div>
@@ -2549,14 +2553,45 @@ function renderModalEssays(signal) {
     // 按时间倒序排列，最新的显示在最上面
     essays.sort((a, b) => (b.datetime || '').localeCompare(a.datetime || ''));
 
+    // 按 5 日窗口切分：近期（计入情绪分） vs 历史（仅参考）
+    const signalDate = signal.date || signal.trade_date;
+    let recentEssays = essays;
+    let historicalEssays = [];
+    if (signalDate) {
+        const cutoff = new Date(signalDate);
+        cutoff.setDate(cutoff.getDate() - 5);
+        cutoff.setHours(0, 0, 0, 0);
+        recentEssays = essays.filter(e => {
+            if (!e.datetime) return false;
+            const dt = new Date(e.datetime.replace(' ', 'T'));
+            return dt >= cutoff;
+        });
+        historicalEssays = essays.filter(e => {
+            if (!e.datetime) return false;
+            const dt = new Date(e.datetime.replace(' ', 'T'));
+            return dt < cutoff;
+        });
+    }
+
+    function renderEssaySection(title, items, isHistorical) {
+        if (!items || items.length === 0) return '';
+        const colorClass = isHistorical ? 'text-slate-500' : 'text-slate-500';
+        const borderClass = isHistorical ? 'border-slate-600/10' : 'border-violet-500/15';
+        const bgClass = isHistorical ? 'bg-slate-500/5' : 'glass-card';
+        return `
+            <h3 class="text-xs ${colorClass} font-semibold mb-2 uppercase tracking-wider">${title} (${items.length} 篇)</h3>
+            ${items.map((e, i) => `
+                <div class="${bgClass} ${borderClass} border rounded-lg p-3 mb-2">
+                    <div class="text-[10px] text-slate-600 mb-1">${e.datetime || ''}</div>
+                    <p class="text-sm text-slate-300 leading-relaxed whitespace-pre-wrap">${(e.content || '').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>
+                </div>
+            `).join('')}
+        `;
+    }
+
     listEl.innerHTML = `
-        <h3 class="text-xs text-slate-500 font-semibold mb-2 uppercase tracking-wider">📄 原文 (${essays.length} 篇)</h3>
-        ${essays.map((e, i) => `
-            <div class="glass-card rounded-lg p-3">
-                <div class="text-[10px] text-slate-600 mb-1">${e.datetime || ''}</div>
-                <p class="text-sm text-slate-300 leading-relaxed whitespace-pre-wrap">${(e.content || '').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>
-            </div>
-        `).join('')}
+        ${renderEssaySection('📄 近5日小作文（计入情绪分）', recentEssays, false)}
+        ${renderEssaySection('📄 历史关联小作文（参考）', historicalEssays, true)}
     `;
 }
 
