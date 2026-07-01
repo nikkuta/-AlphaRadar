@@ -211,14 +211,15 @@ def score_single_stock(
         sent_result = compute_sentiment_score(ts_code, stock_name, date)
     s_sent = sent_result["score"]
 
-    # ── Agent D 摘要（当存在关联小作文时生成，含历史保留小作文） ──
+    # ── Agent D 摘要 ──
+    # 优先用近5日小作文生成摘要，保证与前端"近5日私域摘要"标签一致；
+    # 近5日为空时 fallback 到全部（即历史小作文），对应"历史私域摘要（参考）"。
+    summary_essays = sent_result.get("recent_matched_essays") or sent_result.get("matched_essays", [])
     sentiment_summary = ""
-    if sent_result.get("matched_essays"):
+    if summary_essays:
         try:
             from ai.sentiment_summarizer import summarize_sentiment
-            sentiment_summary = summarize_sentiment(
-                sent_result["matched_essays"], stock_name
-            )
+            sentiment_summary = summarize_sentiment(summary_essays, stock_name)
         except Exception:
             sentiment_summary = ""
 
@@ -317,7 +318,8 @@ def score_single_stock(
         "stock_name": stock_name,
         "trade_date": date,
         "sentiment_summary": sentiment_summary,          # Agent D 纯摘要
-        "matched_essays": sent_result.get("matched_essays", []),  # 关联小作文原文
+        "matched_essays": sent_result.get("matched_essays", []),  # 全部关联小作文（近期+历史），用于展示
+        "recent_matched_essays": sent_result.get("recent_matched_essays", []),  # 仅近5日，用于生成摘要/计分
         "consistency_check": con_check,                   # V3.10 三维内部一致性
         "scoring_engine": {
             "version": "3.10",

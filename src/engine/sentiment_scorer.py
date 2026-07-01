@@ -208,6 +208,7 @@ def compute_sentiment_score(
         "score": score,
         "mention_count": N,
         "matched_essays": recent_matched + historical_matched,
+        "recent_matched_essays": recent_matched,  # 仅近5日，用于 AI 摘要生成
         "reason": reason,
     }
 
@@ -236,17 +237,23 @@ def batch_compute_sentiment(
     # 预处理：构建内容索引（避免 O(n*m) 重复遍历）
     # 对每篇小作文，预先计算它匹配哪些股票
     code_to_name = {sig.get("ts_code", ""): sig.get("name", "") for sig in signals if sig.get("ts_code")}
+    recent_match_index: Dict[str, List[Dict[str, str]]] = {code: [] for code in code_to_name}
     stock_match_index: Dict[str, List[Dict[str, str]]] = {code: [] for code in code_to_name}
     seen_recent_hashes: Dict[str, set] = {code: set() for code in code_to_name}
     seen_historical_hashes: Dict[str, set] = {code: set() for code in code_to_name}
 
-    # ① 近期小作文索引
+    # ① 近期小作文索引（用于计分 + AI 摘要）
     for essay in recent_essays:
         content = essay.get("content", "")
         h = essay.get("content_hash", "")
         for code, name in code_to_name.items():
             if _match_stock_in_text(content, code, name) and h and h not in seen_recent_hashes[code]:
                 seen_recent_hashes[code].add(h)
+                recent_match_index[code].append({
+                    "datetime": essay.get("datetime", ""),
+                    "content": content,
+                    "content_hash": h,
+                })
                 stock_match_index[code].append({
                     "datetime": essay.get("datetime", ""),
                     "content": content,
@@ -299,6 +306,7 @@ def batch_compute_sentiment(
             "score": score,
             "mention_count": N,
             "matched_essays": stock_match_index.get(code, []),
+            "recent_matched_essays": recent_match_index.get(code, []),  # 仅近5日，用于 AI 摘要
             "reason": reason,
         }
 
