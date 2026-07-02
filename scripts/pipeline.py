@@ -47,6 +47,8 @@ from datetime import datetime
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+import pandas as pd
+
 # Windows GBK 控制台兼容：强制 stdout/stderr 使用 UTF-8，无法编码字符用替换符
 # 避免子进程输出中的异常字节导致 print 时崩溃
 if sys.platform == "win32":
