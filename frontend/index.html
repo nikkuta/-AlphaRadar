@@ -364,14 +364,9 @@
             <span class="cluster-toggle" onclick="toggleSection('signals')" title="折叠/展开">▾</span>
         </div>
     </div>
-    <!-- 筛选器 -->
+    <!-- 筛选器（V3.13 已移除总分筛选） -->
     <div class="glass-card rounded-xl p-2 sm:p-3 flex flex-wrap items-center gap-2 sm:gap-3 section-body signals-body">
-        <div class="flex items-center gap-1.5 text-xs text-slate-400">
-            <span>总分 ≥</span>
-            <input type="range" id="filterScore" min="0" max="100" value="0" class="w-16 sm:w-24 accent-sky-500">
-            <span id="filterScoreLabel" class="font-mono text-sky-400 w-6">0</span>
-        </div>
-        <button id="filterReset" class="text-xs text-slate-500 hover:text-slate-300 transition">重置</button>
+        <span class="text-xs text-slate-500">V3.13 默认按成交额排序，选股决策交给人眼</span>
     </div>
     <!-- 信号表格 -->
     <div class="glass-card rounded-xl overflow-hidden section-body signals-body">
@@ -382,10 +377,6 @@
                         <th class="text-left px-2 sm:px-3 py-2 font-medium w-14">代码</th>
                         <th class="text-left px-2 sm:px-3 py-2 font-medium">名称</th>
                         <th class="text-right px-2 sm:px-3 py-2 font-medium">涨幅</th>
-                        <th id="thTotal" class="text-center px-2 sm:px-3 py-2 font-medium whitespace-nowrap">总分</th>
-                        <th class="text-center px-1 py-2 font-medium text-[10px] sm:text-xs whitespace-nowrap">技术</th>
-                        <th class="text-center px-1 py-2 font-medium text-[10px] sm:text-xs whitespace-nowrap">宏观</th>
-                        <th class="text-center px-1 py-2 font-medium text-[10px] sm:text-xs whitespace-nowrap">情绪</th>
                         <th class="text-left px-2 sm:px-3 py-2 font-medium whitespace-nowrap">行业</th>
                     </tr>
                 </thead>
@@ -502,13 +493,12 @@
 
             <!-- 分析 Tab 切换 -->
             <div class="flex gap-1 mb-3">
-                <button id="tabBtnAi" class="tab-btn active" onclick="switchTab('ai')">📊 分析</button>
-                <button id="tabBtnEssay" class="tab-btn" onclick="switchTab('essay')">📋 研报</button>
+                <button id="tabBtnEssay" class="tab-btn active" onclick="switchTab('essay')">📋 研报</button>
                 <button id="tabBtnChat" class="tab-btn" onclick="switchTab('chat')">💬 对话</button>
             </div>
 
-            <!-- Tab: AI分析 -->
-            <div id="tab-ai" class="tab-content space-y-3">
+            <!-- Tab: AI分析（V3.13 已隐藏，保留 DOM 避免 JS 报错） -->
+            <div id="tab-ai" class="tab-content space-y-3 hidden">
                 <div class="glass-card rounded-lg p-3">
                     <h3 class="text-xs text-sky-400 font-semibold mb-1.5 uppercase tracking-wider">AI 看图分析</h3>
                     <p id="modalAiEval" class="text-xs text-slate-300 leading-relaxed">—</p>
@@ -544,7 +534,7 @@
                     <div id="modalChatMessages" class="flex-1 overflow-y-auto p-3 flex flex-col gap-2" style="min-height: 260px;">
                         <div class="chat-empty-state">
                             <p class="mb-1">点击上方 🎯 计划 旁的 💬 或直接切换到此 Tab</p>
-                            <p class="text-xs text-slate-600">AI 将基于三维打分、AI概念、研报等管线数据多轮分析</p>
+                            <p class="text-xs text-slate-600">AI 将基于行情数据、研报与小作文多轮分析</p>
                         </div>
                     </div>
                     <div class="chat-input-area border-t border-slate-700/30 flex-shrink-0">
@@ -953,7 +943,7 @@ async function fetchSupabaseData(date) {
             .in('ts_code', ['000001.SH','399006.SZ','399001.SZ','000688.SH','000985.CSI','931643.CSI','399303.SZ']),
         sbClient.from('market_breadth').select('*').order('date', { ascending: true }).limit(60),
         sbClient.from('ai_radar_reports').select('market_summary,theme_clusters').eq('date', date).single(),
-        sbClient.from('signals').select('*').eq('date', date).eq('is_hidden', false).order('total_score', { ascending: false }),
+        sbClient.from('signals').select('*').eq('date', date).eq('is_hidden', false).order('amount', { ascending: false }),
         sbClient.from('market_macro_daily').select('date,total_amount').order('date', { ascending: false }).limit(120),
         fetchTrackerAlertsWithPctChg(date),
     ]);
@@ -1659,8 +1649,8 @@ function toggleSection(name) {
 }
 
 // ── 3. 底部信号池：筛选 + 表格 + 展开（AI总评+Agent D）──
-let signalFilterState = { minScore: 0 };
-let signalSortField = 'total';
+let signalFilterState = {};
+let signalSortField = 'amount';
 let _trackerAlertMap = {};  // ts_code_date -> alert 对象，供 K 线弹窗使用
 let _allSignals = []; // 保存原始信号数据供排序用
 
@@ -1689,20 +1679,18 @@ function renderSignalPool(signals) {
 function applySignalFilter(signals) {
     const tbody = document.getElementById('signalTableBody');
     const countEl = document.getElementById('signalCount');
-    const { minScore } = signalFilterState;
 
     let filtered = signals;
-    if (minScore > 0) filtered = filtered.filter(s => (s.total_score || 0) >= minScore);
 
     // 排序
     filtered = [...filtered].sort((a, b) => {
-        return (b.total_score || 0) - (a.total_score || 0);
+        return (b.amount || 0) - (a.amount || 0);
     });
 
     countEl.textContent = `(${filtered.length} 条)`;
 
     if (filtered.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="8" class="text-center text-slate-500 py-8 text-xs">无匹配信号</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="4" class="text-center text-slate-500 py-8 text-xs">无匹配信号</td></tr>';
         return;
     }
 
@@ -1710,22 +1698,8 @@ function applySignalFilter(signals) {
         const pctCls = s.pct_chg >= 0 ? 'text-up' : 'text-down';
         const pctSign = s.pct_chg >= 0 ? '+' : '';
 
-        let scoring = null;
-        try { scoring = JSON.parse(s.scoring_json || '{}').scoring_engine; } catch(e) {}
-        const scores = scoring?.scores || {};
-        const tech = scores.tech_score ?? '-';
-        const macro = scores.macro_score ?? '-';
-        const sent = scores.sentiment_score ?? '-';
         let matchedEssays = [];
         try { matchedEssays = s.matched_essays ? JSON.parse(s.matched_essays) : []; } catch(e) {}
-        const hasHistoricalOnly = (scores.sentiment_score || 0) === 0 && matchedEssays.length > 0;
-        const isResonance = scoring?.engine_states?.is_resonance_active || false;
-
-        const ts = s.total_score || 0;
-        let heatClass = 'score-heat-0';
-        if (ts >= 80) heatClass = 'score-heat-3';
-        else if (ts >= 60) heatClass = 'score-heat-2';
-        else if (ts >= 40) heatClass = 'score-heat-1';
 
         const badges = [];
         if (s.is_limit_up) badges.push('<span class="text-[10px] bg-red-500/20 text-red-400 px-1 rounded">涨停</span>');
@@ -1744,26 +1718,15 @@ function applySignalFilter(signals) {
                 <td class="px-2 sm:px-3 py-2 font-mono text-slate-400 text-[10px] sm:text-xs">${(s.ts_code || '').replace('.SZ','').replace('.SH','')}</td>
                 <td class="px-2 sm:px-3 py-2 font-medium text-slate-200 whitespace-nowrap">${s.name} ${badges.join('')}</td>
                 <td class="px-2 sm:px-3 py-2 text-right font-mono ${pctCls}">${pctSign}${(s.pct_chg || 0).toFixed(2)}%</td>
-                <td class="px-2 sm:px-3 py-2 text-center">
-                    <div class="flex items-center gap-1.5 justify-center">
-                        <span class="font-mono font-bold text-sm ${ts >= 70 ? 'text-sky-300' : ts >= 50 ? 'text-slate-300' : 'text-slate-500'}">${ts}</span>
-                        ${isResonance ? '<span class="text-[10px] resonance-glow rounded px-1 bg-amber-500/20 text-amber-400">Φ</span>' : ''}
-                    </div>
-                    <div class="w-full h-1 mt-0.5 rounded-full ${heatClass}"></div>
-                </td>
-                <td class="px-1 py-2 text-center font-mono text-[10px] sm:text-xs text-slate-400">${tech}</td>
-                <td class="px-1 py-2 text-center font-mono text-[10px] sm:text-xs text-slate-400">${macro}</td>
-                <td class="px-1 py-2 text-center font-mono text-[10px] sm:text-xs text-slate-400">${sent}${hasHistoricalOnly ? '<span class="text-[8px] text-slate-600 align-top ml-0.5" title="近7日无私域提及，但有历史小作文参考">*</span>' : ''}</td>
                 <td class="px-2 sm:px-3 py-2 text-slate-400 text-[10px] sm:text-xs whitespace-nowrap">${s.industry || '—'}</td>
             </tr>
             <tr id="${detailId}" class="expand-detail">
-                <td colspan="8" class="px-3 sm:px-4 py-0">
+                <td colspan="4" class="px-3 sm:px-4 py-0">
                     <div class="py-2 sm:py-3 space-y-2 border-t border-slate-700/20">
-                        ${s.private_sentiment ? `
+                        ${s.private_sentiment || matchedEssays.length > 0 ? `
                         <div class="bg-violet-500/5 border border-violet-500/15 rounded p-2">
-                            <span class="text-[10px] text-violet-400 font-semibold uppercase tracking-wider">${(scores.sentiment_score || 0) > 0 ? 'Agent D · 近7日私域摘要' : 'Agent D · 历史私域摘要（参考）'}</span>
-                            ${(scores.sentiment_score || 0) === 0 ? '<span class="text-[10px] text-slate-500 ml-2">近7日无私域提及，情绪分 0</span>' : ''}
-                            <p class="text-xs text-slate-400 mt-0.5 leading-relaxed">${s.private_sentiment}</p>
+                            <span class="text-[10px] text-violet-400 font-semibold uppercase tracking-wider">${matchedEssays.length > 0 ? 'Agent D · 私域摘要' : 'Agent D · 暂无小作文'}</span>
+                            ${s.private_sentiment ? `<p class="text-xs text-slate-400 mt-0.5 leading-relaxed">${s.private_sentiment}</p>` : '<p class="text-xs text-slate-500 mt-0.5">暂无摘要</p>'}
                         </div>` : ''}
                     </div>
                 </td>
@@ -2048,7 +2011,7 @@ async function openKlineModal(tsCode, signalData = null, signalDate = null) {
         cvCard.classList.add('hidden');
     }
     renderModalEssays(signal);
-    switchTab('ai');
+    switchTab('essay');
 
     // ── 隐藏 tab 面板 + 全屏显示 + 更新 URL hash ──
     // CSS body.kline-open .tab-panel { display: none !important } 自动隐藏内容
@@ -2145,7 +2108,7 @@ function closeKlineModal() {
         if (_klineSource === 'tracker') {
             swipeList = (allData?.trackerAlerts || []).filter(a => a.alert);
         } else {
-            swipeList = (allData?.signals || []).slice().sort((a, b) => (b.total_score || 0) - (a.total_score || 0));
+            swipeList = (allData?.signals || []).slice().sort((a, b) => (b.amount || 0) - (a.amount || 0));
         }
         if (swipeList.length < 2) return;
         const idx = swipeList.findIndex(s => s.ts_code === _openingKlineTs);
@@ -2169,10 +2132,13 @@ function closeKlineModal() {
 })();
 
 function switchTab(name) {
+    // V3.13: 'ai' 分析 Tab 已隐藏，传入时自动切换到研报
+    if (name === 'ai') name = 'essay';
     ['ai','essay','chat'].forEach(t => {
         document.getElementById('tab-'+t).classList.toggle('hidden', t !== name);
         const btnId = t === 'ai' ? 'tabBtnAi' : t === 'essay' ? 'tabBtnEssay' : 'tabBtnChat';
-        document.getElementById(btnId).classList.toggle('active', t === name);
+        const btn = document.getElementById(btnId);
+        if (btn) btn.classList.toggle('active', t === name);
     });
     // 切换到对话 tab 时自动初始化/恢复对话状态
     if (name === 'chat') { initModalChat(); }
@@ -2614,27 +2580,9 @@ function renderModalEssays(signal) {
 }
 
 // ── 筛选器事件绑定 ────────────────────────────────────
+// V3.13 已移除总分筛选器，保留函数占位避免调用报错
 function setupFilterEvents() {
-    const filterScore = document.getElementById('filterScore');
-    const filterScoreLabel = document.getElementById('filterScoreLabel');
-    const filterReset = document.getElementById('filterReset');
-
-    function onFilterChange() {
-        signalFilterState.minScore = parseInt(filterScore.value) || 0;
-        filterScoreLabel.textContent = signalFilterState.minScore;
-        if (allData?.signals) applySignalFilter(allData.signals);
-    }
-
-    filterScore.addEventListener('input', () => {
-        filterScoreLabel.textContent = filterScore.value;
-    });
-    filterScore.addEventListener('change', onFilterChange);
-    filterReset.addEventListener('click', () => {
-        filterScore.value = 0;
-        filterScoreLabel.textContent = '0';
-        signalFilterState = { minScore: 0 };
-        if (allData?.signals) applySignalFilter(allData.signals);
-    });
+    // no-op
 }
 
 // ── 错误处理 ────────────────────────────────────────────

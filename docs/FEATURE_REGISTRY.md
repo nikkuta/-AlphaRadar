@@ -977,8 +977,9 @@ INDEX_LIST = {
 | 文件 | 功能 | 状态 |
 |------|------|------|
 | `scripts/scan_market.py` | 核心管线入口 | ✅ |
-| `scripts/pipeline.py` | 完整流水线（七步→八步） | ✅ |
-| `scripts/visual_scorer.py` | AI 视觉图形评分（Qwen-VL）🆕 V3.8-L | ✅ |
+| `scripts/pipeline.py` | 完整流水线（V3.13 默认跳过 scoring/visual） | ✅ |
+| `scripts/sentiment_only.py` | 轻量情绪匹配 + 小作文摘要 🆕 V3.13 | ✅ |
+| `scripts/visual_scorer.py` | AI 视觉图形评分（Qwen-VL）— 保留，默认不调用 | ⏸️ |
 | `scripts/tracker_engine.py` | T+10 MA10 动量守恒追踪器 🆕 V3.11 | ✅ |
 | `scripts/export.py` | CSV导出工具 | ✅ |
 | `scripts/sync_to_supabase.py` | 云同步 | ✅ |
@@ -995,8 +996,8 @@ INDEX_LIST = {
 | `src/engine/tech_scorer.py` | 技术面确定性打分（V3.8 连续化+D维度） | ✅ |
 | `src/engine/macro_scorer.py` | 宏观三维打分（V3.0 新增） | ✅ |
 | `src/engine/sentiment_scorer.py` | 飞书情绪匹配打分（V3.0 新增） | ✅ |
-| `src/engine/scoring_engine.py` | 三维融合引擎主入口（V3.8） | ✅ |
-| `scripts/scoring_engine.py` | 打分 CLI 入口（V3.0 新增） | ✅ |
+| `src/engine/scoring_engine.py` | 三维融合引擎主入口（V3.8）— 保留，默认不调用 | ⏸️ |
+| `scripts/scoring_engine.py` | 打分 CLI 入口（V3.0 新增）— 保留，默认不调用 | ⏸️ |
 | `src/core/data_fetcher.py` | 数据源 | ✅ |
 | `src/core/db.py` | 数据库连接 | ✅ |
 | ~~`src/crawlers/star_scraper.py`~~ | ~~知识星球爬虫~~ | ❌ 已废弃 |
@@ -1005,7 +1006,7 @@ INDEX_LIST = {
 | `config/settings.py` | 全局配置 | ✅ |
 | `config/.env` | 环境变量 | ✅ |
 | `app.py` | 对话代理 API（FastAPI + SSE）🆕 V3.7 | ✅ |
-| `frontend/index.html` | 前端单文件（三Tab + Tracker追踪 + 三维打分明细语义转换）🆕 V3.12 | ✅ |
+| `frontend/index.html` | 前端单文件（V3.13 隐藏三维打分列与分析 Tab，按成交额排序） | ✅ |
 | ~~`ai_scorer.py`~~ | ~~简化版AI打分~~ | ❌ 已移除 |
 | ~~`src/patterns.py`~~ | ~~青山五阶段~~ | ❌ 已移除 |
 | ~~`alpha_radar_backend/`~~ | ~~旧后端目录~~ | ❌ 已重构 |

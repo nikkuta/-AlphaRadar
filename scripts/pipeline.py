@@ -10,8 +10,9 @@ AlphaRadar V1 — 全自动管线 (Pipeline)
   Step 2c/7: xueqiu_summarizer.py    (雪球大V AI 摘要 — V2.1 新增)
   Step 3/7: market_radar.py          (大盘趋势 — V3.0 新接入)
   Step 4/7: theme_radar.py           (主线雷达 TOP100+AI聚类 — V3.0 新接入)
-  Step 5/7: scoring_engine.py        (V3.0 三维融合打分 — 替代旧 master_agent)
-  Step 5b/7: visual_scorer.py        (AI 视觉图形评分)
+  Step 4b/7: sentiment_only.py       (V3.13 轻量情绪匹配 + 小作文摘要)
+  Step 5/7: scoring_engine.py        (V3.0 三维融合打分 — 默认跳过，--run-scoring 启用)
+  Step 5b/7: visual_scorer.py        (AI 视觉图形评分 — 默认跳过，--run-visual 启用)
   Step 5c/7: tracker_engine.py       (V3.11 T+10 MA10 动量守恒追踪)
   Step 6/7: sync_to_supabase.py      (Supabase 数据同步)
   Step 6b/7: sync_to_supabase.py --table signals  (signals 全量同步 — tracker 会更新历史信号日)
@@ -23,8 +24,10 @@ AlphaRadar V1 — 全自动管线 (Pipeline)
     python pipeline.py --skip-xueqiu            # 跳过雪球大V抓取与摘要
     python pipeline.py --skip-radar             # 跳过趋势判定
     python pipeline.py --skip-theme             # 跳过主线雷达
-    python pipeline.py --skip-scoring           # 跳过打分（兼容 --skip-master）
-    python pipeline.py --skip-visual            # 跳过 AI 视觉评分
+    python pipeline.py --run-scoring            # 显式运行三维打分
+    python pipeline.py --run-visual             # 显式运行 AI 视觉评分
+    python pipeline.py --skip-scoring           # 兼容旧参数（已默认跳过，no-op）
+    python pipeline.py --skip-visual            # 兼容旧参数（已默认跳过，no-op）
     python pipeline.py --skip-tracker           # 跳过 T+10 MA10 动量追踪
     python pipeline.py --skip-sync              # 跳过 Supabase 同步
     python pipeline.py --skip-backfill          # 跳过 pending 历史回填
@@ -140,8 +143,8 @@ def _fill_pipeline_gaps(target_date: str, **skip_flags):
             skip_chat=True,     # 缺口补跑不启动对话服务
             skip_radar=skip_flags.get("skip_radar", False),
             skip_theme=skip_flags.get("skip_theme", False),
-            skip_scoring=skip_flags.get("skip_scoring", False),
-            skip_visual=skip_flags.get("skip_visual", False),
+            skip_scoring=skip_flags.get("skip_scoring", True),
+            skip_visual=skip_flags.get("skip_visual", True),
             skip_tracker=skip_flags.get("skip_tracker", False),
             skip_sync=skip_flags.get("skip_sync", False),
             _is_gap_fill=True,
@@ -698,8 +701,8 @@ def run_pipeline(
     skip_xueqiu: bool = False,
     skip_radar: bool = False,
     skip_theme: bool = False,
-    skip_scoring: bool = False,
-    skip_visual: bool = False,
+    skip_scoring: bool = True,
+    skip_visual: bool = True,
     skip_tracker: bool = False,
     skip_sync: bool = False,
     scan_limit: int = 0,
@@ -911,9 +914,13 @@ def run_pipeline(
             theme_cmd = [sys.executable, "-u", "src/radar/theme_radar.py", date]
             results["theme"] = _run_step("Step 4/7: 主线雷达 TOP100+AI聚类", theme_cmd, timeout=600)
 
+        # ── Step 4b: V3.13 轻量情绪匹配 ─────────────────────────────────────────
+        sentiment_cmd = [sys.executable, "-u", "scripts/sentiment_only.py", date]
+        results["sentiment"] = _run_step("Step 4b/7: 轻量情绪匹配", sentiment_cmd, timeout=600)
+
         # ── Step 5: V3.0 三维融合打分 ───────────────────────────────────────────
         if skip_scoring:
-            print(f"\n[SKIP] Step 5/7: V3.0 打分引擎 (--skip-scoring)")
+            print(f"\n[SKIP] Step 5/7: V3.0 打分引擎 (--skip-scoring / 默认跳过)")
             results["scoring"] = {"success": True, "duration": 0, "message": "Skipped"}
         else:
             scoring_cmd = [sys.executable, "-u", "src/engine/scoring_engine.py", date]
@@ -1017,8 +1024,10 @@ if __name__ == "__main__":
     skip_xueqiu = "--skip-xueqiu" in args
     skip_radar = "--skip-radar" in args
     skip_theme = "--skip-theme" in args
-    skip_scoring = "--skip-scoring" in args or "--skip-master" in args
-    skip_visual = "--skip-visual" in args
+    run_scoring = "--run-scoring" in args
+    run_visual = "--run-visual" in args
+    skip_scoring = not run_scoring
+    skip_visual = not run_visual
     skip_tracker = "--skip-tracker" in args
     skip_sync = "--skip-sync" in args
     skip_chat = "--start-chat" not in args  # 默认跳过，ECS 已接管；显式 --start-chat 才启动本地服务
