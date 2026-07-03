@@ -316,6 +316,7 @@ def run_visual_scorer(date=None, dry_run=False, model="auto", fallback=True):
 
             # 补充数据
             sig["last_close"] = float(df["close"].iloc[-1])
+            sig["pct_chg"] = round((df["close"].iloc[-1] / df["close"].iloc[-2] - 1) * 100, 2) if len(df) >= 2 else 0
             sig["last_ma5"] = float(df["ma5"].iloc[-1]) if pd.notna(df["ma5"].iloc[-1]) else 0
             sig["last_ma10"] = float(df["ma10"].iloc[-1]) if pd.notna(df["ma10"].iloc[-1]) else 0
             sig["last_ma20"] = float(df["ma20"].iloc[-1]) if pd.notna(df["ma20"].iloc[-1]) else 0
