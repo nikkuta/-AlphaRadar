@@ -1,7 +1,7 @@
-# AlphaRadar V3.12 — 功能清单与模块地图
+# AlphaRadar V3.13 — 功能清单与模块地图
 
 > **用途**：AI 修改代码前必须先查阅此文档，确认功能已存在及对应文件位置，避免重复开发或误改。
-> **版本**: V3.12 | **更新**: 2026-06-25 — 新增 T+10 MA10 动量追踪器；前端三维打分明细语义转换；市值前置过滤（≥100亿）；pipeline signals 全量同步兜底；K 线弹窗同票多信号支持；Pending 回填年龄限制 + 归档；Visual Scorer 新增 Kimi fallback
+> **版本**: V3.13 | **更新**: 2026-07-03 — 默认跳过三维打分与 AI 看图；新增 sentiment_only 轻量情绪匹配与 concept_only AI 概念聚类；前端表格简化为 代码/名称/涨幅/行业/概念，AI 市场总结移至主线 Tab
 
 ---
 
@@ -169,11 +169,14 @@ V3.8 核心改造：五组 if-else 硬阈值改为 clamp 连续斜坡（「越�
 ### 2.5 Agent D 私域情绪摘要员
 **文件**: `src/ai/sentiment_summarizer.py` → `summarize_sentiment()`
 
-V3.0 中 Agent D **被降维为纯粹的信息降噪器**，不再参与打分：
+V3.0 中 Agent D **被降维为纯粹的信息降噪器**，不再参与打分；V3.13 进一步移除"计入情绪分"等打分相关文案：
 - 输入: 匹配到目标股票的小作文全文 (≤2000字)
 - 输出: ≤50字的逻辑提炼摘要
 - 极低温度 (temperature=0.1)，追求一致性
 - **存储**: 纯摘要存入 `signals.private_sentiment`（不含"近7日捕捉到..."前缀），前端条件展示
+- **前端展示规则**:
+  - 标题：signal 日期前 7 个自然日内存在匹配小作文时显示 **"Agent D · 近7日私域摘要"**；仅存在更早小作文时显示 **"Agent D · 历史私域摘要（参考）"**；无小作文时显示 **"Agent D · 私域摘要"**。
+  - 列表：按 signal 日期前推 7 天切分为 **"近7日小作文"** 与 **"历史关联小作文（参考）"**，不再标注"计入情绪分"。
 
 ### 2.6 打分引擎主入口
 **文件**: `src/engine/scoring_engine.py` → `run_scoring_engine()`
@@ -841,7 +844,7 @@ python scripts/scan_market.py 20260610 --offset=300 --scan-limit=300  # 第 2 �
 python scripts/scan_market.py 20260610
 ```
 
-### 10.2 pipeline.py（完整七步流水线 V3.8-L → V3.12）
+### 10.2 pipeline.py（完整流水线 V3.8-L → V3.13）
 **文件**: `scripts/pipeline.py`
 
 **执行流程**:
@@ -849,8 +852,10 @@ python scripts/scan_market.py 20260610
 2. `feishu_adapter.py` — 飞书私域小作文拉取
 3. `market_radar.py` — 大盘趋势（V3.0 新接入管线）
 4. `theme_radar.py` — 主线雷达 TOP100+AI聚类（V3.0 新接入管线）
-5. `scoring_engine.py` — V3.0 三维融合打分（替代旧 master_agent）
-5b. `visual_scorer.py` — 🆕 AI 视觉图形评分（Qwen-VL + Kimi fallback）
+4b. `sentiment_only.py` — 🆕 V3.13 轻量情绪匹配 + 小作文摘要（默认启用）
+4c. `concept_only.py` — 🆕 V3.13 AI 个股概念聚类（默认启用）
+5. `scoring_engine.py` — V3.0 三维融合打分（默认跳过，`--run-scoring` 启用）
+5b. `visual_scorer.py` — AI 视觉图形评分（Qwen-VL + Kimi fallback，默认跳过，`--run-visual` 启用）
 5c. `tracker_engine.py` — 🆕 T+10 MA10 动量守恒追踪
 6. `sync_to_supabase.py` — Supabase 数据同步
 6b. `sync_to_supabase.py --table signals` — signals 表全量同步兜底
@@ -875,8 +880,10 @@ python scripts/pipeline.py 20260610                            # 完整管线（
 python scripts/pipeline.py 20260610 --skip-feishu              # 跳过飞书拉取
 python scripts/pipeline.py 20260610 --skip-radar               # 跳过趋势判定
 python scripts/pipeline.py 20260610 --skip-theme               # 跳过主线雷达
-python scripts/pipeline.py 20260610 --skip-scoring             # 跳过打分
-python scripts/pipeline.py 20260610 --skip-visual              # 跳过视觉评分
+python scripts/pipeline.py 20260610 --run-scoring              # 显式启用三维打分（默认跳过）
+python scripts/pipeline.py 20260610 --run-visual               # 显式启用 AI 视觉评分（默认跳过）
+python scripts/pipeline.py 20260610 --skip-scoring             # 已改为 no-op，兼容旧参数
+python scripts/pipeline.py 20260610 --skip-visual              # 已改为 no-op，兼容旧参数
 python scripts/pipeline.py 20260610 --skip-sync                # 跳过云同步（含 6b）
 python scripts/pipeline.py 20260610 --skip-chat                # 跳过对话代理启动
 python scripts/pipeline.py 20260610 --skip-backfill            # 跳过 pending 历史回填
@@ -979,6 +986,7 @@ INDEX_LIST = {
 | `scripts/scan_market.py` | 核心管线入口 | ✅ |
 | `scripts/pipeline.py` | 完整流水线（V3.13 默认跳过 scoring/visual） | ✅ |
 | `scripts/sentiment_only.py` | 轻量情绪匹配 + 小作文摘要 🆕 V3.13 | ✅ |
+| `scripts/concept_only.py` | AI 个股概念聚类 🆕 V3.13 | ✅ |
 | `scripts/visual_scorer.py` | AI 视觉图形评分（Qwen-VL）— 保留，默认不调用 | ⏸️ |
 | `scripts/tracker_engine.py` | T+10 MA10 动量守恒追踪器 🆕 V3.11 | ✅ |
 | `scripts/export.py` | CSV导出工具 | ✅ |
@@ -1006,7 +1014,7 @@ INDEX_LIST = {
 | `config/settings.py` | 全局配置 | ✅ |
 | `config/.env` | 环境变量 | ✅ |
 | `app.py` | 对话代理 API（FastAPI + SSE）🆕 V3.7 | ✅ |
-| `frontend/index.html` | 前端单文件（V3.13 隐藏三维打分列与分析 Tab，按成交额排序） | ✅ |
+| `frontend/index.html` | 前端单文件（V3.13 隐藏三维打分列与分析 Tab、按成交额排序、新增 AI 概念列、AI 市场总结移至主线 Tab） | ✅ |
 | ~~`ai_scorer.py`~~ | ~~简化版AI打分~~ | ❌ 已移除 |
 | ~~`src/patterns.py`~~ | ~~青山五阶段~~ | ❌ 已移除 |
 | ~~`alpha_radar_backend/`~~ | ~~旧后端目录~~ | ❌ 已重构 |

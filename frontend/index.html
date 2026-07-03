@@ -295,19 +295,20 @@
         <div id="chartTotalAmount" class="w-full cockpit-chart"></div>
     </div>
 
-    <!-- 1C. AI 市场总结 -->
-    <div class="glass-card rounded-xl p-3 sm:p-4">
-        <h3 class="text-xs sm:text-sm font-semibold text-slate-300 mb-2">🤖 AI 市场总结</h3>
-        <p id="marketSummary" class="text-sm text-slate-400 leading-relaxed">加载中...</p>
-    </div>
-
 </section>
 </div>
 
 <!-- ═══════════════════════════════════════════════════════════ -->
-<!-- Tab 2：主线 — 主线雷达                                    -->
+<!-- Tab 2：主线 — AI 市场总结 + 主线雷达                      -->
 <!-- ═══════════════════════════════════════════════════════════ -->
 <div id="tab-主线" class="tab-panel">
+<!-- 2A. AI 市场总结 -->
+<section id="layer-market-summary" class="mb-4 sm:mb-5">
+    <div class="glass-card rounded-xl p-3 sm:p-4">
+        <h3 class="text-xs sm:text-sm font-semibold text-slate-300 mb-2">🤖 AI 市场总结</h3>
+        <p id="marketSummary" class="text-sm text-slate-400 leading-relaxed">加载中...</p>
+    </div>
+</section>
 <section id="layer-warroom" class="space-y-3 sm:space-y-4">
     <div class="flex items-center justify-between">
         <h2 class="text-sm sm:text-base font-bold text-slate-200">📡 主线雷达 · 战情室</h2>
@@ -353,7 +354,7 @@
             </table>
         </div>
         <div id="trackerAlertsEmpty" class="hidden p-6 text-center text-slate-500 text-sm">
-            今日无买点
+            今日无买点<br><span class="text-xs text-slate-600">T0 突破信号次日才开始判定买点</span>
         </div>
     </div>
 </section>
@@ -378,6 +379,7 @@
                         <th class="text-left px-2 sm:px-3 py-2 font-medium">名称</th>
                         <th class="text-right px-2 sm:px-3 py-2 font-medium">涨幅</th>
                         <th class="text-left px-2 sm:px-3 py-2 font-medium whitespace-nowrap">行业</th>
+                        <th class="text-left px-2 sm:px-3 py-2 font-medium whitespace-nowrap">概念</th>
                     </tr>
                 </thead>
                 <tbody id="signalTableBody">
@@ -998,21 +1000,24 @@ async function fetchSupabaseData(date) {
         signals: signalsRows.map(s => ({
             ts_code: s.ts_code,
             name: s.name,
-            industry: (() => {
+            industry: s.industry || '—',
+            ai_concepts: (() => {
                 if (s.scoring_json) {
                     try {
                         const sj = typeof s.scoring_json === 'string' ? JSON.parse(s.scoring_json) : s.scoring_json;
-                        const concept = sj?.scoring_engine?.theme_concept;
-                        if (concept) return concept;
-                        const mr = sj?.scoring_engine?.structural_reasons?.macro_reason || '';
-                        const m = mr.match(/与主线【(.+?)】相似度/);
-                        if (m && m[1] !== 'None' && m[1] !== '无主线') return m[1];
+                        const concepts = sj?.scoring_engine?.ai_concepts;
+                        if (Array.isArray(concepts) && concepts.length > 0) {
+                            return concepts.map(t => t.tag || t).filter(Boolean).slice(0, 4).join(' / ');
+                        }
+                        const text = sj?.scoring_engine?.ai_concepts_text;
+                        if (text) return text;
                     } catch(e) {}
                 }
-                return s.industry || '—';
+                return '';
             })(),
             close: s.close,
             pct_chg: s.pct_chg,
+            amount: s.amount,
             strategy: s.strategy,
             total_score: s.total_score,
             visual_score: s.visual_score,
@@ -1690,7 +1695,7 @@ function applySignalFilter(signals) {
     countEl.textContent = `(${filtered.length} 条)`;
 
     if (filtered.length === 0) {
-        tbody.innerHTML = '<tr><td colspan="4" class="text-center text-slate-500 py-8 text-xs">无匹配信号</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="5" class="text-center text-slate-500 py-8 text-xs">无匹配信号</td></tr>';
         return;
     }
 
@@ -1719,9 +1724,10 @@ function applySignalFilter(signals) {
                 <td class="px-2 sm:px-3 py-2 font-medium text-slate-200 whitespace-nowrap">${s.name} ${badges.join('')}</td>
                 <td class="px-2 sm:px-3 py-2 text-right font-mono ${pctCls}">${pctSign}${(s.pct_chg || 0).toFixed(2)}%</td>
                 <td class="px-2 sm:px-3 py-2 text-slate-400 text-[10px] sm:text-xs whitespace-nowrap">${s.industry || '—'}</td>
+                <td class="px-2 sm:px-3 py-2 text-violet-300 text-[10px] sm:text-xs whitespace-nowrap">${s.ai_concepts || '—'}</td>
             </tr>
             <tr id="${detailId}" class="expand-detail">
-                <td colspan="4" class="px-3 sm:px-4 py-0">
+                <td colspan="5" class="px-3 sm:px-4 py-0">
                     <div class="py-2 sm:py-3 space-y-2 border-t border-slate-700/20">
                         ${s.private_sentiment || matchedEssays.length > 0 ? `
                         <div class="bg-violet-500/5 border border-violet-500/15 rounded p-2">
@@ -2502,18 +2508,6 @@ function renderModalScoring(signal) {
 
 // ── 小作文渲染：AI 摘要 + 原文列表 ─────────────────────
 function renderModalEssays(signal) {
-    // 解析 sentiment_score，用于动态标签
-    let scoring = {};
-    try { scoring = JSON.parse(signal.scoring_json || '{}').scoring_engine || {}; } catch(e) {}
-    const sentScore = scoring.scores?.sentiment_score || 0;
-
-    // 摘要标签动态化
-    const headerEl = document.querySelector('#modalAgentD h3');
-    if (headerEl) {
-        headerEl.textContent = sentScore > 0 ? 'Agent D · 近7日私域摘要' : 'Agent D · 历史私域摘要（参考）';
-    }
-    document.getElementById('modalAgentDText').textContent = signal.private_sentiment || '暂无小作文';
-
     // 原文列表
     const listEl = document.getElementById('modalEssaysList');
     let essays = [];
@@ -2523,17 +2517,7 @@ function renderModalEssays(signal) {
         }
     }
 
-    if (!essays || essays.length === 0) {
-        listEl.innerHTML = signal.private_sentiment
-            ? '<p class="text-xs text-slate-500 mt-2">小作文原文未加载或已过期</p>'
-            : '';
-        return;
-    }
-
-    // 按时间倒序排列，最新的显示在最上面
-    essays.sort((a, b) => (b.datetime || '').localeCompare(a.datetime || ''));
-
-    // 按 5 日窗口切分：近期（计入情绪分） vs 历史（仅参考）
+    // 按 signal 日期前推 7 天切分：近7日 vs 历史
     const signalDate = signal.date || signal.trade_date;
     let recentEssays = essays;
     let historicalEssays = [];
@@ -2557,6 +2541,29 @@ function renderModalEssays(signal) {
         }
     }
 
+    // 摘要标签：有近7日小作文时显示“近7日私域摘要”，否则显示“历史私域摘要（参考）”
+    const headerEl = document.querySelector('#modalAgentD h3');
+    if (headerEl) {
+        if (recentEssays.length > 0) {
+            headerEl.textContent = 'Agent D · 近7日私域摘要';
+        } else if (historicalEssays.length > 0) {
+            headerEl.textContent = 'Agent D · 历史私域摘要（参考）';
+        } else {
+            headerEl.textContent = 'Agent D · 私域摘要';
+        }
+    }
+    document.getElementById('modalAgentDText').textContent = signal.private_sentiment || '暂无小作文';
+
+    if (!essays || essays.length === 0) {
+        listEl.innerHTML = signal.private_sentiment
+            ? '<p class="text-xs text-slate-500 mt-2">小作文原文未加载或已过期</p>'
+            : '';
+        return;
+    }
+
+    // 按时间倒序排列，最新的显示在最上面
+    essays.sort((a, b) => (b.datetime || '').localeCompare(a.datetime || ''));
+
     function renderEssaySection(title, items, isHistorical) {
         if (!items || items.length === 0) return '';
         const colorClass = isHistorical ? 'text-slate-500' : 'text-slate-500';
@@ -2574,7 +2581,7 @@ function renderModalEssays(signal) {
     }
 
     listEl.innerHTML = `
-        ${renderEssaySection('📄 近7日小作文（计入情绪分）', recentEssays, false)}
+        ${renderEssaySection('📄 近7日小作文', recentEssays, false)}
         ${renderEssaySection('📄 历史关联小作文（参考）', historicalEssays, true)}
     `;
 }
