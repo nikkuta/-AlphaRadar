@@ -1,12 +1,16 @@
 """
-AlphaRadar AI 看图 Tournament — 小规模 API 通路测试
-=====================================================
-只跑 1 组 4 只股票的 Tournament，快速验证 API 通路和 JSON 解析。
+AlphaRadar AI 看图 Tournament — 小规模 v6 Prompt 测试
+========================================================
+使用 v6 Prompt：Markdown 表格 + 自然语言分析 + ===JSON=== 分隔符 + JSON ranking。
+
+运行：
+    python scripts/test_visual_tournament_mini.py
 """
 import sys
 import os
 import json
 import io
+import re
 import base64
 import urllib.request
 from pathlib import Path
@@ -133,17 +137,39 @@ def render_stock_chart(stock, seed):
 
 
 def load_prompt():
-    md_path = Path(_PROJECT_ROOT) / "docs" / "AI看图_Tournament_Prompts_推荐.md"
-    content = md_path.read_text(encoding="utf-8")
-    start = content.find("## 一、小组赛 Prompt")
-    next_section = content.find("\n## ", start + len("## 一、小组赛 Prompt"))
-    section = content[start:next_section] if next_section != -1 else content[start:]
-    code_start = section.find("```text")
-    code_end = section.find("```", code_start + 7)
-    return section[code_start + 7:code_end].strip()
+    # 临时使用用户提供的强化版 Prompt 测试
+    return (
+        "你是一位A股动量突破专家。以下 4 只股票来自不同行业，均为已创百日新高、均线多头、放量1.2-3倍MA5且实体>上影线的突破股日线图（含MA5/10/20、成交量、VMA5、量比、RS）。由于当日行业分布过于散落，现进行跨行业横向对比。你的唯一任务是：横向PK这4只标的的突破结构可靠性，禁止单独描述单只股票，所有分析必须服务于“找差异”与“排强弱”。请仅从以下维度进行对比评估：\n\n"
+        "形态质量 ：对比经典结构（VCP/杯柄/平台/旗形）的完整度与秩序感；对比上涨段阳线饱满度与上影线克制程度；对比洗盘段K线实体/影线同步收缩梯度及振幅收窄的极致程度。\n"
+        "量能结构 ：对比上涨红量柱的阶梯连贯性（拒绝单日脉冲）；对比回调绿量柱的断崖萎缩度（锁定筹码状态）；对比“快涨慢跌”量价关系的健康度差异。\n"
+        "紧凑度 ：对比突破前波动率与成交量的双极值压缩状态；对比突破阳线贯穿均线密集区的干脆度与脱离速度。\n"
+        "RS动量 ：对比RS曲线≥1.0的持续走强斜率；对比突破时RS加速上行与价格/量能的共振强度。\n\n"
+        "任务：选出形态质量最好的 1 只直接晋级，第 2 好的 1 只作为待定，其余 2 只淘汰。\n\n"
+        "请严格输出以下 JSON 格式：\n\n"
+        "{\n"
+        "  \"ranking\": [\n"
+        "    {\"rank\": 1, \"ts_code\": \"代码1\", \"name\": \"名称1\"},\n"
+        "    {\"rank\": 2, \"ts_code\": \"代码2\", \"name\": \"名称2\"},\n"
+        "    {\"rank\": 3, \"ts_code\": \"代码3\", \"name\": \"名称3\"},\n"
+        "    {\"rank\": 4, \"ts_code\": \"代码4\", \"name\": \"名称4\"}\n"
+        "  ],\n"
+        "  \"winner_reason\": \"第1名最核心优势\",\n"
+        "  \"runner_up_reason\": \"第2名最核心优势\",\n"
+        "  \"eliminated_reasons\": [\n"
+        "    {\"rank\": 3, \"reason\": \"第3名淘汰原因\"},\n"
+        "    {\"rank\": 4, \"reason\": \"第4名淘汰原因\"}\n"
+        "  ]\n"
+        "}\n\n"
+        "约束：\n"
+        "1. 严格排名 1/2/3/4，不允许并列。\n"
+        "2. 只基于图中可见的技术信息，不要考虑基本面。\n"
+        "3. 即使 4 只都一般，也必须排出相对强弱。\n"
+        "4. 不受行业差异、股票代码、名称影响，仅以形态质量为依据。\n"
+        "5. 禁止脱离横向PK去单独论证某只股票“有没有”某特征，所有理由必须是基于对比得出的“谁更优/谁更差”。"
+    )
 
 
-def call_vlm(png_paths, prompt_text, timeout=120):
+def call_vlm(png_paths, prompt_text, timeout=180):
     if not QWEN_API_KEY:
         raise EnvironmentError("QWEN_API_KEY 为空")
 
@@ -156,9 +182,9 @@ def call_vlm(png_paths, prompt_text, timeout=120):
     payload = json.dumps({
         "model": QWEN_VL_MODEL,
         "temperature": 0,
-        "max_tokens": 800,
+        "max_tokens": 2000,
         "messages": [
-            {"role": "system", "content": "你是一位专业的 A 股技术分析专家。"},
+            {"role": "system", "content": "You must output valid JSON only. No markdown code blocks, no explanations outside JSON."},
             {"role": "user", "content": content}
         ]
     }, ensure_ascii=False).encode("utf-8")
@@ -178,6 +204,43 @@ def call_vlm(png_paths, prompt_text, timeout=120):
         return {"text": "", "error": str(e)}
 
 
+def parse_mixed_output(text):
+    """解析混合格式：Markdown + ===JSON=== + JSON。"""
+    if "===JSON===" in text:
+        parts = text.split("===JSON===", 1)
+        analysis_text = parts[0].strip()
+        json_text = parts[1].strip()
+    else:
+        # 没有分隔符，尝试从文本中提取 JSON
+        analysis_text = text
+        json_text = text
+
+    # 去掉 markdown 代码块
+    if json_text.startswith("```"):
+        lines = json_text.split("\n")
+        if lines[0].startswith("```"):
+            lines = lines[1:]
+        if lines and lines[-1].startswith("```"):
+            lines = lines[:-1]
+        json_text = "\n".join(lines).strip()
+
+    try:
+        parsed = json.loads(json_text)
+    except json.JSONDecodeError:
+        # 尝试找第一个 { 和最后一个 }
+        start = json_text.find("{")
+        end = json_text.rfind("}")
+        if start != -1 and end != -1 and end > start:
+            try:
+                parsed = json.loads(json_text[start:end + 1])
+            except json.JSONDecodeError:
+                parsed = None
+        else:
+            parsed = None
+
+    return analysis_text, parsed
+
+
 def main():
     if not QWEN_API_KEY:
         print("[ERROR] QWEN_API_KEY 未配置")
@@ -190,8 +253,8 @@ def main():
         {"ts_code": "688012.SH", "name": "中微公司", "industry": "半导体"},
     ]
 
-    print(f"[MINI TEST] model={QWEN_VL_MODEL}")
-    print("生成 4 张模拟强势股图并调用 API...")
+    print(f"[MINI v6 TEST] model={QWEN_VL_MODEL}")
+    print("生成 4 张模拟强势股图...")
 
     png_paths = []
     for i, s in enumerate(stocks):
@@ -199,33 +262,32 @@ def main():
         png_paths.append(p)
         print(f"  {s['ts_code']} {s['name']}: {p.name} ({p.stat().st_size / 1024:.1f} KB)")
 
-    prompt = load_prompt()
-    result = call_vlm(png_paths, prompt, timeout=180)
+    base_prompt = load_prompt()
+    prompt_text = base_prompt.replace("{N}", "4")
 
+    print("\n调用 AI 分析中...")
+    result = call_vlm(png_paths, prompt_text, timeout=240)
     if result["error"]:
-        print(f"\n[API ERROR] {result['error']}")
-        return
+        print(f"[API ERROR] {result['error']}")
+        sys.exit(1)
 
-    print(f"\n[API OK] 返回长度: {len(result['text'])}")
-    print("--- AI 原始返回 ---")
+    _, parsed = parse_mixed_output(result["text"])
+
+    print("\n" + "=" * 70)
+    print("AI 原始返回：")
+    print("=" * 70)
     print(result["text"])
 
-    # 简单 JSON 提取
-    text = result["text"]
-    if text.startswith("```"):
-        lines = text.split("\n")
-        if lines[0].startswith("```"):
-            lines = lines[1:]
-        if lines and lines[-1].startswith("```"):
-            lines = lines[:-1]
-        text = "\n".join(lines).strip()
-
-    try:
-        parsed = json.loads(text)
-        print("\n--- 解析结果 ---")
+    print("\n" + "=" * 70)
+    print("解析出的 JSON ranking：")
+    print("=" * 70)
+    if parsed:
         print(json.dumps(parsed, ensure_ascii=False, indent=2))
-    except json.JSONDecodeError as e:
-        print(f"\n[JSON PARSE ERROR] {e}")
+        print("\n最终排名：")
+        for r in parsed.get("ranking", []):
+            print(f"  {r['rank']}. {r['ts_code']} {r['name']}")
+    else:
+        print("[JSON PARSE FAIL]")
 
 
 if __name__ == "__main__":

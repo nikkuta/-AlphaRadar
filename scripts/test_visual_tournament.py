@@ -91,22 +91,22 @@ def load_prompt(name: str) -> str:
     return section[code_start + 7:code_end].strip()
 
 
+def _task_for_group(n: int) -> str:
+    """根据小组人数生成任务描述。"""
+    if n == 4:
+        return "选出形态质量最好的 1 只直接晋级，第 2 好的 1 只作为待定，其余 2 只淘汰。"
+    elif n == 3:
+        return "选出形态质量最好的 1 只直接晋级，第 2 好的 1 只作为待定，最后 1 只淘汰。"
+    elif n == 2:
+        return "选出形态质量最好的 1 只直接晋级，另 1 只作为待定。"
+    else:
+        return f"选出形态质量最好的 1 只直接晋级，其余 {n-1} 只按相对强弱排名。"
+
+
 def build_prompt(members, base_prompt):
-    """根据组内实际股票数量，动态调整 Prompt 中的数量描述和 ranking 示例。"""
+    """根据组内实际股票数量，替换 {N} 和 {TASK} 占位符。"""
     n = len(members)
-    prompt = base_prompt
-
-    # 替换数量描述
-    prompt = prompt.replace("4 只股票", f"{n} 只股票")
-    prompt = prompt.replace("1/2/3/4", f"1 到 {n}")
-    prompt = prompt.replace("1、2、3、4", f"1 到 {n}")
-    prompt = prompt.replace("其余 2 只淘汰", f"其余 {n - 2} 只淘汰" if n > 2 else "无淘汰")
-
-    # 动态生成 ranking 示例
-    stock_lines = [f'    {{"rank": {i+1}, "ts_code": "{s["ts_code"]}", "name": "{s["name"]}"}}' for i, s in enumerate(members)]
-    ranking_example = '"ranking": [\n' + ',\n'.join(stock_lines) + '\n  ]'
-    prompt = re.sub(r'"ranking":\s*\[.*?\]', ranking_example, prompt, flags=re.DOTALL)
-
+    prompt = base_prompt.replace("{N}", str(n)).replace("{TASK}", _task_for_group(n))
     return prompt
 
 
@@ -292,10 +292,10 @@ def render_stock_chart(stock, date_str, seed):
 #  VLM API 调用
 # ═════════════════════════════════════════════════════════════════════════════
 
-SYSTEM_PROMPT = "你是一位专业的 A 股技术分析专家，只基于 K 线形态、成交量、均线等图中信息作答。"
+SYSTEM_PROMPT = "You must output valid JSON only. No markdown code blocks, no explanations outside JSON."
 
 
-def call_vlm(group_members, png_paths, prompt_text, max_tokens=800, timeout=120):
+def call_vlm(group_members, png_paths, prompt_text, max_tokens=1200, timeout=120):
     """调用 Qwen-VL，传入一组图片和 Prompt。"""
     if not QWEN_API_KEY:
         raise EnvironmentError("QWEN_API_KEY 为空，请在 config/.env 中配置")
@@ -515,6 +515,9 @@ def run_resurrection(b_stocks, date_str, prompt_text):
             "members": [s["ts_code"] for s in group],
             "ranking": ranking,
             "promoted": promoted,
+            "comparison_table": parsed.get("comparison_table", []),
+            "visual_analysis": parsed.get("visual_analysis", ""),
+            "reason": parsed.get("reason", ""),
         }
         results["rounds"].append(round_result)
 
