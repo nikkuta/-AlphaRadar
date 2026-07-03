@@ -28,10 +28,31 @@ for _p in [_SRC_DIR, _CONFIG_DIR, str(_PROJECT_ROOT)]:
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
 sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8", errors="replace")
 
-from core.db import DB_PATH  # noqa: E402
+from core.db import DB_PATH, get_connection  # noqa: E402
 
 # LLM 摘要限流（与 scoring_engine.py 保持一致）
 RATE_LIMIT_SLEEP = 0.5
+
+
+def _execute_with_retry(
+    conn: sqlite3.Connection,
+    sql: str,
+    parameters: tuple,
+    max_retries: int = 5,
+    base_delay: float = 0.5,
+) -> None:
+    """执行单条 SQL，遇到 database is locked 时指数退避重试。"""
+    for attempt in range(max_retries):
+        try:
+            conn.execute(sql, parameters)
+            return
+        except sqlite3.OperationalError as e:
+            if "database is locked" in str(e) and attempt < max_retries - 1:
+                delay = base_delay * (2 ** attempt)
+                print(f"  [WARN] DB locked, retry {attempt + 1}/{max_retries} after {delay:.1f}s")
+                time.sleep(delay)
+            else:
+                raise
 
 
 def _build_sentiment_json(
@@ -135,7 +156,7 @@ def run_sentiment_only(date: str = None, dry_run: bool = False) -> bool:
         print(f"[ERROR] 数据库不存在: {db_path}")
         return False
 
-    conn = sqlite3.connect(str(db_path))
+    conn = get_connection()
     conn.row_factory = sqlite3.Row
 
     try:
@@ -222,7 +243,8 @@ def run_sentiment_only(date: str = None, dry_run: bool = False) -> bool:
                     scoring_json = json.dumps(result, ensure_ascii=False)
                     matched_essays_json = json.dumps(matched_essays, ensure_ascii=False)
 
-                    conn.execute(
+                    _execute_with_retry(
+                        conn,
                         """UPDATE signals SET
                            scoring_json = ?,
                            total_score = 0,
@@ -240,6 +262,7 @@ def run_sentiment_only(date: str = None, dry_run: bool = False) -> bool:
                             ts_code,
                         ),
                     )
+                    conn.commit()
 
                 processed += 1
                 print(f"  [{i}/{len(signals)}] ({pct}%) {ts_code} {stock_name} "
@@ -255,9 +278,6 @@ def run_sentiment_only(date: str = None, dry_run: bool = False) -> bool:
             # 限流：摘要 API 调用间隔
             if summarize_sentiment and i < len(signals):
                 time.sleep(RATE_LIMIT_SLEEP)
-
-        if not dry_run:
-            conn.commit()
 
         print(f"\n{'='*60}")
         print(f"[SENTIMENT-ONLY] 完成")
