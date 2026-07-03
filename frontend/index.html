@@ -354,7 +354,7 @@
             </table>
         </div>
         <div id="trackerAlertsEmpty" class="hidden p-6 text-center text-slate-500 text-sm">
-            今日无买点<br><span class="text-xs text-slate-600">T0 突破信号次日才开始判定买点</span>
+            今日无买点
         </div>
     </div>
 </section>
@@ -939,7 +939,7 @@ async function fetchTrackerAlertsWithPctChg(date) {
 }
 
 async function fetchSupabaseData(date) {
-    const [macroRes, indexRes, breadthRes, aiRes, signalsRes, amountRes, trackerRes] = await Promise.all([
+    const [macroRes, indexRes, breadthRes, aiRes, signalsRes, amountRes, trackerRes, trackingCountRes] = await Promise.all([
         sbClient.from('market_macro_daily').select('*').eq('date', date).single(),
         sbClient.from('index_summary').select('*').eq('date', date)
             .in('ts_code', ['000001.SH','399006.SZ','399001.SZ','000688.SH','000985.CSI','931643.CSI','399303.SZ']),
@@ -948,6 +948,10 @@ async function fetchSupabaseData(date) {
         sbClient.from('signals').select('*').eq('date', date).eq('is_hidden', false).order('amount', { ascending: false }),
         sbClient.from('market_macro_daily').select('date,total_amount').order('date', { ascending: false }).limit(120),
         fetchTrackerAlertsWithPctChg(date),
+        sbClient.from('signals').select('ts_code,tracker_days')
+            .eq('tracker_status', 'TRACKING')
+            .gt('tracker_days', 0)
+            .lt('tracker_days', 10),
     ]);
 
     const macro = macroRes.data;
@@ -967,6 +971,7 @@ async function fetchSupabaseData(date) {
         _hasMacro: hasMacro,
         _hasSignals: hasSignals,
         trackerAlerts: trackerRes.data || [],
+        trackingCount: (trackingCountRes.data || []).length,
         pipeline: { run_time: date + ' 18:30:00', status: 'ok' },
         indices: (indexRes.data || []).map(i => ({
             ts_code: i.ts_code || '', name: i.name, close: i.close, pct_chg: i.pct_chg
@@ -1062,7 +1067,7 @@ function renderAll(data) {
     renderAmountChart(data.amountHistory, currentDate);
     renderMarketSummary(data.market_summary);
     renderWarRoom(data.theme_clusters);
-    renderTrackerAlerts(data.trackerAlerts);
+    renderTrackerAlerts(data.trackerAlerts, data.trackingCount);
     renderSignalPool(data.signals);
 }
 
@@ -1741,7 +1746,7 @@ function applySignalFilter(signals) {
     }).join('');
 }
 
-function renderTrackerAlerts(alerts) {
+function renderTrackerAlerts(alerts, trackingCount) {
     const body = document.getElementById('trackerAlertsBody');
     const emptyDiv = document.getElementById('trackerAlertsEmpty');
     const countEl = document.getElementById('trackerCount');
@@ -1749,7 +1754,10 @@ function renderTrackerAlerts(alerts) {
     if (!body || !emptyDiv) return;
 
     const valid = (alerts || []).filter(a => a.alert);
-    countEl.textContent = valid.length > 0 ? `(${valid.length} 条)` : '';
+    const trackingSuffix = (trackingCount || 0) > 0 ? ` · 追踪中 ${trackingCount} 只` : '';
+    countEl.textContent = valid.length > 0
+        ? `(${valid.length} 条${trackingSuffix})`
+        : (trackingSuffix ? `(${trackingSuffix})` : '');
 
     _trackerAlertMap = {};
     if (valid.length === 0) {
