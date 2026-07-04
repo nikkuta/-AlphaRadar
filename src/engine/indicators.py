@@ -192,7 +192,6 @@ def compute_indicators(df: pd.DataFrame, sh_index_df: pd.DataFrame = None) -> di
         "volatility_contraction": volatility_contraction,
         # 预留
         "confidence_score": 0,
-        "ai_reason": "",
     }
 
 

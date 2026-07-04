@@ -168,7 +168,7 @@ def _adapt_feishu_to_legacy(essays: list) -> list:
     """将飞书爬虫的 {"time", "content"} 转换为老格式 {"content", "datetime", "content_hash"}。
 
     设计意图：
-        下游 sentiment_scorer.py 的 Prompt 构建逻辑依赖 content 字段，
+        下游 sentiment_matcher.py / sentiment_only.py 依赖 content 字段，
         老爬虫的 content_hash 用于去重，datetime 用于展示。
         本函数补齐这些字段，并过滤噪音，确保下游无感知。
     """

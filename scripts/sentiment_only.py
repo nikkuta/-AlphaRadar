@@ -30,7 +30,7 @@ sys.stderr = io.TextIOWrapper(sys.stderr.buffer, encoding="utf-8", errors="repla
 
 from core.db import DB_PATH, get_connection  # noqa: E402
 
-# LLM 摘要限流（与 scoring_engine.py 保持一致）
+# LLM 摘要限流
 RATE_LIMIT_SLEEP = 0.5
 
 
@@ -65,7 +65,7 @@ def _build_sentiment_json(
     mention_count: int,
     sentiment_reason: str,
 ) -> Dict[str, Any]:
-    """构造与 scoring_engine.py 兼容的 sentiment-only scoring_json。"""
+    """构造 V3.13 sentiment-only scoring_json。"""
 
     sentiment_breakdown = []
     total_essays = len(matched_essays)
@@ -105,37 +105,9 @@ def _build_sentiment_json(
         "recent_matched_essays": recent_matched_essays,
         "scoring_engine": {
             "version": "3.13-sentiment-only",
-            "weights": {
-                "w_tech": 0.5,
-                "w_macro": 0.3,
-                "w_sent": 0.2,
-            },
-            "scores": {
-                "total_score": 0,
-                "tech_score": 0,
-                "macro_score": 0,
-                "sentiment_score": 0,
-            },
-            "engine_states": {
-                "is_resonance_active": False,
-                "resonance_strength": "none",
-                "resonance_multiplier": 1.0,
-            },
-            "theme_concept": "",
             "structural_reasons": {
-                "tech_reason": "",
-                "macro_reason": "",
                 "sentiment_reason": sentiment_reason,
             },
-            "tech_breakdown": {
-                "A_筹码与结构": {},
-                "B_爆发与表态": {},
-                "C_风险与阻尼": {},
-                "D_趋势与动量": {},
-                "_bonus_items": [],
-                "_penalty_items": [],
-            },
-            "macro_breakdown": [],
             "sentiment_breakdown": sentiment_breakdown,
         },
     }
@@ -174,8 +146,8 @@ def run_sentiment_only(date: str = None, dry_run: bool = False) -> bool:
 
         # 批量计算情绪匹配
         print("[SENTIMENT-ONLY] 批量匹配小作文...")
-        from engine.sentiment_scorer import batch_compute_sentiment
-        sent_batch = batch_compute_sentiment(signals, date)
+        from engine.sentiment_matcher import batch_compute_sentiment_match
+        sent_batch = batch_compute_sentiment_match(signals, date)
         sent_hits = sum(1 for v in sent_batch.values() if v.get("mention_count", 0) > 0)
         print(f"  [SENT] 匹配: {sent_hits}/{len(signals)} 只有私域提及")
 
@@ -196,7 +168,6 @@ def run_sentiment_only(date: str = None, dry_run: bool = False) -> bool:
 
             try:
                 sent_result = sent_batch.get(ts_code, {
-                    "score": 0,
                     "mention_count": 0,
                     "matched_essays": [],
                     "recent_matched_essays": [],
@@ -247,10 +218,8 @@ def run_sentiment_only(date: str = None, dry_run: bool = False) -> bool:
                         conn,
                         """UPDATE signals SET
                            scoring_json = ?,
-                           total_score = 0,
                            confidence_score = 0,
                            master_confidence = 0,
-                           ai_reason = '',
                            private_sentiment = ?,
                            matched_essays = ?
                            WHERE date = ? AND ts_code = ?""",

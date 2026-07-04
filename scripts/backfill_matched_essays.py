@@ -20,7 +20,7 @@ _SRC_DIR = str(_PROJECT_ROOT / "src")
 sys.path.insert(0, _SRC_DIR)
 sys.path.insert(0, str(_PROJECT_ROOT))
 
-from engine.sentiment_scorer import compute_sentiment_score
+from engine.sentiment_matcher import compute_sentiment_match
 
 
 def backfill(conn: sqlite3.Connection, date: str) -> int:
@@ -36,7 +36,7 @@ def backfill(conn: sqlite3.Connection, date: str) -> int:
 
     updated = 0
     for ts_code, name in rows:
-        sent = compute_sentiment_score(ts_code, name, date)
+        sent = compute_sentiment_match(ts_code, name, date)
         essays = sent.get("matched_essays", [])
         essays_json = json.dumps(essays, ensure_ascii=False) if essays else ""
 

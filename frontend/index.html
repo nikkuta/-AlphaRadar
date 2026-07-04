@@ -33,7 +33,6 @@
         .traffic-green { background: linear-gradient(135deg, #166534, #22c55e); }
         .traffic-yellow { background: linear-gradient(135deg, #854d0e, #eab308); }
         .traffic-red { background: linear-gradient(135deg, #7f1d1d, #ef4444); }
-        .score-bar { height: 4px; border-radius: 2px; transition: width 0.6s ease; }
         .pulse-dot { animation: pulse 2s infinite; }
         @keyframes pulse { 0%,100% { opacity:1 } 50% { opacity:0.5 } }
         /* Theme cards */
@@ -53,14 +52,9 @@
         
         .expand-detail { max-height: 0; overflow: hidden; transition: max-height 0.35s ease; }
         .expand-detail.open { max-height: 600px; }
-        .score-heat-0 { background: #374151; }
-        .score-heat-1 { background: linear-gradient(90deg, #dc2626, #f59e0b); }
-        .score-heat-2 { background: linear-gradient(90deg, #dc2626, #f59e0b, #22c55e); }
-        .score-heat-3 { background: linear-gradient(90deg, #dc2626, #22c55e, #15803d); }
         /* 信号池固定列 — 已移除，全表自由滑动 */
         .sort-arrow { font-size: 0.6rem; opacity: 0.5; }
         th .sort-arrow.active { opacity: 1; color: #38bdf8; }
-        .resonance-glow { box-shadow: 0 0 12px rgba(245,158,11,0.5); }
         /* ── 三 Tab 面板 ── */
         .tab-panel { display: none; }
         .tab-panel.active { display: block; }
@@ -329,35 +323,6 @@
 <!-- Tab 3：选股 — 信号池 + K线                                -->
 <!-- ═══════════════════════════════════════════════════════════ -->
 <div id="tab-选股" class="tab-panel">
-<section id="layer-tracker" class="space-y-3 sm:space-y-4 mb-5 sm:mb-6">
-    <div class="flex items-center justify-between flex-wrap gap-2">
-        <div class="flex items-center gap-1">
-            <h2 class="text-sm sm:text-base font-bold text-slate-200">🎯 今日买点 <span id="trackerCount" class="text-slate-500 font-normal text-xs"></span></h2>
-            <span class="cluster-toggle" onclick="toggleSection('tracker')" title="折叠/展开">▾</span>
-        </div>
-    </div>
-    <div id="trackerAlertsCard" class="glass-card rounded-xl overflow-hidden section-body">
-        <div class="overflow-x-auto">
-            <table class="w-full text-xs sm:text-sm" id="trackerTable">
-                <thead>
-                        <tr class="text-slate-500 border-b border-slate-700/50">
-                            <th class="text-center px-1 sm:px-3 py-2 font-medium w-1/5 sm:w-14 sm:text-left">代码</th>
-                            <th class="text-center px-1 sm:px-2 py-2 font-medium w-1/5 sm:w-auto sm:text-left">名称</th>
-                            <th class="text-center px-1 sm:px-2 py-2 font-medium w-1/5 sm:w-16 sm:text-right">涨幅</th>
-                            <th class="text-center px-1 sm:px-2 py-2 font-medium w-1/5 sm:w-14">买点</th>
-                            <th class="text-center px-1 sm:px-3 py-2 font-medium w-1/5 sm:w-14 sm:text-left">追踪</th>
-                        </tr>
-                    </thead>
-                <tbody id="trackerAlertsBody">
-                    <!-- JS 动态渲染 -->
-                </tbody>
-            </table>
-        </div>
-        <div id="trackerAlertsEmpty" class="hidden p-6 text-center text-slate-500 text-sm">
-            今日无买点
-        </div>
-    </div>
-</section>
 <section id="layer-signals" class="space-y-3 sm:space-y-4">
     <div class="flex items-center justify-between flex-wrap gap-2">
         <div class="flex items-center gap-1">
@@ -454,7 +419,6 @@
                 <h2 id="modalStockName" class="text-base sm:text-lg font-bold text-white">—</h2>
                 <span id="modalStockCode" class="text-xs text-slate-500 font-mono">—</span>
                 <span id="modalSignalDate" class="text-[11px] text-amber-400 font-mono bg-amber-400/10 px-1.5 py-0.5 rounded hidden"></span>
-                <span id="modalTrackerStatus" class="text-[11px] font-mono px-1.5 py-0.5 rounded hidden"></span>
                 <div class="flex items-center gap-2 w-full sm:w-auto">
                     <span id="modalStockPrice" class="text-lg font-bold text-white font-mono"></span>
                     <span id="modalStockChange" class="text-sm font-mono"></span>
@@ -497,24 +461,6 @@
             <div class="flex gap-1 mb-3">
                 <button id="tabBtnEssay" class="tab-btn active" onclick="switchTab('essay')">📋 研报</button>
                 <button id="tabBtnChat" class="tab-btn" onclick="switchTab('chat')">💬 对话</button>
-            </div>
-
-            <!-- Tab: AI分析（V3.13 已隐藏，保留 DOM 避免 JS 报错） -->
-            <div id="tab-ai" class="tab-content space-y-3 hidden">
-                <div class="glass-card rounded-lg p-3">
-                    <h3 class="text-xs text-sky-400 font-semibold mb-1.5 uppercase tracking-wider">AI 看图分析</h3>
-                    <p id="modalAiEval" class="text-xs text-slate-300 leading-relaxed">—</p>
-                </div>
-                <div id="consistencyCard" class="glass-card rounded-lg p-3 hidden">
-                    <h3 class="text-xs text-cyan-400 font-semibold mb-1.5 uppercase tracking-wider">三维诊断 · 技术·宏观·情绪</h3>
-                    <p id="modalConsistency" class="text-xs text-slate-300 leading-relaxed">—</p>
-                </div>
-                <div class="glass-card rounded-lg p-3">
-                    <h3 class="text-xs text-sky-400 font-semibold mb-2 uppercase tracking-wider">三维打分明细</h3>
-                    <div id="modalScoringBreakdown" class="text-xs">
-                        <!-- JS 动态渲染 -->
-                    </div>
-                </div>
             </div>
 
             <!-- Tab: 小作文 -->
@@ -669,25 +615,6 @@ async function loadData(date) {
 
     showError('管线未运行 — 该日期无分析数据');
     return null;
-}
-
-async function fillTrackerPctChg(alerts) {
-    for (const a of alerts) {
-        try {
-            const res = await sbClient.from('daily_indicators')
-                .select('date,close')
-                .eq('ts_code', a.ts_code)
-                .lte('date', a.date)
-                .order('date', { ascending: false })
-                .limit(2);
-            const rows = res.data || [];
-            if (rows.length >= 2 && rows[1].close > 0) {
-                a.pct_chg = ((rows[0].close - rows[1].close) / rows[1].close * 100);
-            }
-        } catch (e) {
-            console.warn('[AlphaRadar] 计算触发日涨幅失败:', a.ts_code, a.date, e.message);
-        }
-    }
 }
 
 // ── 雪球大V AI 摘要 ─────────────────────────────────────────
@@ -916,30 +843,8 @@ function escapeHtml(text) {
         .replace(/'/g, '&#039;');
 }
 
-async function fetchTrackerAlertsWithPctChg(date) {
-    let res = await sbClient.from('tracker_alert_log')
-        .select('date,ts_code,alert,signal_date,name,tracker_days,pct_chg')
-        .eq('date', date)
-        .order('date', { ascending: false })
-        .limit(50);
-
-    if (res.error && res.error.message && res.error.message.includes('pct_chg')) {
-        res = await sbClient.from('tracker_alert_log')
-            .select('date,ts_code,alert,signal_date,name,tracker_days')
-            .eq('date', date)
-            .order('date', { ascending: false })
-            .limit(50);
-        const alerts = res.data || [];
-        if (alerts.length > 0) {
-            await fillTrackerPctChg(alerts);
-        }
-    }
-
-    return res;
-}
-
 async function fetchSupabaseData(date) {
-    const [macroRes, indexRes, breadthRes, aiRes, signalsRes, amountRes, trackerRes, trackingCountRes] = await Promise.all([
+    const [macroRes, indexRes, breadthRes, aiRes, signalsRes, amountRes] = await Promise.all([
         sbClient.from('market_macro_daily').select('*').eq('date', date).single(),
         sbClient.from('index_summary').select('*').eq('date', date)
             .in('ts_code', ['000001.SH','399006.SZ','399001.SZ','000688.SH','000985.CSI','931643.CSI','399303.SZ']),
@@ -947,11 +852,6 @@ async function fetchSupabaseData(date) {
         sbClient.from('ai_radar_reports').select('market_summary,theme_clusters').eq('date', date).single(),
         sbClient.from('signals').select('*').eq('date', date).eq('is_hidden', false).order('amount', { ascending: false }),
         sbClient.from('market_macro_daily').select('date,total_amount').order('date', { ascending: false }).limit(120),
-        fetchTrackerAlertsWithPctChg(date),
-        sbClient.from('signals').select('ts_code,tracker_days')
-            .eq('tracker_status', 'TRACKING')
-            .gt('tracker_days', 0)
-            .lt('tracker_days', 10),
     ]);
 
     const macro = macroRes.data;
@@ -970,8 +870,6 @@ async function fetchSupabaseData(date) {
     return {
         _hasMacro: hasMacro,
         _hasSignals: hasSignals,
-        trackerAlerts: trackerRes.data || [],
-        trackingCount: (trackingCountRes.data || []).length,
         pipeline: { run_time: date + ' 18:30:00', status: 'ok' },
         indices: (indexRes.data || []).map(i => ({
             ts_code: i.ts_code || '', name: i.name, close: i.close, pct_chg: i.pct_chg
@@ -1024,11 +922,7 @@ async function fetchSupabaseData(date) {
             pct_chg: s.pct_chg,
             amount: s.amount,
             strategy: s.strategy,
-            total_score: s.total_score,
-            visual_score: s.visual_score,
-            _vscore: null, // V3.10: visual_score 不再包含评分
             scoring_json: s.scoring_json,
-            ai_evaluation: s.ai_reason || s.technical_commentary,
             private_sentiment: s.private_sentiment,
             is_limit_up: s.is_limit_up === 1,
             is_big_yang: s.is_big_yang === 1,
@@ -1067,7 +961,6 @@ function renderAll(data) {
     renderAmountChart(data.amountHistory, currentDate);
     renderMarketSummary(data.market_summary);
     renderWarRoom(data.theme_clusters);
-    renderTrackerAlerts(data.trackerAlerts, data.trackingCount);
     renderSignalPool(data.signals);
 }
 
@@ -1649,9 +1542,7 @@ function toggleClusterStocks(el) {
 }
 
 function toggleSection(name) {
-    const bodies = name === 'tracker'
-        ? document.querySelectorAll('#trackerAlertsCard.section-body')
-        : document.querySelectorAll('.signals-body');
+    const bodies = document.querySelectorAll('.signals-body');
     const toggle = event.currentTarget;
     const isCollapsed = bodies.length > 0 && bodies[0].classList.contains('collapsed');
     bodies.forEach(b => b.classList.toggle('collapsed'));
@@ -1661,7 +1552,6 @@ function toggleSection(name) {
 // ── 3. 底部信号池：筛选 + 表格 + 展开（AI总评+Agent D）──
 let signalFilterState = {};
 let signalSortField = 'amount';
-let _trackerAlertMap = {};  // ts_code_date -> alert 对象，供 K 线弹窗使用
 let _allSignals = []; // 保存原始信号数据供排序用
 
 function toggleSignalSort(field) {
@@ -1714,11 +1604,6 @@ function applySignalFilter(signals) {
         const badges = [];
         if (s.is_limit_up) badges.push('<span class="text-[10px] bg-red-500/20 text-red-400 px-1 rounded">涨停</span>');
         if (s.is_big_yang && !s.is_limit_up) badges.push('<span class="text-[10px] bg-orange-500/20 text-orange-400 px-1 rounded">大阳</span>');
-        if (s.tracker_alert === 'BOUNCE') badges.push('<span class="text-[10px] bg-emerald-500/20 text-emerald-400 px-1 rounded">网球</span>');
-        else if (s.tracker_alert === 'POCKET') badges.push('<span class="text-[10px] bg-sky-500/20 text-sky-400 px-1 rounded">支点</span>');
-        else if (s.tracker_status === 'DEAD') badges.push('<span class="text-[10px] bg-slate-600/20 text-slate-400 px-1 rounded">失效</span>');
-        else if (s.tracker_status === 'EXPIRED') badges.push('<span class="text-[10px] bg-slate-600/20 text-slate-400 px-1 rounded">过期</span>');
-        else if (s.tracker_status === 'TRACKING' && (s.tracker_days || 0) >= 1) badges.push('<span class="text-[10px] bg-amber-500/20 text-amber-400 px-1 rounded">D' + (s.tracker_days || 0) + '</span>');
 
         const detailId = `detail-${i}`;
         const rowId = `row-${i}`;
@@ -1744,58 +1629,6 @@ function applySignalFilter(signals) {
             </tr>
         </tbody>`;
     }).join('');
-}
-
-function renderTrackerAlerts(alerts, trackingCount) {
-    const body = document.getElementById('trackerAlertsBody');
-    const emptyDiv = document.getElementById('trackerAlertsEmpty');
-    const countEl = document.getElementById('trackerCount');
-
-    if (!body || !emptyDiv) return;
-
-    const valid = (alerts || []).filter(a => a.alert);
-    const trackingSuffix = (trackingCount || 0) > 0 ? ` · 追踪中 ${trackingCount} 只` : '';
-    countEl.textContent = valid.length > 0
-        ? `(${valid.length} 条${trackingSuffix})`
-        : (trackingSuffix ? `(${trackingSuffix})` : '');
-
-    _trackerAlertMap = {};
-    if (valid.length === 0) {
-        body.innerHTML = '';
-        emptyDiv.classList.remove('hidden');
-        return;
-    }
-    emptyDiv.classList.add('hidden');
-
-    valid.forEach(a => {
-        _trackerAlertMap[`${a.ts_code}_${a.signal_date}`] = a;
-    });
-
-    body.innerHTML = valid.map(a => {
-        const isBounce = a.alert === 'BOUNCE';
-        const label = isBounce ? '网球' : '支点';
-        const badgeCls = isBounce
-            ? 'bg-emerald-500/20 text-emerald-400'
-            : 'bg-sky-500/20 text-sky-400';
-        const code = (a.ts_code || '').replace('.SZ', '').replace('.SH', '');
-        const days = a.tracker_days || 0;
-        const pctVal = a.pct_chg != null ? parseFloat(a.pct_chg) : null;
-        const pctCls = pctVal > 0 ? 'text-red-400' : pctVal < 0 ? 'text-green-400' : 'text-slate-400';
-        const pctText = pctVal != null ? `${pctVal >= 0 ? '+' : ''}${pctVal.toFixed(2)}%` : '—';
-        return `
-        <tr class="signal-row border-b border-slate-700/30" onclick="openTrackerKline('${a.ts_code}', '${a.signal_date}')">
-            <td class="px-1 sm:px-3 py-2 text-center sm:text-left font-mono text-slate-400 text-[10px] sm:text-xs">${code}</td>
-            <td class="px-1 sm:px-2 py-2 text-center sm:text-left font-medium text-slate-200 whitespace-nowrap">${a.name || '—'}</td>
-            <td class="px-1 sm:px-2 py-2 text-center sm:text-right font-mono text-[10px] sm:text-xs ${pctCls} whitespace-nowrap">${pctText}</td>
-            <td class="px-1 sm:px-2 py-2 text-center pl-2"><span class="text-[10px] sm:text-xs px-1.5 py-0.5 rounded ${badgeCls}">${label}</span></td>
-            <td class="px-1 sm:px-3 py-2 text-center sm:text-left text-[10px] sm:text-xs text-slate-400 whitespace-nowrap"><span class="font-mono text-slate-300">D${days}</span></td>
-        </tr>`;
-    }).join('');
-}
-
-function openTrackerKline(tsCode, signalDate) {
-    _klineSource = 'tracker';
-    openKlineModal(tsCode, null, signalDate);
 }
 
 function toggleSignalDetail(detailId, rowId) {
@@ -1883,24 +1716,10 @@ async function fetchKlineFromSupabase(tsCode) {
     return { dates, klines, volumes, rsValues, ma5, ma10, ma20, volMa5, fromSupabase: true };
 }
 
-// ── 从 Supabase 获取追踪买点记录 ──
-async function _fetchTrackerAlerts(tsCode) {
-    if (!useSupabase || !sbClient) return [];
-    try {
-        const res = await sbClient.from('tracker_alert_log')
-            .select('date,alert,tracker_days')
-            .eq('ts_code', tsCode)
-            .order('date', { ascending: true });
-        return res.data || [];
-    } catch (e) {
-        return [];
-    }
-}
-
 // ── Modal 打开 / 关闭 ───────────────────────────────────
 let modalCharts = {};
 let _openingKlineTs = null;  // 重入防护：记录正在打开的 ts_code
-let _klineSource = 'signals'; // 'signals' | 'tracker' — 滑动切换用不同列表
+let _klineSource = 'signals'; // 信号池进入 K 线弹窗
 
 async function openKlineModal(tsCode, signalData = null, signalDate = null) {
     // 清除全屏状态
@@ -1958,72 +1777,6 @@ async function openKlineModal(tsCode, signalData = null, signalDate = null) {
     priceEl.textContent = '—';
     chgEl.textContent = '';
 
-    // ── Tracker 状态徽章（统一优先级：网球/支点 > 失效/过期 > D{N}(N>=1)）──
-    const trackerStatusEl = document.getElementById('modalTrackerStatus');
-    const trackerDays = signal.tracker_days != null ? parseInt(signal.tracker_days, 10) : null;
-    let trackerLabel = null;
-    let trackerCls = '';
-    if (signal.tracker_alert === 'BOUNCE') {
-        trackerLabel = '网球';
-        trackerCls = 'text-[11px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-400 border border-emerald-500/25';
-    } else if (signal.tracker_alert === 'POCKET') {
-        trackerLabel = '支点';
-        trackerCls = 'text-[11px] font-mono px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-400 border border-sky-500/25';
-    } else if (signal.tracker_status === 'DEAD') {
-        trackerLabel = '失效';
-        trackerCls = 'text-[11px] font-mono px-1.5 py-0.5 rounded bg-red-500/15 text-red-400 border border-red-500/25';
-    } else if (signal.tracker_status === 'EXPIRED') {
-        trackerLabel = '过期';
-        trackerCls = 'text-[11px] font-mono px-1.5 py-0.5 rounded bg-slate-500/15 text-slate-400 border border-slate-500/25';
-    } else if (signal.tracker_status === 'TRACKING' && trackerDays != null && trackerDays >= 1) {
-        trackerLabel = `D${trackerDays}`;
-        trackerCls = 'text-[11px] font-mono px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/25';
-    }
-    if (trackerLabel) {
-        trackerStatusEl.textContent = trackerLabel;
-        trackerStatusEl.className = trackerCls;
-        trackerStatusEl.classList.remove('hidden');
-    } else {
-        trackerStatusEl.classList.add('hidden');
-    }
-
-    // AI 看图分析：从 visual_score JSON 提取 observation + blind_spot_notes + entry_analysis
-    const vsRaw = signal.visual_score || '{}';
-    let vsObj = {};
-    try { vsObj = JSON.parse(vsRaw); } catch(e) {}
-    const obs = vsObj.observation || '';
-    const blind = vsObj.blind_spot_notes || '';
-    const entry = vsObj.entry_analysis || '';
-    const aiEvalEl = document.getElementById('modalAiEval');
-    if (obs || entry) {
-        let html = `<span class="text-slate-300">${obs}</span>`;
-        if (blind && blind !== '无特殊发现') {
-            html += `<br><span class="text-amber-400/80 text-[11px] mt-1 inline-block">🔍 ${blind}</span>`;
-        }
-        if (entry) {
-            html += `<br><span class="text-emerald-400/80 text-[11px] mt-1 inline-block">▶ ${entry}</span>`;
-        }
-        aiEvalEl.innerHTML = html;
-    } else {
-        aiEvalEl.textContent = '（AI 看图暂未生成）';
-    }
-    // 三维一致性渲染
-    let scoringRaw = {};
-    try { scoringRaw = JSON.parse(signal.scoring_json || '{}'); } catch(e) {}
-    renderModalScoring(signal);
-    const cvText = scoringRaw.consistency_check;
-    const cvCard = document.getElementById('consistencyCard');
-    const cvEl = document.getElementById('modalConsistency');
-    if (cvText && scoringRaw.scoring_engine?.version >= '3.10') {
-        cvEl.textContent = cvText;
-        cvCard.classList.remove('hidden');
-    } else if (scoringRaw.scoring_engine?.version === '3.9' && scoringRaw.cross_validation) {
-        // 兼容 V3.9 旧数据
-        cvEl.textContent = scoringRaw.cross_validation;
-        cvCard.classList.remove('hidden');
-    } else {
-        cvCard.classList.add('hidden');
-    }
     renderModalEssays(signal);
     switchTab('essay');
 
@@ -2034,10 +1787,8 @@ async function openKlineModal(tsCode, signalData = null, signalDate = null) {
     document.body.style.overflow = 'hidden';
     // 在 modal 显示后再设 hash（避免 hashchange 在 modal 隐藏时触发重复 openKlineModal）
     // 多信号股票必须在 hash 里带上 signalDate，否则刷新后会丢失历史信号日上下文
-    // source=tracker 用于刷新后保持追踪池提示条状态
     let hashStr = '#kline=' + encodeURIComponent(tsCode);
     if (effectiveSignalDate) hashStr += '&date=' + encodeURIComponent(effectiveSignalDate);
-    if (_klineSource === 'tracker') hashStr += '&source=tracker';
     if (window.location.hash !== hashStr) {
         window.location.hash = hashStr;
     }
@@ -2048,12 +1799,8 @@ async function openKlineModal(tsCode, signalData = null, signalDate = null) {
 
     // ── 异步加载 K 线数据 + 追踪买点 ──
     let kd = null;
-    let trackerAlerts = [];
     try {
-        [kd, trackerAlerts] = await Promise.all([
-            fetchKlineFromSupabase(tsCode),
-            _fetchTrackerAlerts(tsCode),
-        ]);
+        kd = await fetchKlineFromSupabase(tsCode);
     } catch (e) {
         console.warn('[AlphaRadar] fetchKlineFromSupabase 异常:', e.message);
     }
@@ -2077,7 +1824,7 @@ async function openKlineModal(tsCode, signalData = null, signalDate = null) {
         requestAnimationFrame(() => {
             // 再次检查：渲染时可能已被覆盖
             if (_openingKlineTs !== tsCode) return;
-            renderStockChart(kd, effectiveSignalDate, trackerAlerts);
+            renderStockChart(kd, effectiveSignalDate);
         });
     }
 }
@@ -2118,19 +1865,12 @@ function closeKlineModal() {
         const dx = e.changedTouches[0].clientX - swipeX;
         const dy = e.changedTouches[0].clientY - swipeY;
         if (Math.abs(dx) < 50 || Math.abs(dx) < Math.abs(dy)) return;
-        let swipeList;
-        if (_klineSource === 'tracker') {
-            swipeList = (allData?.trackerAlerts || []).filter(a => a.alert);
-        } else {
-            swipeList = (allData?.signals || []).slice().sort((a, b) => (b.amount || 0) - (a.amount || 0));
-        }
+        const swipeList = (allData?.signals || []).slice().sort((a, b) => (b.amount || 0) - (a.amount || 0));
         if (swipeList.length < 2) return;
         const idx = swipeList.findIndex(s => s.ts_code === _openingKlineTs);
         if (idx < 0) return;
         const next = dx < 0 ? (idx + 1) % swipeList.length : (idx - 1 + swipeList.length) % swipeList.length;
         const nextItem = swipeList[next];
-        // 追踪池需要传 signalDate，否则查不到历史信号数据
-        const sd = _klineSource === 'tracker' ? (nextItem.signal_date || null) : null;
         // 滑动动画：先清除重入锁，确保 openKlineModal 不会被拦截
         _openingKlineTs = null;
         panel.style.transition = 'transform 0.2s ease-out';
@@ -2140,7 +1880,7 @@ function closeKlineModal() {
             panel.style.transition = 'none';
             panel.style.transform = '';
             panel.style.opacity = '';
-            openKlineModal(nextItem.ts_code, null, sd);
+            openKlineModal(nextItem.ts_code);
         }, 180);
     });
 })();
@@ -2180,7 +1920,7 @@ function toggleKlineFs() {
 }
 
 // ── 统一 K 线图渲染（ECharts）──────────────────────────────
-function renderStockChart(kd, signalDate, trackerAlerts = []) {
+function renderStockChart(kd, signalDate) {
     const container = document.getElementById('tvStockChart');
     container.innerHTML = '';
     if (modalCharts.tvChart) { try { modalCharts.tvChart.dispose(); } catch(e) {} }
@@ -2253,20 +1993,6 @@ function renderStockChart(kd, signalDate, trackerAlerts = []) {
                           label: { show: true, position: 'top', color: '#f59e0b', fontSize: 10, formatter: '信号' } });
                   } else if (normSignalDate) {
                       console.warn('[AlphaRadar] 信号日标记未找到:', normSignalDate, '可用日期范围:', dates[0], '...', dates[dates.length-1]);
-                  }
-                  // 追踪买点标记（网球 / 支点）
-                  for (const ta of trackerAlerts) {
-                      const taDateRaw = (ta.date || '').replace(/-/g, '');
-                      const taDate = taDateRaw ? taDateRaw.slice(0,4)+'-'+taDateRaw.slice(4,6)+'-'+taDateRaw.slice(6,8) : '';
-                      const taIdx = taDate ? dates.indexOf(taDate) : -1;
-                      if (taIdx < 0) continue;
-                      const isBounce = ta.alert === 'BOUNCE';
-                      pts.push({ name: isBounce ? '网球' : '支点',
-                          coord: [taIdx, ohlc[taIdx][3]],  // 标在最高价上方
-                          symbol: 'pin', symbolSize: 18, z: 10,
-                          itemStyle: { color: isBounce ? '#22c55e' : '#38bdf8' },
-                          label: { show: true, position: 'top', color: isBounce ? '#22c55e' : '#38bdf8', fontSize: 9,
-                              formatter: isBounce ? '网球' : '支点' } });
                   }
                   return pts.length > 0 ? { symbol: 'pin', symbolSize: 20, data: pts } : undefined;
               })() },
@@ -2364,154 +2090,9 @@ function renderStockChart(kd, signalDate, trackerAlerts = []) {
     setLegend(lastIdx);
 }
 
-// ── Modal 打分明细 ──────────────────────────────────────
+// ── Modal 打分明细（V3.13 已删除三维打分，保留空函数避免旧调用报错）────
 function renderModalScoring(signal) {
-    let scoring = null;
-    let scoringRaw = {};
-    try { scoringRaw = JSON.parse(signal.scoring_json || '{}'); scoring = scoringRaw.scoring_engine; } catch(e) {}
-    const breakdown = scoring?.tech_breakdown || {};
-    const reasons = scoring?.structural_reasons || {};
-
-    // ── 语义翻译：将后端专业术语转为白话 ──
-    function translateScoreReason(text) {
-        const map = [
-            // ═══════════ 技术加分 ═══════════
-            [/^VCP筹码收敛\(/,                                  '筹码高度集中（波动收窄+缩量洗盘）'],
-            [/^威科夫资金比\(/,                                 '主力吸筹明显（资金力度强）'],
-            [/^底部抬高确认/,                                   '底部逐级抬高，趋势向上'],
-            [/^涨停封板/,                                       '涨停封板，最强多头信号'],
-            [/^光头大阳线/,                                     '光头阳线，买方完全控盘'],
-            [/^趋势质量\(.+衰减/,                               '趋势健康，短期涨速太快，打折'],
-            [/^趋势质量\(/,                                     '趋势健康（RS强度好+均线多头排列）'],
-            // ═══════════ 技术扣分 ═══════════
-            [/^止损成本\(/,                                     '止损位太远（距支撑位过远）'],
-            [/^动力学偏离\(/,                                   '短期涨太多（严重偏离均线）'],
-            [/^长上影抛压/,                                     '冲高回落，上方抛压沉重'],
-            [/^基底宽幅\(/,                                     '底部盘整振幅偏大'],
-            // ═══════════ 宏观风格（携带市值标签，2026-06-30 修复）═══════════
-            [/^市值匹配今日中大市值风格（大盘股）$/,             '大票行情，你也是大票 ✓'],
-            [/^市值匹配今日中大市值风格（中盘股）$/,             '大票行情，你是中盘（中庸补偿）'],
-            [/^市值匹配今日中大市值风格（小盘股）$/,             '大票行情，你是小票 ✗'],
-            [/^市值不匹配今日中大市值风格（大盘股）$/,           '大票行情，你是大票（方向错配）'],
-            [/^市值不匹配今日中大市值风格（中盘股）$/,           '大票行情，你是中盘（方向错配）'],
-            [/^市值不匹配今日中大市值风格（小盘股）$/,           '大票行情，你是小票 ✗'],
-            [/^市值匹配今日中小盘风格（小盘股）$/,               '小票行情，你也是小票 ✓'],
-            [/^市值匹配今日中小盘风格（中盘股）$/,               '小票行情，你是中盘（中庸补偿）'],
-            [/^市值匹配今日中小盘风格（大盘股）$/,               '小票行情，你是大票 ✗'],
-            [/^市值不匹配今日中小盘风格（小盘股）$/,             '小票行情，你是小票（方向错配）'],
-            [/^市值不匹配今日中小盘风格（中盘股）$/,             '小票行情，你是中盘（方向错配）'],
-            [/^市值不匹配今日中小盘风格（大盘股）$/,             '小票行情，你是大票 ✗'],
-            [/^市值匹配今日均衡风格（.+?）$/,                     '大小票同步，无方向加分'],
-            [/^市值匹配今日撕裂风格（.+?）$/,                     '市场两极分化，方向不明'],
-            // 旧版兼容（无市值标签的历史数据）
-            [/^市值匹配今日中大市值风格$/,                       '大票行情，你也是大票 ✓'],
-            [/^市值不匹配今日中大市值风格$/,                     '大票行情，你是小票 ✗'],
-            [/^市值匹配今日中小盘风格$/,                         '小票行情，你也是小票 ✓'],
-            [/^市值不匹配今日中小盘风格$/,                       '小票行情，你是大票 ✗'],
-            [/^市值匹配今日均衡风格$/,                           '大小票同步，无方向加分'],
-            [/^市值匹配今日撕裂风格$/,                           '市场两极分化，方向不明'],
-            // ═══════════ 宏观主线 ═══════════
-            [/^与主线【(.+?)】相似度[\d.]+$/,                   (m) => '踩中今日主线【' + m[1] + '】'],
-            [/^与主线【(.+?)】相似度[\d.]+，未达阈值$/,         '不在今日任何主线上'],
-            [/^未匹配任何主线主题$/,                             '不在今日任何主线上'],
-        ];
-        for (const [re, repl] of map) {
-            if (re.test(text)) {
-                return typeof repl === 'function' ? text.replace(re, repl) : repl;
-            }
-        }
-        return text;
-    }
-
-    const bonus = breakdown._bonus_items || [];
-    const penalty = breakdown._penalty_items || [];
-    const allItems = [
-        ...bonus.map(b => ({ ...b, kind: 'bonus' })),
-        ...penalty.map(p => ({ ...p, kind: 'penalty' })),
-    ];
-
-    // Score row (always first)
-    const scores = scoring?.scores || {};
-    const tech = scores.tech_score ?? '-';
-    const macro = scores.macro_score ?? '-';
-    const sent = scores.sentiment_score ?? '-';
-    const weights = scoring?.weights || {};
-    const wTech = weights.w_tech != null ? Math.round(weights.w_tech * 100) : 50;
-    const wMacro = weights.w_macro != null ? Math.round(weights.w_macro * 100) : 30;
-    const wSent = weights.w_sent != null ? Math.round(weights.w_sent * 100) : 20;
-    let html = `<div class="flex items-center gap-2.5 text-[11px] mb-2 pb-2 border-b border-slate-700/40">
-        <span class="font-semibold text-slate-300">总分 <span class="font-mono font-bold text-sky-400 text-sm">${scores.total_score ?? '—'}</span></span>
-    </div>`;
-
-    // 技术加减分项
-    if (allItems.length > 0) {
-        html += `<div class="mb-2"><span class="text-[10px] text-slate-500 uppercase tracking-wider">技术打分明细 · ${tech}分 · 权重${wTech}%</span>`;
-        allItems.forEach(item => {
-            const cls = item.kind === 'bonus' ? 'text-emerald-400' : 'text-red-400';
-            const sign = item.kind === 'bonus' ? '+' : '';
-            const techText = translateScoreReason(item.reason);
-            html += `<div class="flex justify-between text-[11px] mt-0.5">
-                <span class="text-slate-400 truncate mr-2">${techText}</span>
-                <span class="font-mono ${cls} shrink-0">${sign}${item.points}</span>
-            </div>`;
-        });
-        html += '</div>';
-    }
-
-    // 宏观打分明细
-    const macroItems = scoring?.macro_breakdown || [];
-    if (macroItems.length > 0) {
-        html += `<div class="mb-2 border-t border-slate-700/30 pt-1.5"><span class="text-[10px] text-slate-500 uppercase tracking-wider">宏观打分明细 · ${macro}分 · 权重${wMacro}%</span>`;
-        macroItems.forEach(item => {
-            const pts = item.points != null ? item.points : 0;
-            let reasonText = item.reason || '';
-            // 得0分时消除文案歧义
-            if (pts === 0) {
-                reasonText = reasonText.replace(/^市值匹配今日(.+?)风格$/, '市值不匹配今日$1风格');
-                if (/^与主线【.+?】相似度/.test(reasonText)) {
-                    reasonText = reasonText + '，未达阈值';
-                }
-            }
-            reasonText = translateScoreReason(reasonText);
-            const cls = pts > 0 ? 'text-emerald-400' : (pts < 0 ? 'text-red-400' : 'text-slate-500');
-            const sign = pts > 0 ? '+' : '';
-            html += `<div class="flex justify-between text-[11px] mt-0.5">
-                <span class="text-slate-400 truncate mr-2">${reasonText}</span>
-                <span class="font-mono ${cls} shrink-0">${sign}${pts}</span>
-            </div>`;
-        });
-        html += '</div>';
-    } else if (reasons.macro_reason) {
-        html += `<div class="mb-2 border-t border-slate-700/30 pt-1.5"><span class="text-[10px] text-slate-500 uppercase tracking-wider">宏观打分明细</span>
-            <p class="text-[11px] text-slate-400 mt-0.5 leading-relaxed">${reasons.macro_reason}</p></div>`;
-    }
-
-    // 情绪打分明细
-    const sentItems = scoring?.sentiment_breakdown || [];
-    if (sentItems.length > 0) {
-        html += `<div class="border-t border-slate-700/30 pt-1.5"><span class="text-[10px] text-slate-500 uppercase tracking-wider">情绪打分明细 · ${sent}分 · 权重${wSent}%</span>`;
-        sentItems.forEach(item => {
-            if (item.points == null) {
-                // 纯信息项（如摘要原文），不加分数
-                html += `<p class="text-[11px] text-slate-500 mt-0.5 leading-relaxed">${item.reason}</p>`;
-            } else {
-                const pts = item.points;
-                const cls = pts > 0 ? 'text-emerald-400' : (pts < 0 ? 'text-red-400' : 'text-slate-500');
-                const sign = pts > 0 ? '+' : '';
-                const sentText = translateScoreReason(item.reason);
-                html += `<div class="flex justify-between text-[11px] mt-0.5">
-                    <span class="text-slate-400 truncate mr-2">${sentText}</span>
-                    <span class="font-mono ${cls} shrink-0">${sign}${pts}</span>
-                </div>`;
-            }
-        });
-        html += '</div>';
-    } else if (reasons.sentiment_reason) {
-        html += `<div class="border-t border-slate-700/30 pt-1.5"><span class="text-[10px] text-slate-500 uppercase tracking-wider">情绪打分明细</span>
-            <p class="text-[11px] text-slate-400 mt-0.5 leading-relaxed">${reasons.sentiment_reason}</p></div>`;
-    }
-
-    document.getElementById('modalScoringBreakdown').innerHTML = html || '<p class="text-slate-500 text-[11px]">暂无打分明细</p>';
+    // no-op: 三维打分与 AI 看图已移除
 }
 
 // ── 小作文渲染：AI 摘要 + 原文列表 ─────────────────────
@@ -2690,13 +2271,11 @@ async function init() {
     if (data) {
         renderAll(data);
         if (_currentMainTab === '大V') loadXueqiuSummaries();
-        // 页面加载时检查 hash：支持直接访问 #kline=XXXXXX[&date=YYYYMMDD][&source=tracker]
-        const hashMatch = window.location.hash.match(/^#kline=([^&]+)(?:&date=([^&]+))?(?:&source=([^&]+))?$/);
+        // 页面加载时检查 hash：支持直接访问 #kline=XXXXXX[&date=YYYYMMDD]
+        const hashMatch = window.location.hash.match(/^#kline=([^&]+)(?:&date=([^&]+))?$/);
         if (hashMatch) {
             const hashTsCode = decodeURIComponent(hashMatch[1]);
             const hashDate = hashMatch[2] ? decodeURIComponent(hashMatch[2]) : null;
-            const hashSource = hashMatch[3] ? decodeURIComponent(hashMatch[3]) : null;
-            if (hashSource === 'tracker') _klineSource = 'tracker';
             setTimeout(() => openKlineModal(hashTsCode, null, hashDate), 200);
         }
     }
@@ -2706,12 +2285,10 @@ init();
 
 // ── 浏览器前进/后退 → K线开/关 ──────────────────────────
 window.addEventListener('hashchange', () => {
-    const hashMatch = window.location.hash.match(/^#kline=([^&]+)(?:&date=([^&]+))?(?:&source=([^&]+))?$/);
+    const hashMatch = window.location.hash.match(/^#kline=([^&]+)(?:&date=([^&]+))?$/);
     if (hashMatch) {
         const tsCode = decodeURIComponent(hashMatch[1]);
         const hashDate = hashMatch[2] ? decodeURIComponent(hashMatch[2]) : null;
-        const hashSource = hashMatch[3] ? decodeURIComponent(hashMatch[3]) : null;
-        if (hashSource === 'tracker') _klineSource = 'tracker';
         // 如果正在打开同一只股票且同信号日（由 openKlineModal 自身设置的 hash），跳过
         if (_openingKlineTs === tsCode) return;
         // 从仪表盘进入 K 线（例如点前进按钮回到之前的 K 线页）
@@ -2848,13 +2425,10 @@ function initModalChat() {
         base_high_resistance: signal.base_high_resistance || 0,
         pivot_low: signal.pivot_low || 0,
         base_max_depth_pct: signal.base_max_depth_pct || 0,
-        total_score: signal.total_score || 0,
         scoring_json: signal.scoring_json || '{}',
-        ai_reason: signal.ai_reason || '',
         private_sentiment: signal.private_sentiment || '',
         matched_essays: signal.matched_essays || '[]',
-        // V3.10: AI 看图分析 + 大盘市场上下文（AI对话需要）
-        visual_score: signal.visual_score || '{}',
+        // V3.13: 大盘市场上下文（AI对话需要）
         market_climate: allData?.traffic?.traffic_climate || '',
         market_momentum: allData?.traffic?.momentum_state || '',
         market_action: allData?.traffic?.action_instruction || '',
@@ -2881,7 +2455,7 @@ function clearModalChat() {
 
 function showChatEmpty() {
     document.getElementById('modalChatMessages').innerHTML =
-        '<div class="chat-empty-state"><p class="mb-1">AI 已就绪，输入问题开始分析</p><p class="text-xs text-slate-600">基于三维打分、AI概念、研报等管线数据多轮分析</p></div>';
+        '<div class="chat-empty-state"><p class="mb-1">AI 已就绪，输入问题开始分析</p><p class="text-xs text-slate-600">基于 AI概念、私域研报、市场雷达等管线数据多轮分析</p></div>';
 }
 
 async function sendModalChatMessage() {

@@ -22,12 +22,16 @@ exports/
 
 # IDE 配置
 .qoder/
+.vscode/
 
 # 临时调试/测试文件
 _*.py
 _*.txt
 test*.txt
 *.png
+*.log
+scripts/*.log
+frontend/server.log
 
 # 雪球爬虫调试文件
 scripts/xueqiu_debug*.json
@@ -36,3 +40,11 @@ scripts/xueqiu_*_site.html
 
 # Vercel 部署临时文件
 .vercel-tmp/
+
+# Playwright MCP 运行日志
+.playwright-mcp/
+
+# 系统/工具生成的临时计划文件（随机命名）
+docs/punisher-falcon-power-girl.md
+docs/valkyrie-robin-cyborg.md
+docs/winter-soldier-punisher-donna-troy.md

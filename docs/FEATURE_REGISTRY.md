@@ -1,7 +1,7 @@
 # AlphaRadar V3.13 — 功能清单与模块地图
 
 > **用途**：AI 修改代码前必须先查阅此文档，确认功能已存在及对应文件位置，避免重复开发或误改。
-> **版本**: V3.13 | **更新**: 2026-07-03 — 默认跳过三维打分与 AI 看图；新增 sentiment_only 轻量情绪匹配与 concept_only AI 概念聚类；前端表格简化为 代码/名称/涨幅/行业/概念，AI 市场总结移至主线 Tab
+> **版本**: V3.13 | **更新**: 2026-07-04 — 已删除三维打分与 AI 看图模块；sentiment_only 轻量情绪匹配与 concept_only AI 概念聚类成为默认；前端表格简化为 代码/名称/涨幅/行业/概念，AI 市场总结移至主线 Tab
 
 ---
 
@@ -68,189 +68,7 @@
 
 ---
 
-## 二、V3.0 三维决策打分融合引擎
-
-### 2.1 核心架构
-
-V3.0 将旧版单一 LLM 打分（`master_agent.py`）重构为 **确定性三维融合打分引擎**，消除 AI 幻觉对评分的干扰。
-
-**融合公式**:
-\[S_{total} = \min(100, (0.5 \times S_{tech} + 0.3 \times S_{macro} + 0.2 \times S_{sent}) \times \Phi)\]
-
-**共振乘数 (V3.6 两级分级)**:
-\[
-\Phi = \begin{cases}
-1.15, & S_{macro} \ge 80 \land S_{sent} \ge 80 \quad \text{(强共振)}\\
-1.08, & S_{macro} \ge 65 \land S_{sent} \ge 65 \quad \text{(弱共振)}\\
-1.0, & \text{否则}
-\end{cases}
-\]
-
-强共振触发条件设计意图："宏观环境极度友好"（多头趋势+风格匹配+主线匹配）且"私域情绪极度狂热"（多篇独立吹票文同时发酵），进入"宏观-情绪正反馈"，用 15% 乘数加成。弱共振(双65×Φ=1.08)解决原版双80过严"从未触发"的问题，覆盖"环境尚可+情绪有苗头"的中性场景。
-
-**设计理念**: A 股最暴利的股票往往是"图形好 + 逻辑硬 + 情绪热"三者共振，用乘数效应将超级牛股排序拔高到最顶层。
-
-### 2.2 技术面确定性打分 (`S_tech`, 权重 50%) — V3.8
-**文件**: `src/engine/tech_scorer.py` → `compute_tech_score()`
-
-零 LLM 依赖的纯确定性算法。基准分 50，逐条应用加减分规则，最终 clamp 到 [0, 100]。
-V3.8 核心改造：五组 if-else 硬阈值改为 clamp 连续斜坡（「越接近满分线分越高」），新增 D 维度趋势质量。Z_ext_20 = (Close - MA20) / max(ATR20, Close×2.5%) 动力学偏离度算子保留。
-
-**五大连续化算子**:
-
-| 算子 | 公式 | 满分线 | 起步线 |
-|------|------|--------|--------|
-| VCP筹码收敛 | 15×clamp((1-cr)/(1-0.4))×clamp(vol/5) | cr=0.4, vol=5 | cr=1.0 或 vol=0 |
-| 威科夫资金比 | 10×clamp((wr-0.8)/(1.8-0.8)) | wr=1.8 | wr=0.8 |
-| 基底深度 | -10×clamp((depth-20)/(50-20)) | depth=50 | depth=20 |
-| 动力学超买 | -20×clamp((Z-2.5)/(6.0-2.5)) | Z=6.0 | Z=2.5 |
-| 止损成本 | -15×clamp((ratio-1.5)/(4.0-1.5)) | ratio=4.0 | ratio=1.5 |
-
-**A. 筹码与结构（连续化，最高 +30）**:
-
-| 条件 | 加减分 | 设计意图 |
-|------|--------|----------|
-| compression_ratio 连续 × vol_dry_up_days 连续 | 15×clamp×clamp | VCP 筹码收敛 |
-| wyckoff_ratio 连续 | 10×clamp((wr-0.8)/1.0) | 威科夫量价吸筹 |
-| is_higher_lows = true | +5 | 底部抬高确认（离散） |
-
-**B. 爆发与表态（互斥，最高 +15）**:
-
-| 条件 | 加减分 | 设计意图 |
-|------|--------|----------|
-| is_limit_up = true | +15 | 涨停表态（豁免动力学超买扣分） |
-| closing_range_pct > 90% ∧ ¬涨停 | +10 | 光头大阳线 |
-
-**C. 风险与阻尼（连续化，扣分无上限）**:
-
-| 条件 | 加减分 | 设计意图 |
-|------|--------|----------|
-| (close - pivot_low) / ATR20 连续 | -15×clamp((ratio-1.5)/2.5) | 止损成本 |
-| Z_ext_20 连续 ∧ ¬涨停 | -20×clamp((Z-2.5)/3.5) | 动力学超买 |
-| closing_range_pct < 40% | -15 | 长上影抛压（离散） |
-| base_max_depth_pct 连续 | -10×clamp((depth-20)/30) | 基底宽幅 |
-
-**D. 趋势与动量（最高 +10，含超买衰减）— V3.8 新增**:
-
-| 条件 | 加减分 | 设计意图 |
-|------|--------|----------|
-| RS 相对强度 | 7×clamp((rs+2)/8) | RS 越强分越高 |
-| MA 排列确认 (MA5>MA10>MA20>MA60) | 每对 +1，最高 +3 | 含 0.5% 间距防走平误触发 |
-| 超买衰减: Z_ext_20 > 3.0 时 D×decay | decay=clamp(1-(Z-3)/3,0,1) | 涨停豁免 |
-
-### 2.3 宏观三维打分 (`S_macro`, 权重 30%)
-**文件**: `src/engine/macro_scorer.py` → `compute_macro_score()`
-
-三维分解: 趋势(40分) + 风格匹配(30分) + 主线匹配(30分) = 100分
-
-| 子维度 | 满分 | 数据来源 | 说明 |
-|--------|------|----------|------|
-| 大盘趋势 | 40 | `market_macro_daily` 表 | 多头→40, 震荡→20, 空头→0, 无数据兜底10 |
-| 风格匹配 | 30 | Tushare daily_basic 市值数据 | 市值百分位 × 当前风格方向，大盘股(P_rank≥85%)完美匹配→30，中盘股(50-85%)中庸补偿→15，均衡→15，错配→0 |
-| 主线匹配 | 30 | `ai_radar_reports` 表 + DeepSeek Chat + Embedding | 批量AI概念标注(替代Tushare静态行业)后做Embedding余弦相似度≥0.75→30分，API不可用→关键词降级 |
-
-**主线匹配输入改进 (V3.1+)**: 旧版用 Tushare 静态行业（如"通信设备"）与 AI 聚类主题（如"北美 AI 光模块"）做 Embedding 匹配，两套词汇体系不兼容，匹配率极低。新版在评分前先对全部信号股做一次批量 AI 概念标注（`_batch_ai_concept_label`），将"中际旭创 通信设备"转为"中际旭创 光模块/CPO"，与聚类主题使用同一套市场炒作用语，大幅提升语义匹配精度。
-
-**Embedding 降级链**: AI 概念标注 → DeepSeek Embedding API (≥0.75→30分) → 关键词 Jaccard 匹配 (≥0.5→30分) → Tushare 行业兜底 → 0分
-
-### 2.4 飞书情绪匹配打分 (`S_sent`, 权重 20%)
-**文件**: `src/engine/sentiment_scorer.py` → `compute_sentiment_score()`
-
-**自然日去重频次法**: 近7个自然日的飞书消息，按 `content_hash` 去重后统计独立提及次数 N。
-
-| N | 得分 | 含义 |
-|---|------|------|
-| 0 | 0 | 无私域提及，裸跑 |
-| 1 | 25 | 有人开始预热 |
-| 2 | 50 | 多源同步，共识初步形成 |
-| 3 | 75 | 情绪升温，动量拉满 |
-| ≥4 | 100 | 情绪高潮，共识极强 |
-
-### 2.5 Agent D 私域情绪摘要员
-**文件**: `src/ai/sentiment_summarizer.py` → `summarize_sentiment()`
-
-V3.0 中 Agent D **被降维为纯粹的信息降噪器**，不再参与打分；V3.13 进一步移除"计入情绪分"等打分相关文案：
-- 输入: 匹配到目标股票的小作文全文 (≤2000字)
-- 输出: ≤50字的逻辑提炼摘要
-- 极低温度 (temperature=0.1)，追求一致性
-- **存储**: 纯摘要存入 `signals.private_sentiment`（不含"近7日捕捉到..."前缀），前端条件展示
-- **前端展示规则**:
-  - 标题：signal 日期前 7 个自然日内存在匹配小作文时显示 **"Agent D · 近7日私域摘要"**；仅存在更早小作文时显示 **"Agent D · 历史私域摘要（参考）"**；无小作文时显示 **"Agent D · 私域摘要"**。
-  - 列表：按 signal 日期前推 7 天切分为 **"近7日小作文"** 与 **"历史关联小作文（参考）"**，不再标注"计入情绪分"。
-
-### 2.6 打分引擎主入口
-**文件**: `src/engine/scoring_engine.py` → `run_scoring_engine()`
-
-**执行流程**:
-1. 从 `signals` 表读取当日信号
-2. 批量预加载情绪数据 + 宏观市值数据
-3. 逐只执行三维融合打分 + `compute_consistency()` 三维诊断
-4. 写入 `signals.scoring_json`（V3.10 定型 JSON）+ `ai_reason`（三维诊断文本）+ `private_sentiment`
-
-**🆕 V3.10 三维诊断**: 确定性公式 `compute_consistency(tech, macro, sent)`，零 LLM 依赖。四个输出态：三维高度一致 / 技术面突出或偏弱 / 宏观面突出或拖累 / 情绪面突出或缺失。
-
-**V3.5 交易计划 Prompt 重构**:
-
-| 改进项 | 说明 | 影响 |
-|--------|------|------|
-| **三独立数据区块** | 旧版"宏观 & 情绪"文本混排拆为「主线雷达」「市值风格」「私域情绪」三个 `═══` 独立区块 | LLM 注意力不再稀释，每个区块作为独立信号令牌被模型感知 |
-| **趋势 V3.0 对齐** | 大盘环境描述严格对齐 `market_radar.py` 二级嵌套状态机的 7 个场景（共振向上/高潮警报/动量转移/核心破位/局部抱团/冰点试错/全面退潮/绝对空头），仓位上限精确到% | 消除 Prompt 中"空头=0%"等凭空编造的数字，与系统状态机完全一致 |
-| **特征语义化** | MA 偏离度转为"严重乖离MA10，K线悬空，短期回踩概率高"等老兵盘面语言；VCP 结构解读转为交易员用语 | AI 不再面对裸数字，直接获得盘面语义上下文 |
-| **自我反思（少数派报告）** | AI 在输出 trade_plan 前内置角色扮演风险审计员，自主寻找 3 个失败场景并纳入操盘考量 | 零架构成本，纯 Prompt 内化，抑制 AI 过度乐观偏差 |
-| **涨跌幅感知** | 追高风险评级和股票信息行区分 10cm/20cm 涨跌幅（688/300 开头为 20%），追高阈值由 `pct_chg>=9.5` 改为 `is_limit_up` 优先 + `near_limit_pct`（20cm→18%, 10cm→9.5%） | 杜绝"嘉元科技 +10.97%=涨停"类幻觉，20cm 股票不再被误判为封板 |
-
-**V3.6 全系统审计优化**:
-
-| 改进项 | 说明 | 影响 |
-|--------|------|------|
-| **max_position Bug 修复** | 旧版从不存在的 `macro_breakdown[0]._max_position` 读仓位上限，始终兜底 33%。V3.6 从 `market_context` 的 traffic_light+action 严格按状态机映射真实仓位（100%/50%/33%/30%/0%） | 所有交易计划的仓位建议从此与大盘环境一致，不再全部 33% |
-| **entry_price=0 前端展示** | 涨停股票入场价填 0 时，前端不再显示"0 元"，改为"涨停封板，等次日" | 消除语义歧义，用户一眼看明白 |
-| **breakout_semantic 涨跌幅感知** | VCP 突破语义翻译的 `pct_chg>=9.5` 硬编码改为 `is_limit_up` 优先 + `near_limit_pct` 次判断 | 20cm 股票不再被误标为"涨停突破" |
-| **MA60 注入 Prompt** | 均线信息新增 MA60 偏离度行，AI 可判断长周期趋势健康度（MA60 是趋势状态机根基） | AI 趋势判断不再缺失最关键的长周期均线 |
-| **temperature 统一为 0.3** | 实际代码 0.5 → 0.3，与文档一致 | 评测输出稳定性提升，数字字段（入场价/止损价）不再有浮动 |
-| **共振分级** | 保留双80强共振(Φ=1.15)，新增双65弱共振(Φ=1.08)，score_single_stock 和 Prompt 同步区分 | 共振触发率从 0% 提升到有实际意义 |
-| **前端共振标识+仓位提示** | 交易计划 Tab 上方显示"大盘仓位上限: XX%"和共振状态（强/弱） | 用户决策信息完整度提升 |
-| **market_context 增加 position_limit** | scoring_json 新增 `position_limit` 字段，前端免计算直接读取 | 前后端数据口径统一 |
-
-**🆕 V3.10 变更**: 
-- 删除 `generate_ai_evaluation()`（LLM 翻译器）。ai_reason 存储三维诊断文本（确定性公式生成）。
-- scoring_json 新增 `consistency_check` 字段，删除 `cross_validation` 字段。
-- version: 3.9 → 3.10
-
-**V3.9 变更**: 删除 `ai_evaluation` / `trade_plan` / `market_context` 字段，新增 `cross_validation`（已由 V3.10 替代）。
-
-**V3.2 新增结构化字段**: `theme_concept`（AI 概念标注结果）、`macro_breakdown[]`（宏观打分明细，每个元素 `{reason, points}`）、`sentiment_breakdown[]`（情绪打分明细，格式同上）。前端三维打分明细统一为左项右分的排版格式。
-
-**V3.10 定型 JSON 结构**:
-```json
-{
-  "ts_code": "300223.SZ",
-  "stock_name": "北京君正",
-  "trade_date": "20260618",
-  "sentiment_summary": "存储芯片涨价周期",
-  "matched_essays": [],
-  "consistency_check": "三维高度一致，信号置信度高",
-  "scoring_engine": {
-    "version": "3.10",
-    "weights": {"w_tech": 0.5, "w_macro": 0.3, "w_sent": 0.2},
-    "scores": {"total_score": 45, "tech_score": 40, "macro_score": 50, "sentiment_score": 50},
-    "engine_states": {...},
-    "structural_reasons": {...},
-    "theme_concept": "存储芯片/DRAM",
-    "tech_breakdown": {...},
-    "macro_breakdown": [...],
-    "sentiment_breakdown": [...]
-  }
-}
-```
-
-**用法**:
-```bash
-python scripts/scoring_engine.py 20260610            # 完整打分
-python scripts/scoring_engine.py 20260610 --dry      # 干跑模式
-```
-
-### 2.7 股票 AI 深度对话 🆕 V3.7
+## 二、股票 AI 深度对话 🆕 V3.7
 **文件**: `app.py`（FastAPI SSE 代理） + `frontend/index.html`（对话 UI）
 
 **功能**: 从信号池点击 💬 按钮，开启基于管线数据的多轮 AI 对话分析。
@@ -285,7 +103,7 @@ DeepSeek API
 **后端 `app.py` 核心设计**:
 - 复用 `config/settings.py` 的 DeepSeek 配置
 - `POST /api/chat` 端点接收 `{signal_data, messages}`，构造分层 System Prompt + 数据注入模板
-- 语义翻译函数（MA偏离→盘面语言、VCP→结构解读、追高风险等级）直接复用 `scoring_engine.py` L415-588 规则
+- 语义翻译函数（MA偏离→盘面语言、VCP→结构解读、追高风险等级）内置于 `app.py`，不依赖外部打分模块
 - System Prompt 含知识边界声明、内化反思机制、反模式禁止列表、分析/讨论双模式切换
 - 多轮对话超过 15 条时自动追加防遗忘提醒
 - **安全**: Token 校验（Header `X-Chat-Token` 或 Body `chat_token`）+ 每 IP 每分钟 10 次速率限制
@@ -328,141 +146,12 @@ DNS:
 └── chat.fanyucai.top → 47.95.194.238 (仅 Vercel 服务器使用，用户终端无需解析)
 ```
 
-### 2.8 旧版 Master Agent — ❌ 已删除
-**文件**: ~~`src/ai/master_agent.py`~~ — V3.0 已删除，由 `scoring_engine.py` 完全替代。
-
----
-
-## 二-A、AI 视觉图形分析（Visual Scorer）🆕 V3.10
-
-**文件**: `scripts/visual_scorer.py`
-
-**核心定位 (V3.10)**: **规则引擎盲区补漏员**，不再是第二评分通道。Qwen-VL 看图后仅关注规则引擎未覆盖的信号：K线组合形态、跳空缺口、背离、末端K线实体变化趋势、异常发现。
-
-**V3.10 变更**: 删除五维评分（实测 8/9 同分 76/100，无区分度）；删除交叉校验 DeepSeek 调用；新增 `blind_spot_notes` 字段。交叉校验改为三维诊断（确定性公式），由 scoring_engine 独立完成。
-
-**V3.12 变更**: 新增 **Kimi-VL fallback**。当 Qwen-VL（qwen3.7-plus）超时或返回错误时，自动切换到 Kimi-VL（`kimi-k2.6`，可在 .env 配置）完成分析；支持 `--model` 和 `--no-fallback` 参数。`visual_score` JSON 新增 `fallback` / `original_model` 字段标记模型来源。
-
-**执行流程**:
-```
-Pipeline Step 5b
-  → 读 signals 表当天信号股
-  → 查 daily_indicators (120天OHLCV+MA) + rs_daily (RS时序)
-  → mplfinance 渲染三区K线图 (1200x800 PNG)
-  → 调用 Qwen-VL API 传入 base64 图片 + 盲区补漏 Prompt
-  → Qwen 失败/超时 → 自动 fallback 到 Kimi-VL
-  → 解析 JSON: observation + blind_spot_notes + entry_analysis
-  → UPDATE signals SET visual_score = '{...}'
-```
-
-**输出字段**:
-- `observation`: 100字以内常规盘面观察
-- `blind_spot_notes`: 盲区补漏笔记（K线组合/缺口/背离/异常；若均不明显则填"无特殊发现"）
-- `entry_analysis`: 50字突破质量评估（直接介入/回踩介入/追高风险）
-
-**DB 字段**:
-- `signals.visual_score` (TEXT, JSON) — 存储 observation + blind_spot_notes + entry_analysis
-- `signals.ai_reason` — V3.10 存储三维诊断文本（由 scoring_engine 生成）
-
-**前端展示**:
-- K 线弹窗「AI 看图分析」: observation + 🔍blind_spot_notes + ▶entry_analysis
-- K 线弹窗「三维诊断 · 技术·宏观·情绪」: consistency_check 确定性诊断
-- 信号池表格: 已删除"图形"列（原视觉分 76/100 无区分度）
-
-**用法**:
-```bash
-python scripts/visual_scorer.py 20260610                 # 默认 Qwen，失败自动 fallback Kimi
-python scripts/visual_scorer.py 20260610 --dry          # 仅生成图表，不调 API
-python scripts/visual_scorer.py 20260610 --model kimi   # 强制使用 Kimi
-python scripts/visual_scorer.py 20260610 --no-fallback  # 禁用 fallback，只用主模型
-```
-
----
-
-## 二-B、T+10 MA10 动量守恒追踪器（Tracker Engine）🆕 V3.11
-
-**文件**: `scripts/tracker_engine.py`
-
-**核心定位**: 对 signals 表中的突破信号进行 T+10 盘后持续追踪，识别二次买点与破位风险。MA10 为"动量生死线"。
-
-**执行流程**:
-```
-Pipeline Step 5c
-  → Step 1: 当日新 signals 入池（tracker_status = TRACKING, tracker_days = 0）
-  → Step 2: 查询所有 TRACKING 记录（tracker_days < 10）
-  → Step 3: 批量读取 daily_indicators 近30日 OHLCV
-  → Step 4: 本地实时计算 MA10 / SMA(V,20) / ATR20_pct / 逐只判定
-  → Step 5: 更新 tracker_status / tracker_days / tracker_alert / tracker_warning
-```
-
-**有限状态机**:
-| 状态 | 触发条件 | 说明 |
-|------|----------|------|
-| `TRACKING` | 入池默认 | 逐日判定条件 A/B/C + 买点一/二 |
-| `DEAD` | 条件 A 或 B 触发 | 永久剔除，不再追踪 |
-| `EXPIRED` | tracker_days >= 10 | 10天窗口到期，正常结束 |
-
-**剔除条件**:
-- **条件 A（绝对破位）**: Close < MA10 × 0.97 → DEAD
-- **条件 B（连续弱势+放量）**: 连续两日收盘 < MA10 ∧ max(V_t, V_{t-1}) >= SMA(V,20) × 0.8 → DEAD
-- **条件 C（放量异常波动）**: |PctChg| > 2 × ATR_20_pct ∧ V_t >= SMA(V,20) × 1.0 → tracker_warning = 'DISTRIBUTION'（预警，不改变状态，不向前端展示）
-- **跨日预警**: 昨日 C 预警 + 今日 B 触发 → DEAD
-
-**买点条件**:
-- **买点一（BOUNCE）**: Low <= MA10 × 1.015 ∧ Close > MA10 ∧ ClosingRange >= 55% ∧ V_{t-1} <= SMA(V,20)_{t-1} × 0.9
-- **买点二（POCKET）**: Low <= MA10 × 1.03 ∧ PctChg >= 1.5 × ATR_20_pct ∧ 阳线实体>=60% ∧ V_t > max(V_{t-3..t-1}) ∧ V_{t-1} <= SMA(V,20)_{t-1} × 0.8
-
-**关键约束**:
-- T0 仅入池 + 判定 A/B/C，不判定买点（tracker_days >= 1 才执行）
-- 数据缺失日 skip，tracker_days 不递增
-- 同一只票已有活跃 TRACKING 时不重复入池
-- ATR20 每日从 daily_indicators OHLCV 本地实时计算，不使用 T0 快照
-- upsert_signals() 不覆盖 tracker 字段（scan 重跑安全）
-
-**DB 字段**: `signals` 表新增 `tracker_status`(TEXT) / `tracker_days`(INT) / `tracker_alert`(TEXT) / `tracker_warning`(TEXT) / `tracker_eval_date`(TEXT)。
-
-**历史快照**: 新建 `tracker_alert_log` 表（`date`, `ts_code`, `alert`, `signal_date`, `name`, `tracker_days`, `pct_chg`），按日期独立存储买点快照并记录触发日涨幅，前端按选中日期查询，避免 signals.tracker_alert 每日覆盖导致历史数据丢失。该表由 `sync_to_supabase.py` 同步到 Supabase。V3.12 修复 `tracker_engine.py` 写入 `tracker_alert_log` 时 `ts_code` 错填为 `signal_date` 的 BUG；V3.12+ 新增 `pct_chg` 字段并在前端追踪池表格展示。
-
-**前端展示**:
-- 选股 Tab「今日买点」区块：展示有 tracker_alert 的记录（BOUNCE / POCKET），表格新增「涨幅」列
-- 信号池表格行：追踪状态小徽章，统一优先级为 `网球/支点 > 失效/过期 > D{N}(N>=1)`；T0（tracker_days=0）刚入选未判买点，不显示徽章
-- K 线弹窗 Header：tracker 状态徽章，优先级与信号池一致；T0 不显示 D0
-- K 线弹窗提示条：只要打开的信号日不等于当前日期就显示「以下为 XX/XX 信号日分析内容，非当日」，不再区分进入来源
-- K 线默认显示最近 1/3 数据，聚焦近期走势
-
-**用法**:
-```bash
-python scripts/tracker_engine.py              # 默认今天
-python scripts/tracker_engine.py 20260623     # 指定日期
-```
-
----
-
-## 二-C、前端三维打分明细语义转换 🆕 V3.12
-
-**文件**: `frontend/index.html` → `renderModalScoring()` 内嵌 `translateScoreReason()`
-
-**核心定位**: 将 K 线弹窗三维打分明细中的后端专业术语翻译为人话，降低阅读门槛。纯前端改造，后端不动。
-
-**翻译规则（19 条）**:
-
-| 类别 | 条数 | 示例 |
-|------|:---:|------|
-| 技术加分 | 6 | `VCP筹码收敛(压缩比0.45,缩量3天)` → `筹码高度集中（波动收窄+缩量洗盘）` |
-| 技术扣分 | 4 | `动力学偏离(Z_ext_20=4.5)` → `短期涨太多（严重偏离均线）` |
-| 宏观风格 | 6 | `市值匹配今日中大市值风格` → `大票行情，你也是大票 ✓` |
-| 主线匹配 | 3 | `与主线【光模块】相似度0.85` → `踩中今日主线【光模块】` |
-
-**不改条目**: 红绿灯（`大盘多头趋势`/`大盘震荡趋势`/`大盘空头趋势`）、情绪提及（`近7日捕捉到{N}篇...`）、Agent D 摘要原文 — 均原样保留。
-
----
-
-## 二-A、雪球大V动态抓取 🆕 V2.5
+## 三、雪球大V动态抓取 🆕 V2.5
 
 **设计文档**: `docs/雪球大V动态抓取管线接入方案.md`
 
 ### 核心定位
-- 雪球大V动态作为**独立信息源展示**，**不参与三维打分**
+- 雪球大V动态作为**独立信息源展示**，**不参与信号打分**
 - 与飞书私域完全平行、互不依赖
 - 原始内容存本地 SQLite，AI 摘要同步 Supabase
 
@@ -513,9 +202,9 @@ python scripts/tracker_engine.py 20260623     # 指定日期
 ```
 
 ### 管线集成
-- **Step 2b/7**: 雪球大V动态抓取（与飞书并行，独立于 scan）
-- **Step 2c/7**: 雪球大V AI 摘要（依赖 Step 2b，不依赖 scan）
-- **Step 6/7**: `sync_to_supabase.py` 同步 `xueqiu_summaries`
+- **Step 2b/6**: 雪球大V动态抓取（与飞书并行，独立于 scan）
+- **Step 2c/6**: 雪球大V AI 摘要（依赖 Step 2b，不依赖 scan）
+- **Step 6/6**: `sync_to_supabase.py` 同步 `xueqiu_summaries`
 
 ### 日期与汇总策略（V2.2 → V2.5 严格化）
 
@@ -546,7 +235,7 @@ python scripts/tracker_engine.py 20260623     # 指定日期
 
 ---
 
-## 三、市场温度计
+## 六、市场温度计
 
 ### 3.1 市场宽度计算
 **文件**: `src/engine/indicators.py` → `compute_market_breadth()`
@@ -566,7 +255,7 @@ result = compute_market_breadth(all_stock_data, target_date)
 
 ---
 
-## 四、大盘趋势 (V3.8-L 二级嵌套状态机)
+## 七、大盘趋势 (V3.8-L 二级嵌套状态机)
 
 **文件**: `src/radar/market_radar.py`
 
@@ -596,7 +285,7 @@ python src/radar/market_radar.py 20260610
 
 ---
 
-## 五、风格偏好分析（Style Delta）V3.0
+## 八、风格偏好分析（Style Delta）V3.0
 
 **文件**: `src/radar/market_radar.py` → `compute_style_delta()`
 
@@ -636,7 +325,7 @@ python src/radar/market_radar.py 20260610
 
 ---
 
-## 六、主线雷达 TOP100 + AI 语义聚类 (V3.0)
+## 九、主线雷达 TOP100 + AI 语义聚类 (V3.0)
 
 **文件**: `src/radar/theme_radar.py`
 
@@ -677,7 +366,7 @@ python src/radar/theme_radar.py 20260610
 
 ---
 
-## 七、飞书私域爬虫
+## 十、飞书私域爬虫
 
 ### 7.1 飞书消息拉取服务
 **文件**: `feishu_spider/feishu_service/pull_feishu_messages.py`
@@ -725,7 +414,7 @@ python src/crawlers/feishu_adapter.py --clear-cache    # 清除当日缓存后�
 
 ---
 
-## 八、数据源与缓存
+## 十一、数据源与缓存
 
 ### 8.1 Tushare 日线数据（前复权）
 **文件**: `src/core/data_fetcher.py`
@@ -750,7 +439,7 @@ python src/crawlers/feishu_adapter.py --clear-cache    # 清除当日缓存后�
 
 ---
 
-## 九、存储与同步
+## 十二、存储与同步
 
 ### 9.1 SQLite 主存储
 **文件**: `cache/alpha_radar.db`
@@ -758,7 +447,7 @@ python src/crawlers/feishu_adapter.py --clear-cache    # 清除当日缓存后�
 **核心表**:
 | 表名 | 说明 | 关键字段 |
 |------|------|----------|
-| signals | 突破信号 | date, ts_code, total_score, scoring_json, confidence_score, ai_reason, trade_plan |
+| signals | 突破信号 | date, ts_code, scoring_json, confidence_score, trade_plan（V3.13 起三维打分/AI看图模块已删除，旧字段保留兼容但默认不再更新） |
 | market_breadth | 市场宽度 | date, count_250y, width_50 |
 | index_summary | 指数摘要 | date, ts_code, close, pct_chg |
 | market_macro_daily | 趋势状态 | date, traffic_climate, momentum_state, style_direction, action_instruction |
@@ -771,14 +460,14 @@ python src/crawlers/feishu_adapter.py --clear-cache    # 清除当日缓存后�
 
 > ✅ 历史数据已通过回填脚本补充完毕：SQLite 约 277 万行（2024-05-01 起），Supabase 约 272 万行（最近 250 个交易日）。前端 K 线图、宽度趋势图均从 Supabase 实时查询，无 Mock 降级。
 >
-> **数据保留策略**：本地 SQLite 与 CSV 缓存保留 2024-05-01 之后数据；Supabase Free Plan 限制下，`daily_indicators` / `rs_daily` 只同步最近 250 个交易日，小表（`signals` / `market_breadth` / `index_summary` / `market_macro_daily` / `top_100_history` / `ai_radar_reports` / `tracker_alert_log`）全量同步。
+> **数据保留策略**：本地 SQLite 与 CSV 缓存保留 2024-05-01 之后数据；Supabase Free Plan 限制下，`daily_indicators` / `rs_daily` 只同步最近 250 个交易日，小表（`signals` / `market_breadth` / `index_summary` / `market_macro_daily` / `top_100_history` / `ai_radar_reports`）全量同步。
 
 **V3.0 新增字段**:
 
 | 表 | 字段 | 变更说明 |
 |----|------|----------|
 | signals | rs_strength | 替换 rs_rating，存储通达信原始 RS 指标值 |
-| signals | visual_score | 🆕 V3.8-L，JSON 存储 AI 视觉评分（5维度+总分+entry_analysis） |
+| signals | visual_score | V3.8-L 新增，JSON 存储 AI 视觉评分；V3.13 起 AI 看图模块已删除，新 schema 不再创建该字段，旧 DB 保留兼容 |
 
 ### 9.2 Supabase 云端同步
 **文件**: `scripts/sync_to_supabase.py`
@@ -792,7 +481,7 @@ python src/crawlers/feishu_adapter.py --clear-cache    # 清除当日缓存后�
   - 增加指数退避重试，自动处理 `PGRST002` 等瞬断错误
   - 已迁移到新的 Supabase Project，前端 `frontend/index.html` 同步更新
 - 🆕 V3.9+ 修复：`_LEGACY_DROP` 不再丢弃 `market_macro_daily` 的 `total_amount` / `amount_ratio` 列（需先 ALTER TABLE 加列）
-- 🆕 V3.12 修复：`sync_to_supabase.py` 同步表列表追加 `tracker_alert_log`，确保前端"今日买点"能读到云端买点快照；并修复 `tracker_engine.py` 写入 `tracker_alert_log` 时 `ts_code` 被错填为 `signal_date` 的 BUG。
+
 
 **用法**:
 ```bash
@@ -803,7 +492,7 @@ python scripts/sync_to_supabase.py --check         # 检查差异
 
 ---
 
-## 十、管线入口
+## 十三、管线入口
 
 ### 10.1 scan_market.py（核心扫描）
 **文件**: `scripts/scan_market.py`
@@ -854,12 +543,9 @@ python scripts/scan_market.py 20260610
 4. `theme_radar.py` — 主线雷达 TOP100+AI聚类（V3.0 新接入管线）
 4b. `sentiment_only.py` — 🆕 V3.13 轻量情绪匹配 + 小作文摘要（默认启用）
 4c. `concept_only.py` — 🆕 V3.13 AI 个股概念聚类（默认启用）
-5. `scoring_engine.py` — V3.0 三维融合打分（默认跳过，`--run-scoring` 启用）
-5b. `visual_scorer.py` — AI 视觉图形评分（Qwen-VL + Kimi fallback，默认跳过，`--run-visual` 启用）
-5c. `tracker_engine.py` — 🆕 T+10 MA10 动量守恒追踪
-6. `sync_to_supabase.py` — Supabase 数据同步
-6b. `sync_to_supabase.py --table signals` — signals 表全量同步兜底
-7. `app.py` — 后台启动对话代理服务（FastAPI + SSE）
+5. `sync_to_supabase.py` — Supabase 数据同步
+5b. `sync_to_supabase.py --table signals` — signals 表全量同步兜底
+6. `app.py` — 后台启动对话代理服务（FastAPI + SSE）
 
 **V3.12 Pending 回填优化**:
 - 默认只处理最近 **3 个交易日**的 pending，避免历史僵尸 pending 无限拖累管线
@@ -880,16 +566,10 @@ python scripts/pipeline.py 20260610                            # 完整管线（
 python scripts/pipeline.py 20260610 --skip-feishu              # 跳过飞书拉取
 python scripts/pipeline.py 20260610 --skip-radar               # 跳过趋势判定
 python scripts/pipeline.py 20260610 --skip-theme               # 跳过主线雷达
-python scripts/pipeline.py 20260610 --run-scoring              # 显式启用三维打分（默认跳过）
-python scripts/pipeline.py 20260610 --run-visual               # 显式启用 AI 视觉评分（默认跳过）
-python scripts/pipeline.py 20260610 --skip-scoring             # 已改为 no-op，兼容旧参数
-python scripts/pipeline.py 20260610 --skip-visual              # 已改为 no-op，兼容旧参数
 python scripts/pipeline.py 20260610 --skip-sync                # 跳过云同步（含 6b）
 python scripts/pipeline.py 20260610 --skip-chat                # 跳过对话代理启动
 python scripts/pipeline.py 20260610 --skip-backfill            # 跳过 pending 历史回填
 python scripts/pipeline.py 20260610 --backfill-days 5          # 只回填最近 5 个交易日 pending
-python scripts/pipeline.py 20260610 --visual-model kimi        # 视觉评分强制用 Kimi
-python scripts/pipeline.py 20260610 --no-visual-fallback       # 禁用视觉评分 fallback
 python scripts/pipeline.py 20260610 --scan-limit 100           # 调试: 只扫前100只
 
 # pending 归档管理
@@ -919,7 +599,7 @@ python scripts/backfill_historical_indicators.py 0      # 全部历史（~1072 �
 
 ---
 
-## 十一、配置文件
+## 十四、配置文件
 
 ### 11.1 环境变量
 **文件**: `config/.env`
@@ -956,7 +636,7 @@ INDEX_LIST = {
 
 ---
 
-## 十二、修改前检查清单
+## 十五、修改前检查清单
 
 **修改任何文件前，必须确认**：
 
@@ -984,28 +664,21 @@ INDEX_LIST = {
 | 文件 | 功能 | 状态 |
 |------|------|------|
 | `scripts/scan_market.py` | 核心管线入口 | ✅ |
-| `scripts/pipeline.py` | 完整流水线（V3.13 默认跳过 scoring/visual） | ✅ |
+| `scripts/pipeline.py` | 完整流水线（V3.13 已删除 scoring/visual 模块） | ✅ |
 | `scripts/sentiment_only.py` | 轻量情绪匹配 + 小作文摘要 🆕 V3.13 | ✅ |
 | `scripts/concept_only.py` | AI 个股概念聚类 🆕 V3.13 | ✅ |
-| `scripts/visual_scorer.py` | AI 视觉图形评分（Qwen-VL）— 保留，默认不调用 | ⏸️ |
-| `scripts/tracker_engine.py` | T+10 MA10 动量守恒追踪器 🆕 V3.11 | ✅ |
+
 | `scripts/export.py` | CSV导出工具 | ✅ |
 | `scripts/sync_to_supabase.py` | 云同步 | ✅ |
 | `scripts/backfill_historical_indicators.py` | 历史指标回填（CSV→daily_indicators+rs_daily）🆕 | ✅ |
 | `scripts/compute_historical_breadth.py` | 历史宽度计算 | ✅ |
 | `scripts/init_star_login.py` | ~~知识星球登录~~ | ❌ 已废弃 |
-| ~~`src/ai/master_agent.py`~~ | ~~多源融合AI打分~~（V3.0 已删除，由 scoring_engine 替代） | ❌ 已删除 |
 | `src/ai/sentiment_summarizer.py` | Agent D 私域情绪摘要员（V3.0 新增） | ✅ |
 | `src/radar/market_radar.py` | 大盘趋势 (V3.0) | ✅ |
 | `src/radar/theme_radar.py` | 主线雷达 (V3.0) | ✅ |
 | `src/engine/strategies.py` | 筛选策略 | ✅ |
 | `src/engine/indicators.py` | 技术指标+市场宽度 | ✅ |
 | `src/engine/feature_extractor.py` | VCP形态特征 | ✅ |
-| `src/engine/tech_scorer.py` | 技术面确定性打分（V3.8 连续化+D维度） | ✅ |
-| `src/engine/macro_scorer.py` | 宏观三维打分（V3.0 新增） | ✅ |
-| `src/engine/sentiment_scorer.py` | 飞书情绪匹配打分（V3.0 新增） | ✅ |
-| `src/engine/scoring_engine.py` | 三维融合引擎主入口（V3.8）— 保留，默认不调用 | ⏸️ |
-| `scripts/scoring_engine.py` | 打分 CLI 入口（V3.0 新增）— 保留，默认不调用 | ⏸️ |
 | `src/core/data_fetcher.py` | 数据源 | ✅ |
 | `src/core/db.py` | 数据库连接 | ✅ |
 | ~~`src/crawlers/star_scraper.py`~~ | ~~知识星球爬虫~~ | ❌ 已废弃 |

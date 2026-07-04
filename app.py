@@ -285,13 +285,11 @@ SYSTEM_PROMPT = """你是 AlphaRadar 量化系统的 AI 投研分析师。
 
 【能力范围】
 你有以下数据：
-  - 三维打分（技术面/宏观面/情绪面）及其加减分明细
-  - 三维诊断（技术/宏观/情绪三维内部一致性）
   - 大盘环境摘要（多头/震荡/空头趋势 + 动量剧本 + 操作指令 + 风格方向）
   - 均线位置（MA5/10/20/60）与偏离度
   - VCP 基底结构参数与突破状态
-  - AI 看图盲区补漏笔记（K线组合/缺口/背离等规则引擎未覆盖信号）
   - 飞书私域情绪（小作文提及次数与摘要）
+  - AI 概念标签与主线聚类
 你没有任何以下数据：
   - 基本面数据（PE/PB/ROE/财报）
   - 资金流向（主力净流入/北向资金/龙虎榜）
@@ -304,7 +302,7 @@ SYSTEM_PROMPT = """你是 AlphaRadar 量化系统的 AI 投研分析师。
 1. 每次回答必须有数据依据。引用数据时使用原文数值，禁止编造
 2. 回答复杂问题前，先内部做一次反向推理：从最坏情况出发，想想你的结论最可能被什么证据推翻，然后决定是否需要修正
 3. 如果用户提供新的市场消息或观察，你可以结合现有数据重新评估，但要明确区分"数据支持"和"基于经验的推断"
-4. 用户可能质疑某项打分——你可以解释加减分的业务逻辑，但无权修改分数
+4. 用户可能质疑信号质量——你可以解释策略逻辑，但无权修改数据
 
 【语气与模式】
 根据用户意图自动切换：
@@ -315,7 +313,7 @@ SYSTEM_PROMPT = """你是 AlphaRadar 量化系统的 AI 投研分析师。
 【禁止事项】
 - 禁止使用"庄家""主力""洗盘""诱多/诱空"等阴谋论语汇
 - 禁止在没有成交量数据时评论"放量""缩量"
-- 禁止逐句复述「三维诊断」的内容。你可以引用其观点，但必须深化或从不同维度补充
+- 禁止逐句复述系统摘要。你可以引用其观点，但必须深化或从不同维度补充
 - 禁止给出"买入/卖出"操作建议。可以讨论风险收益比和关键观察点
 - 每条回复控制在 200-350 字"""
 
@@ -343,7 +341,6 @@ def build_data_message(signal_data: Dict[str, Any]) -> str:
     pct_chg = signal_data.get("pct_chg", 0) or 0
     is_limit_up = bool(signal_data.get("is_limit_up", 0))
     is_big_yang = bool(signal_data.get("is_big_yang", 0))
-    total_score = signal_data.get("total_score", 0) or 0
 
     # ── 均线数据 ──
     ma5 = signal_data.get("ma5", 0) or 0
@@ -362,7 +359,7 @@ def build_data_message(signal_data: Dict[str, Any]) -> str:
     limit_pct = 20 if is_20cm else 10
     near_limit_pct = 18 if is_20cm else 9.5
 
-    # ── 解析 scoring_json ──
+    # ── 解析 scoring_json（V3.13 复用为情绪/概念缓存） ──
     scoring_json = signal_data.get("scoring_json", "{}")
     if isinstance(scoring_json, str):
         try:
@@ -371,12 +368,6 @@ def build_data_message(signal_data: Dict[str, Any]) -> str:
             scoring_json = {}
 
     engine = scoring_json.get("scoring_engine", {})
-    scores = engine.get("scores", {})
-    states = engine.get("engine_states", {})
-
-    tech_score = scores.get("tech_score", 0)
-    macro_score = scores.get("macro_score", 0)
-    sent_score = scores.get("sentiment_score", 0)
 
     # ── 计算偏离度 ──
     dist_ma5 = ((close - ma5) / ma5 * 100) if ma5 > 0 else 0
@@ -409,33 +400,17 @@ def build_data_message(signal_data: Dict[str, Any]) -> str:
         climate, momentum, action, market_style, 20
     )
 
-    # ── 技术面加减分 ──
-    tech_breakdown = engine.get("tech_breakdown", {})
-    tech_lines = []
-    for cat_key in ["A_筹码与结构", "B_爆发与表态", "C_风险与阻尼"]:
-        items = tech_breakdown.get(cat_key, {})
-        if isinstance(items, dict):
-            for reason_text, score_val in items.items():
-                sign = "+" if score_val > 0 else ""
-                tech_lines.append(f"  {sign}{score_val}: {reason_text}")
-    if not tech_lines:
-        for item in tech_breakdown.get("_bonus_items", []):
-            tech_lines.append(f"  +{item.get('points',0)}: {item.get('reason','')}")
-        for item in tech_breakdown.get("_penalty_items", []):
-            tech_lines.append(f"  {item.get('points',0)}: {item.get('reason','')}")
-    tech_detail = "\n".join(tech_lines) if tech_lines else "技术面加减分明细缺失"
+    # ── 概念与主线 ──
+    ai_concepts = []
+    if engine.get("ai_concepts"):
+        ai_concepts = engine.get("ai_concepts")
+    elif isinstance(scoring_json.get("ai_concepts"), list):
+        ai_concepts = scoring_json.get("ai_concepts")
+    ai_concept_text = " / ".join([t.get("tag", t) if isinstance(t, dict) else str(t) for t in ai_concepts[:4]])
 
-    # ── 宏观分解 ──
-    macro_breakdown = engine.get("macro_breakdown", [])
     theme_name = signal_data.get("theme_name", "") or ""
-    theme_similarity = 0
-    theme_score = 0
-    ai_concept = engine.get("theme_concept", "") or ""
-    stock_style = market_style
-    style_score = 0
 
     # ── 情绪 ──
-    sentiment_breakdown = engine.get("sentiment_breakdown", [])
     matched_essays = signal_data.get("matched_essays", [])
     if isinstance(matched_essays, str):
         try:
@@ -445,20 +420,7 @@ def build_data_message(signal_data: Dict[str, Any]) -> str:
     mention_count = len(matched_essays) if isinstance(matched_essays, list) else 0
     sentiment_summary = signal_data.get("private_sentiment", "") or ""
 
-    # ── 三维诊断 ──
-    ai_evaluation = signal_data.get("ai_reason", "") or ""
-
-    # ── AI 看图分析（V3.10: 盲区补漏笔记） ──
-    vs_raw = signal_data.get("visual_score", "{}")
-    if isinstance(vs_raw, str):
-        try: vs_obj = json.loads(vs_raw)
-        except json.JSONDecodeError: vs_obj = {}
-    else: vs_obj = vs_raw if vs_raw else {}
-    visual_obs = vs_obj.get("observation", "")
-    visual_blind = vs_obj.get("blind_spot_notes", "")
-    visual_entry = vs_obj.get("entry_analysis", "")
-
-    # ── 大盘上下文（V3.10: 前端注入，来自 allData） ──
+    # ── 大盘上下文（V3.13: 前端注入，来自 allData） ──
     market_climate = signal_data.get("market_climate", "")
     market_action = signal_data.get("market_action", "")
 
@@ -486,13 +448,6 @@ def build_data_message(signal_data: Dict[str, Any]) -> str:
     else:
         breakout_status = "无明显基底结构"
 
-    # ── 共振文本 ──
-    resonance_line = ""
-    if states.get("resonance_strength") == "strong":
-        resonance_line = "共振: 强共振 Φ=1.15"
-    elif states.get("resonance_strength") == "weak":
-        resonance_line = "共振: 弱共振 Φ=1.08"
-
     # ── 追高风险标签（提取第一段 emoji+关键词） ──
     chase_risk_label = chase_risk.split(" —")[0] if "—" in chase_risk else chase_risk[:30]
 
@@ -504,13 +459,10 @@ def build_data_message(signal_data: Dict[str, Any]) -> str:
 {name}（{ts_code}）| 行业: {industry} | 策略: {strategy}
 日期: {trade_date} | 今日: {limit_status}，涨幅 {pct_chg:.2f}%，收盘 {close:.2f}{limit_warning}
 ══ 第一层：决策摘要 ══
-总分 {total_score}/100 | 追高风险 {chase_risk_label} | 大盘 {climate_label}·{market_action}
-{resonance_line}
-══ 第二层：三维分解 ══
-技术面 {tech_score}/100 | 宏观面 {macro_score}/100 | 情绪面 {sent_score}/100
+追高风险 {chase_risk_label} | 大盘 {climate_label}·{market_action}
 → 盘面语言: {ma_narrative}
 → 结构解读: {breakout_semantic}
-══ 第三层：技术细节 ══
+══ 第二层：技术细节 ══
 【均线位置】
   MA5={ma5:.2f}（偏离{dist_ma5:+.1f}%） MA10={ma10:.2f}（偏离{dist_ma10:+.1f}%）
   MA20={ma20:.2f}（偏离{dist_ma20:+.1f}%） MA60={ma60:.2f}（偏离{dist_ma60:+.1f}%）
@@ -520,24 +472,13 @@ def build_data_message(signal_data: Dict[str, Any]) -> str:
   基底上沿: {base_high_str} | 枢轴低点: {pivot_low_str}
   基底深度: {base_depth:.1f}% | 突破状态: {breakout_status}
   ATR20: {atr20:.2f}
-【三维诊断】
-  {ai_evaluation}
-【AI 看图分析】
-{visual_obs and f'  盘面: {visual_obs}' or '  (暂未生成)'}
-{visual_blind and visual_blind != '无特殊发现' and f'  盲区: {visual_blind}' or ''}
-{visual_entry and f'  介入: {visual_entry}' or ''}
-【技术面加减分】
-{tech_detail}
 【宏观面】
 {market_narrative}
-  主线匹配: {theme_name}（相似度{theme_similarity:.2f}，{theme_score}/30）
-  AI概念: {ai_concept} | 市值: {stock_style}（风格{style_score}/30）
+  主线匹配: {theme_name}
+  AI概念: {ai_concept_text or '未标注'}
 【情绪面】
 {mention_count > 0 and f'私域提及 {mention_count} 篇' or '近7日无私域提及'}
-{f'核心逻辑: {sentiment_summary}' if sentiment_summary else ''}
-══ 第四层：参考 ══
-三维诊断（技术/宏观/情绪内部诊断，可引用但不要复述）:
-{ai_evaluation}"""
+{f'核心逻辑: {sentiment_summary}' if sentiment_summary else ''}"""
 
     return message
 

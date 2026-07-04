@@ -1,4 +1,4 @@
-# AlphaRadar V3.10 — 新会话启动提示词
+# AlphaRadar V3.13 — 新会话启动提示词
 
 > 复制以下内容，新开对话时粘贴发送。
 
@@ -6,7 +6,7 @@
 
 ## 0. 必读文档（请先读完再回复"已就绪"）
 
-你面前是一个量化交易项目 AlphaRadar V3.10。在动手之前，请务必完整阅读以下三份 **Source of Truth**，所有操作必须以它们为准：
+你面前是一个量化交易项目 AlphaRadar V3.13。在动手之前，请务必完整阅读以下三份 **Source of Truth**，所有操作必须以它们为准：
 
 1. `docs/核心金融业务逻辑与量化算子白皮书.md` — 公式、参数、业务逻辑
 2. `docs/FEATURE_REGISTRY.md` — 模块地图、文件路径、表结构
@@ -24,11 +24,8 @@
 
 ### 1.2 开发阶段
 - 当前阶段：前端 Phase 3 已完成（单文件 index.html，三层架构 + Modal K 线 + 对话面板 V3.7 + 三Tab底部导航 V3.9）
-- 后端 AI 总评 + Embedding 语义匹配已接入 scoring_engine + macro_scorer
-- 技术面打分 V3.1 改造完成（Z_ext_20 动力学偏离度算子 + 涨停/光头阳线互斥）
-- V3.8 技术面连续化：五组 clamp 算子 + D 维度趋势质量
-- V3.9 删除 LLM 翻译器（ai_evaluation/trade_plan），新增双通道交叉校验
-- 🆕 V3.10 AI 看图重定位为盲区补漏员（删除五维评分），交叉校验改为三维诊断（确定性公式）
+- 后端管线：全市场扫描（scan_market）、大盘雷达（market_radar）、主线雷达（theme_radar）、情绪标签（sentiment_only）、概念标签（concept_only）、同步云端（sync_to_supabase）
+- V3.13 已删除：三维打分、三维诊断、AI 看图 / Visual Scorer；`scoring_json` 字段由 sentiment_only 与 concept_only 复用，存储 AI 概念标签与情绪数据
 - 股票 AI 深度对话 V3.7 已上线（app.py FastAPI SSE 代理 + 前端浮动对话面板）
 
 ### 1.3 RS 指标纯正性
@@ -36,19 +33,9 @@
 - **禁止**添加 250 日新高、行业比较等额外优化逻辑。公式即规范。
 - 实现位置：`src/engine/indicators.py` → `calculate_original_rs()`
 
-### 1.3-A 🆕 三维诊断 `compute_consistency()`
-- V3.10 新增，纯确定性公式，零 LLM 依赖
-- 输入：技术分、宏观分、情绪分 → 输出：四个诊断态
-- 实现位置：`src/engine/scoring_engine.py` → `compute_consistency()`
-
-### 1.3-B 🆕 AI 看图角色（V3.10 重定位）
-- **不再打分**（五维评分已于 V3.10 删除，实测无区分度）
-- 当前定位：**规则引擎盲区补漏员** — 仅关注 K线组合/缺口/背离/异常
-- 输出字段：`observation` + `blind_spot_notes` + `entry_analysis`
-- 实现位置：`scripts/visual_scorer.py`
-
 ### 1.4 已废弃/已删除模块（禁止引用）
-- ~~`src/ai/master_agent.py`~~ — 由 `scoring_engine.py` 替代
+- ~~`src/ai/master_agent.py`~~ — V3.13 前由 `scoring_engine.py` 替代；`scoring_engine.py` 已于 V3.13 删除
+- ~~`src/engine/scoring_engine.py`~~、~~`src/engine/tech_scorer.py`~~、~~`src/engine/macro_scorer.py`~~、~~`src/engine/sentiment_scorer.py`~~、~~`scripts/scoring_engine.py`~~、~~`scripts/visual_scorer.py`~~ — V3.13 已删除
 - ~~`src/crawlers/star_scraper.py`~~ — 知识星球已下线，由 `feishu_spider/` 替代
 - ~~`scripts/init_star_login.py`~~ — 同上
 - ~~白皮书 模块九~~ — 由模块十替代
@@ -58,7 +45,7 @@
 - 主线匹配主路径：SiliconFlow `BAAI/bge-large-zh-v1.5` / 1024 维余弦 ≥0.75 → 30 分
 - 降级路径（Embedding 不可用时）：`_keyword_match_stock_to_theme()` 关键词子串匹配
 - 配置：`config/.env` 中 `EMBEDDING_API_KEY` + `EMBEDDING_BASE_URL` 独立于 DeepSeek Chat
-- 代码：`settings.py` L62-78 + `macro_scorer.py` `_call_embedding_api()` / `_compute_theme_match_score()`
+- 代码：`settings.py` L62-78；Embedding 由 theme_radar 等模块使用
 
 ### 1.6 审计已知缺陷速查
 - **当前评分**: 6.0/10（第四轮订正）
@@ -105,9 +92,10 @@ Tushare API → CSV 缓存 (cache/daily/*.csv)
                ├── market_breadth    (市场宽度)
                └── index_summary     (指数摘要)
                     ↓
-           scoring_engine.py (三维打分)
            market_radar.py   (红绿灯)
            theme_radar.py    (主线雷达)
+           sentiment_only.py (情绪标签)
+           concept_only.py   (概念标签)
                     ↓
            sync_to_supabase.py → Supabase → 前端
 ```
@@ -132,23 +120,23 @@ Tushare API → CSV 缓存 (cache/daily/*.csv)
 - 私域数据生命周期 30 天
 - 非连续运行：Tushare 会自动补拉缺失交易日，SQLite 表缺口是诚实的
 - **不写 README**，等项目稳定后再补
-- **V3.1 技术面打分改进**：废除 BIAS_EMA5，引入 Z_ext_20 动力学偏离度算子；涨停/光头阳线互斥；止损 2→2.5×ATR；长上影 <60%→<40%
-- **V3.2 结构化打分输出**：新增 theme_concept（AI概念标注）、macro_breakdown[] 和 sentiment_breakdown[] 结构化打分明细数组；前端三维打分明细统一为左项右分的排版格式
+- **~~V3.1 技术面打分改进~~**：已于 V3.13 删除（三维打分模块整体移除）
+- **~~V3.2 结构化打分输出~~**：已于 V3.13 删除；`scoring_json` 字段现由 sentiment_only 与 concept_only 复用，存储 AI 概念标签与情绪数据
 - **V3.3 K线时间范围扩展至 250 天（约 1 年）**：前端 fetchKlineFromSupabase() 查询上限从 100 提升到 250；K线弹窗升级为全屏三Tab页
 - **V3.4 飞书爬虫修复与统一**：`feishu_spider/main.py` 重构为走 `feishu_adapter` 链路
-- **AI 总评**：基于结构化打分调用 DeepSeek 生成投研评价，temperature=0.3，API 失败降级为公式化摘要
-- **V3.7 AI 深度对话**：股票对话面板（FastAPI SSE 代理，app.py），Prompt 分层注入（身份锚点→决策摘要→三维分解→技术细节→参考），temperature=0.6，知识边界声明+内化反思+反模式禁止，多轮对话 localStorage 持久化
+- **~~AI 总评~~**：原基于结构化打分生成投研评价；V3.13 随三维打分删除而移除
+- **V3.7 AI 深度对话**：股票对话面板（FastAPI SSE 代理，app.py），Prompt 分层注入（身份锚点→决策摘要→技术细节→参考），temperature=0.6，知识边界声明+内化反思+反模式禁止，多轮对话 localStorage 持久化
 
 ---
 
-## 6. V3.4 → V3.10 关键变化
+## 6. V3.4 → V3.13 关键变化
 
-| 维度 | V3.4 | V3.6 | V3.9 | V3.10 |
-|------|------|------|------|------|
-| 主线匹配 | 纯关键词 Jaccard | Embedding 1024维余弦 → 关键词降级 | 不变 | 不变 |
-| Embedding | 无 | SiliconFlow BAAI/bge-large-zh-v1.5 | 不变 | 不变 |
-| 审计覆盖 | 无 | 全系统科学审计，4.6→5.0/10 | 不变 | 不变 |
-| 技术面打分 | V3.1 Z_ext_20 | 不变 | 不变 | 不变 |
-| AI 文本输出 | 无 | 无 | 删除 LLM 翻译器，双通道交叉校验 | **三维诊断（确定性公式）+ AI看图盲区补漏** |
-| 数据管道 | 不变 | 不变 | 不变 | 不变 |
-| AI 对话 | 无 | 无 | FastAPI SSE 代理 + 前端浮动面板 | 不变 |
+| 维度 | V3.4 | V3.6 | V3.9 | V3.10 | V3.13 |
+|------|------|------|------|------|------|
+| 主线匹配 | 纯关键词 Jaccard | Embedding 1024维余弦 → 关键词降级 | 不变 | 不变 | 不变 |
+| Embedding | 无 | SiliconFlow BAAI/bge-large-zh-v1.5 | 不变 | 不变 | 由 theme_radar 等模块使用 |
+| 审计覆盖 | 无 | 全系统科学审计，4.6→5.0/10 | 不变 | 不变 | 历史归档，不再作为编码依据 |
+| 技术面打分 | V3.1 Z_ext_20 | 不变 | 不变 | 不变 | **已删除** |
+| AI 文本输出 | 无 | 无 | 删除 LLM 翻译器，双通道交叉校验 | 三维诊断（确定性公式）+ AI看图盲区补漏 | **三维诊断与 AI 看图已删除** |
+| 数据管道 | 不变 | 不变 | 不变 | 不变 | 移除 scoring_engine，新增 sentiment_only / concept_only |
+| AI 对话 | 无 | 无 | FastAPI SSE 代理 + 前端浮动面板 | 不变 | 不变 |

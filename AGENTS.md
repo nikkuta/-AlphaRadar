@@ -6,9 +6,9 @@
 
 ## 1. 项目概述
 
-**AlphaRadar** 是一个 A 股盘后量化复盘系统，当前版本 **V3.12**，核心目标是从全市场日线中筛选出放量突破百日新高的动量股，再通过“技术面 + 宏观面 + 情绪面”三维确定性打分排序，最终经 Supabase 供给前端展示。
+**AlphaRadar** 是一个 A 股盘后量化复盘系统，当前版本 **V3.13**，核心目标是从全市场日线中筛选出放量突破百日新高的动量股，围绕大盘雷达、主线雷达、情绪/概念等多维度复盘，最终经 Supabase 供给前端展示。
 
-系统强调**可审计、可回测、低幻觉**：核心金融逻辑全部用确定性公式实现，LLM 仅用于摘要、聚类、看图盲区补漏和对话代理，不参与任何打分。
+系统强调**可审计、可回测、低幻觉**：核心金融逻辑全部用确定性公式实现，LLM 仅用于摘要、聚类和对话代理，不参与任何打分。
 
 数据总线：
 
@@ -107,11 +107,7 @@ Supabase PostgreSQL
 │   ├── engine/                     # 量化引擎（确定性公式）
 │   │   ├── indicators.py           # 技术指标 + 通达信 RS
 │   │   ├── strategies.py           # 五道关卡动量粗筛
-│   │   ├── feature_extractor.py    # VCP 形态特征
-│   │   ├── tech_scorer.py          # 技术面打分
-│   │   ├── macro_scorer.py         # 宏观面打分
-│   │   ├── sentiment_scorer.py     # 情绪面打分
-│   │   └── scoring_engine.py       # 三维融合 + 三维诊断
+│   │   └── feature_extractor.py    # VCP 形态特征
 │   ├── radar/                      # 盘后雷达
 │   │   ├── market_radar.py         # 大盘趋势红绿灯状态机
 │   │   └── theme_radar.py          # 主线雷达（TOP100 + AI 聚类）
@@ -127,9 +123,6 @@ Supabase PostgreSQL
 ├── scripts/                        # CLI 入口与运维脚本
 │   ├── pipeline.py                 # 每日盘后主流程编排
 │   ├── scan_market.py              # 全市场扫描
-│   ├── scoring_engine.py           # 三维打分 CLI
-│   ├── visual_scorer.py            # AI 看图盲区补漏
-│   ├── tracker_engine.py           # T+10 MA10 动量追踪器
 │   ├── sync_to_supabase.py         # SQLite → Supabase 同步
 │   ├── market_radar.py             # 大盘雷达 CLI
 │   ├── theme_radar.py              # 主线雷达 CLI
@@ -139,8 +132,7 @@ Supabase PostgreSQL
 │   └── ...                         # 回填、归档、导出等工具脚本
 │
 └── tests/
-    ├── smoke_test.py               # SACRED 不变量冒烟测试
-    └── test_v3_engine.py           # V3 打分引擎集成测试
+    └── smoke_test.py               # SACRED 不变量冒烟测试
 ```
 
 ---
@@ -177,17 +169,11 @@ python scripts/pipeline.py 20260624 --skip-preflight
 # 全市场扫描
 python scripts/scan_market.py 20260624
 
-# 三维打分
-python scripts/scoring_engine.py 20260624
-
-# AI 看图盲区补漏
-python scripts/visual_scorer.py 20260624
-
-# T+10 动量追踪
-python scripts/tracker_engine.py 20260624
-
 # 同步到 Supabase
 python scripts/sync_to_supabase.py 20260624
+
+# 修复历史日期主线雷达错配（重新生成并同步）
+python scripts/repair_theme_radar.py 20260624
 
 # 飞书小作文抓取（可独立运行）
 python feishu_spider/main.py
@@ -214,12 +200,6 @@ python tests/smoke_test.py
 
 # 冒烟测试（快速模式）
 python tests/smoke_test.py --quick
-
-# V3 打分引擎集成测试（使用 mock 数据）
-python tests/test_v3_engine.py
-
-# Tracker 单元测试
-python tests/test_tracker_engine.py
 
 # 主线雷达单元测试
 python tests/test_theme_radar.py
@@ -277,8 +257,8 @@ from core import db
 
 ### 5.3 修改原则
 
-- **SACRED 区域禁止改动**：RS 公式、三维权重、共振乘数、数据源（仅 `ts.pro_bar(adj='qfq')`）。
-- **模块边界不可越界**：技术面打分、三维诊断必须确定性；AI 看图只补漏不打分；追踪器 T0 只入池不判买点。
+- **SACRED 区域禁止改动**：RS 公式、数据源（仅 `ts.pro_bar(adj='qfq')`）。
+- **模块边界不可越界**：技术面/宏观面/情绪面等确定性打分模块已移除；AI 不参与打分。
 - 修改 `signals` 表字段时，必须同步 SQLite schema、Supabase schema、前端解析逻辑。
 - 修改 `scoring_json` 结构时，必须同步前端。
 - 新增 SACRED 断言后，必须同步补充 `tests/smoke_test.py`。
@@ -300,10 +280,8 @@ from core import db
 无需数据库、无需网络。覆盖 SACRED 不变量，例如：
 
 - 通达信 RS 公式在价格比恒定时输出 0。
-- 三维权重之和为 1.0。
-- 技术面分数 clamp 在 `[0, 100]`。
 - 量比 denominator 使用前一日 MA5。
-- 追踪器 T0 不触发买点。
+
 - OHLC 与前一日全等时识别为假数据。
 
 ### 6.2 前置校验 `scripts/preflight.py`
@@ -319,23 +297,15 @@ from core import db
 
 `--quick` 只跑 L0。
 
-### 6.3 集成测试 `tests/test_v3_engine.py`
+### 6.3 主线雷达测试 `tests/test_theme_radar.py`
 
-使用 mock/空库测试 V3 打分引擎：技术面区间、情绪空缓存降级、宏观空表兜底、融合 JSON 结构、管线可导入性。
+覆盖 AI 聚类结果严格限定在 TOP100、非 TOP100 股票剔除、三级价格回退（labeled → snapshot → daily_indicators）、prompt 约束文案，以及日期化快照优先读取 / snapshot_today.csv 回退日期校验。
 
-### 6.4 Tracker 测试 `tests/test_tracker_engine.py`
-
-覆盖 T+10 追踪器幂等保护、`--force` 覆盖、BOUNCE 端到端链路、提交后 `tracker_alert_log` 一致性校验。
-
-### 6.5 主线雷达测试 `tests/test_theme_radar.py`
-
-覆盖 AI 聚类结果严格限定在 TOP100、非 TOP100 股票剔除、三级价格回退（labeled → snapshot → daily_indicators）、prompt 约束文案。
-
-### 6.6 源码编码回归测试 `tests/test_no_emoji.py`
+### 6.4 源码编码回归测试 `tests/test_no_emoji.py`
 
 扫描 `.py` / `.sh` / `.bat` / `.ps1` 运行时源码文件，禁止 emoji/图标符号，防止 Windows GBK 终端输出异常。
 
-### 6.7 雪球爬虫测试 `tests/test_xueqiu.py`
+### 6.5 雪球爬虫测试 `tests/test_xueqiu.py`
 
 覆盖 Cookie 解析、HTML 清洗、status 标准化、±7 天窗口过滤、posts_hash、摘要幂等、日缓存脏数据检测、`fetch_xueqiu_posts` force/skip/error 行为。
 
@@ -410,13 +380,9 @@ Windows 一键部署脚本：
 | 规则 | 值 / 说明 |
 |------|-----------|
 | RS 公式 | `RS = ((CLOSE/INDEXC) / SMA(RS1,20) - 1) × 10` |
-| 三维权重 | `W_TECH=0.5`，`W_MACRO=0.3`，`W_SENT=0.2` |
-| 共振乘数 | 强共振 `Φ=1.15`（macro≥80 ∧ sent≥80）；弱共振 `Φ=1.08`（macro≥65 ∧ sent≥65）|
 | 唯一数据源 | `ts.pro_bar(adj='qfq')` 前复权；禁止本地二次复权 |
 | 市值前置过滤 | 总市值 ≥ 100亿参与五关粗筛；小盘股仍计算指标 |
 | 量比分母 | 前一日 MA5：`vol[-1] / vol_ma5[-2]` |
-| 情绪分阶梯 | 0 次=0，1 次=25，2 次=50，3 次=75，≥4 次=100 |
-| 追踪器 | T0 仅入池；T1+ 才判买点；状态 `TRACKING`/`DEAD`/`EXPIRED` |
 
 ---
 
@@ -426,6 +392,7 @@ Windows 一键部署脚本：
 |------|------|
 | 跑完当天完整流程 | `python scripts/pipeline.py 20260624` |
 | 仅同步云端 | `python scripts/sync_to_supabase.py 20260624` |
+| 修复历史日期主线雷达错配 | `python scripts/repair_theme_radar.py 20260624` |
 | 回填历史指标 | `python scripts/backfill_historical_indicators.py` |
 | 回填 market_breadth | `python scripts/compute_historical_breadth.py` |
 | 清理旧数据 | `python cleanup_old_data.py` |

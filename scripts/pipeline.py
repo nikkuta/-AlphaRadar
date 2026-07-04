@@ -4,19 +4,16 @@ AlphaRadar V1 — 全自动管线 (Pipeline)
 纯盘后 Tushare 模式, 每日 17:00 定时执行。
 
 流程:
-  Step 1/7: scan_market.py           (全市场 Tushare 扫描 + 策略筛选)
-  Step 2/7: feishu_adapter.py        (飞书私域小作文拉取)
-  Step 2b/7: xueqiu_adapter.py       (雪球大V动态抓取 — V2.1 新增)
-  Step 2c/7: xueqiu_summarizer.py    (雪球大V AI 摘要 — V2.1 新增)
-  Step 3/7: market_radar.py          (大盘趋势 — V3.0 新接入)
-  Step 4/7: theme_radar.py           (主线雷达 TOP100+AI聚类 — V3.0 新接入)
-  Step 4b/7: sentiment_only.py       (V3.13 轻量情绪匹配 + 小作文摘要)
-  Step 5/7: scoring_engine.py        (V3.0 三维融合打分 — 默认跳过，--run-scoring 启用)
-  Step 5b/7: visual_scorer.py        (AI 视觉图形评分 — 默认跳过，--run-visual 启用)
-  Step 5c/7: tracker_engine.py       (V3.11 T+10 MA10 动量守恒追踪)
-  Step 6/7: sync_to_supabase.py      (Supabase 数据同步)
-  Step 6b/7: sync_to_supabase.py --table signals  (signals 全量同步 — tracker 会更新历史信号日)
-  Step 7/7: app.py                   (启动对话代理 FastAPI 服务，默认跳过—ECS 已接管；用 --start-chat 启用)
+  Step 1/5: scan_market.py           (全市场 Tushare 扫描 + 策略筛选)
+  Step 2/5: feishu_adapter.py        (飞书私域小作文拉取)
+  Step 2b/5: xueqiu_adapter.py       (雪球大V动态抓取 — V2.1 新增)
+  Step 2c/5: xueqiu_summarizer.py    (雪球大V AI 摘要 — V2.1 新增)
+  Step 3/5: market_radar.py          (大盘趋势 — V3.0 新接入)
+  Step 4/5: theme_radar.py           (主线雷达 TOP100+AI聚类 — V3.0 新接入)
+  Step 4b/5: sentiment_only.py       (V3.13 轻量情绪匹配 + 小作文摘要)
+  Step 4c/5: concept_only.py         (V3.13 AI 概念聚类)
+  Step 5/5: sync_to_supabase.py      (Supabase 数据同步)
+  Step 5b/5: sync_to_supabase.py --table signals  (signals 全量同步兜底)
 
 用法:
     python pipeline.py                          # 盘后全面板
@@ -24,18 +21,11 @@ AlphaRadar V1 — 全自动管线 (Pipeline)
     python pipeline.py --skip-xueqiu            # 跳过雪球大V抓取与摘要
     python pipeline.py --skip-radar             # 跳过趋势判定
     python pipeline.py --skip-theme             # 跳过主线雷达
-    python pipeline.py --run-scoring            # 显式运行三维打分
-    python pipeline.py --run-visual             # 显式运行 AI 视觉评分
-    python pipeline.py --skip-scoring           # 兼容旧参数（已默认跳过，no-op）
-    python pipeline.py --skip-visual            # 兼容旧参数（已默认跳过，no-op）
-    python pipeline.py --skip-tracker           # 跳过 T+10 MA10 动量追踪
     python pipeline.py --skip-sync              # 跳过 Supabase 同步
     python pipeline.py --skip-backfill          # 跳过 pending 历史回填
     python pipeline.py --backfill-days 5        # 只回填最近 5 个交易日的 pending
-    python pipeline.py --visual-model kimi      # 视觉评分指定使用 Kimi
-    python pipeline.py --no-visual-fallback     # 视觉评分禁用 Qwen → Kimi fallback
-    python pipeline.py --start-chat               # 本地启动对话代理（ECS 已接管，通常无需此步）
-    python pipeline.py --scan-limit 100          # 调试: 只扫前100只
+    python pipeline.py --start-chat             # 本地启动对话代理（ECS 已接管，通常无需此步）
+    python pipeline.py --scan-limit 100         # 调试: 只扫前100只
 """
 
 import sys
@@ -143,9 +133,6 @@ def _fill_pipeline_gaps(target_date: str, **skip_flags):
             skip_chat=True,     # 缺口补跑不启动对话服务
             skip_radar=skip_flags.get("skip_radar", False),
             skip_theme=skip_flags.get("skip_theme", False),
-            skip_scoring=skip_flags.get("skip_scoring", True),
-            skip_visual=skip_flags.get("skip_visual", True),
-            skip_tracker=skip_flags.get("skip_tracker", False),
             skip_sync=skip_flags.get("skip_sync", False),
             _is_gap_fill=True,
         )
@@ -701,9 +688,6 @@ def run_pipeline(
     skip_xueqiu: bool = False,
     skip_radar: bool = False,
     skip_theme: bool = False,
-    skip_scoring: bool = True,
-    skip_visual: bool = True,
-    skip_tracker: bool = False,
     skip_sync: bool = False,
     scan_limit: int = 0,
     since_hours: int = None,
@@ -711,11 +695,9 @@ def run_pipeline(
     skip_preflight: bool = False,
     skip_backfill: bool = False,
     backfill_days: int = None,
-    visual_model: str = "auto",
-    visual_fallback: bool = True,
     _is_gap_fill: bool = False,  # 内部标记：缺口补跑时不递归检测缺口
 ):
-    """执行完整的盘后全自动管线: gap-fill → scan → feishu → radar → theme → scoring → sync → chat。"""
+    """执行完整的盘后全自动管线: gap-fill → scan → feishu/xueqiu → radar → theme → sentiment → concept → sync → chat。"""
     if date is None:
         date = datetime.now().strftime("%Y%m%d")
 
@@ -725,9 +707,6 @@ def run_pipeline(
             date,
             skip_radar=skip_radar,
             skip_theme=skip_theme,
-            skip_scoring=skip_scoring,
-            skip_visual=skip_visual,
-            skip_tracker=skip_tracker,
             skip_sync=skip_sync,
         )
 
@@ -750,9 +729,8 @@ def run_pipeline(
     print(f"#  AlphaRadar V1 — 盘后全自动管线")
     print(f"#  日期: {date}")
     print(f"#  选项: skip_feishu={skip_feishu} skip_xueqiu={skip_xueqiu} skip_radar={skip_radar} "
-          f"skip_theme={skip_theme} skip_scoring={skip_scoring} skip_visual={skip_visual} "
-          f"skip_tracker={skip_tracker} skip_sync={skip_sync} skip_backfill={skip_backfill} "
-          f"backfill_days={backfill_days} visual_model={visual_model} visual_fallback={visual_fallback}")
+          f"skip_theme={skip_theme} skip_sync={skip_sync} skip_backfill={skip_backfill} "
+          f"backfill_days={backfill_days}")
     if scan_limit > 0:
         print(f"#  调试: scan_limit={scan_limit}")
     print(f"{'#'*60}")
@@ -764,9 +742,6 @@ def run_pipeline(
             "skip_xueqiu": skip_xueqiu,
             "skip_radar": skip_radar,
             "skip_theme": skip_theme,
-            "skip_scoring": skip_scoring,
-            "skip_visual": skip_visual,
-            "skip_tracker": skip_tracker,
             "skip_sync": skip_sync,
         }
         send_pipeline_start(date, start_options)
@@ -807,7 +782,7 @@ def run_pipeline(
     scan_cmd = [sys.executable, "-u", "scripts/scan_market.py", date]
     if scan_limit > 0:
         scan_cmd.append(f"--scan-limit={scan_limit}")
-    results["scan"] = _run_step("Step 1/7: 全市场扫描 (Tushare)", scan_cmd)
+    results["scan"] = _run_step("Step 1/5: 全市场扫描 (Tushare)", scan_cmd)
 
     scan_ok = results["scan"]["success"]
 
@@ -837,7 +812,7 @@ def run_pipeline(
 
     if not scan_ok:
         print("[PIPELINE] [CRITICAL] 全市场扫描失败或未完成！")
-        print("[PIPELINE] 下游步骤（market_radar / theme_radar / scoring_engine）")
+        print("[PIPELINE] 下游步骤（market_radar / theme_radar / sentiment_only / concept_only）")
         print("[PIPELINE] 依赖 scan 产出的 snapshot_today.csv + signals + market_breadth，")
         print("[PIPELINE] scan 失败时继续执行会使用陈旧数据，导致前端展示错误数据。")
         print("[PIPELINE] 阻断所有依赖 scan 的下游步骤。")
@@ -852,16 +827,16 @@ def run_pipeline(
     else:
         feishu_script = str(PROJECT_ROOT / "src" / "crawlers" / "feishu_adapter.py")
         feishu_cmd = [sys.executable, "-u", feishu_script, date]
-        parallel_tasks["feishu"] = ("Step 2/7: 飞书私域小作文拉取", feishu_cmd, 120)
+        parallel_tasks["feishu"] = ("Step 2/5: 飞书私域小作文拉取", feishu_cmd, 120)
 
     if skip_xueqiu:
-        print(f"\n[SKIP] Step 2b/7: 雪球大V动态抓取 (--skip-xueqiu)")
+        print(f"\n[SKIP] Step 2b/5: 雪球大V动态抓取 (--skip-xueqiu)")
         results["xueqiu"] = {"success": True, "duration": 0, "message": "Skipped"}
     else:
         xueqiu_date = f"{date[:4]}-{date[4:6]}-{date[6:8]}"  # YYYYMMDD → YYYY-MM-DD
         xueqiu_script = str(PROJECT_ROOT / "src" / "crawlers" / "xueqiu_adapter.py")
         xueqiu_cmd = [sys.executable, "-u", xueqiu_script, xueqiu_date]
-        parallel_tasks["xueqiu"] = ("Step 2b/7: 雪球大V动态抓取", xueqiu_cmd, 300)
+        parallel_tasks["xueqiu"] = ("Step 2b/5: 雪球大V动态抓取", xueqiu_cmd, 300)
 
     if parallel_tasks:
         print(f"\n[PIPELINE] 并行执行: {', '.join(parallel_tasks.keys())}")
@@ -875,96 +850,68 @@ def run_pipeline(
 
     # ── Step 2c: 雪球大V AI 摘要（依赖 Step 2b，不依赖 scan）──────────────────
     if skip_xueqiu or not results.get("xueqiu", {}).get("success"):
-        print(f"\n[SKIP] Step 2c/7: 雪球大V AI 摘要（抓取未执行或失败）")
+        print(f"\n[SKIP] Step 2c/5: 雪球大V AI 摘要（抓取未执行或失败）")
         results["xueqiu_summary"] = {"success": True, "duration": 0, "message": "Skipped"}
     else:
         xueqiu_date = f"{date[:4]}-{date[4:6]}-{date[6:8]}"  # YYYYMMDD → YYYY-MM-DD
         summary_script = str(PROJECT_ROOT / "src" / "ai" / "xueqiu_summarizer.py")
         summary_cmd = [sys.executable, "-u", summary_script, xueqiu_date]
-        results["xueqiu_summary"] = _run_step("Step 2c/7: 雪球大V AI 摘要", summary_cmd, timeout=300)
+        results["xueqiu_summary"] = _run_step("Step 2c/5: 雪球大V AI 摘要", summary_cmd, timeout=300)
 
     # ── scan 失败阻断检查：以下步骤依赖 scan 产出 ───────────────────────────
     if not scan_ok:
         _ABORT_MSG = "Aborted: scan failed"
-        for blocked_step in ["radar", "theme", "scoring", "visual", "tracker"]:
+        for blocked_step in ["radar", "theme", "sentiment", "concept"]:
             results[blocked_step] = {
                 "success": False, "duration": 0, "message": _ABORT_MSG
             }
-        print(f"\n[BLOCKED] Step 3/7: 大盘趋势 — scan 失败，阻断")
-        print(f"[BLOCKED] Step 4/7: 主线雷达 — scan 失败，阻断")
-        print(f"[BLOCKED] Step 5/7: 三维打分 — scan 失败，阻断")
-        print(f"[BLOCKED] Step 5b/7: 视觉评分 — scan 失败，阻断")
-        print(f"[BLOCKED] Step 5c/7: MA10 动量追踪 — scan 失败，阻断")
+        print(f"\n[BLOCKED] Step 3/5: 大盘趋势 — scan 失败，阻断")
+        print(f"[BLOCKED] Step 4/5: 主线雷达 — scan 失败，阻断")
+        print(f"[BLOCKED] Step 4b/5: 轻量情绪匹配 — scan 失败，阻断")
+        print(f"[BLOCKED] Step 4c/5: AI 概念聚类 — scan 失败，阻断")
         # sync 不阻断：雪球摘要等独立数据源仍需要同步到云端
-        print(f"[WARN] Step 6/7: Supabase 同步 — scan 失败但继续执行，独立数据源（雪球）仍可同步")
+        print(f"[WARN] Step 5/5: Supabase 同步 — scan 失败但继续执行，独立数据源（雪球）仍可同步")
     else:
         # ── Step 3: 大盘趋势 ──────────────────────────────────────────────────
         if skip_radar:
-            print(f"\n[SKIP] Step 3/7: 大盘趋势 (--skip-radar)")
+            print(f"\n[SKIP] Step 3/5: 大盘趋势 (--skip-radar)")
             results["radar"] = {"success": True, "duration": 0, "message": "Skipped"}
         else:
             radar_cmd = [sys.executable, "-u", "src/radar/market_radar.py", date]
-            results["radar"] = _run_step("Step 3/7: 大盘趋势", radar_cmd, timeout=300)
+            results["radar"] = _run_step("Step 3/5: 大盘趋势", radar_cmd, timeout=300)
 
         # ── Step 4: 主线雷达 ────────────────────────────────────────────────────
         if skip_theme:
-            print(f"\n[SKIP] Step 4/7: 主线雷达 (--skip-theme)")
+            print(f"\n[SKIP] Step 4/5: 主线雷达 (--skip-theme)")
             results["theme"] = {"success": True, "duration": 0, "message": "Skipped"}
         else:
             theme_cmd = [sys.executable, "-u", "src/radar/theme_radar.py", date]
-            results["theme"] = _run_step("Step 4/7: 主线雷达 TOP100+AI聚类", theme_cmd, timeout=600)
+            results["theme"] = _run_step("Step 4/5: 主线雷达 TOP100+AI聚类", theme_cmd, timeout=600)
 
         # ── Step 4b: V3.13 轻量情绪匹配 ─────────────────────────────────────────
         sentiment_cmd = [sys.executable, "-u", "scripts/sentiment_only.py", date]
-        results["sentiment"] = _run_step("Step 4b/7: 轻量情绪匹配", sentiment_cmd, timeout=600)
+        results["sentiment"] = _run_step("Step 4b/5: 轻量情绪匹配", sentiment_cmd, timeout=600)
 
         # ── Step 4c: V3.13 AI 概念聚类 ──────────────────────────────────────────
         concept_cmd = [sys.executable, "-u", "scripts/concept_only.py", date]
-        results["concept"] = _run_step("Step 4c/7: AI 概念聚类", concept_cmd, timeout=600)
+        results["concept"] = _run_step("Step 4c/5: AI 概念聚类", concept_cmd, timeout=600)
 
-        # ── Step 5: V3.0 三维融合打分 ───────────────────────────────────────────
-        if skip_scoring:
-            print(f"\n[SKIP] Step 5/7: V3.0 打分引擎 (--skip-scoring / 默认跳过)")
-            results["scoring"] = {"success": True, "duration": 0, "message": "Skipped"}
-        else:
-            scoring_cmd = [sys.executable, "-u", "src/engine/scoring_engine.py", date]
-            # 如果跳过了飞书私域，情绪维度会自动降级为 0
-            results["scoring"] = _run_step("Step 5/7: V3.0 三维融合打分", scoring_cmd, timeout=1800)
-
-        # ── Step 5b: AI 视觉图形评分 🆕 ──────────────────────────────────────────
-        if skip_visual:
-            print(f"\n[SKIP] Step 5b/7: AI 视觉评分 (--skip-visual)")
-            results["visual"] = {"success": True, "duration": 0, "message": "Skipped"}
-        else:
-            visual_cmd = [sys.executable, "-u", "scripts/visual_scorer.py", date, f"--model={visual_model}"]
-            if not visual_fallback:
-                visual_cmd.append("--no-fallback")
-            results["visual"] = _run_step("Step 5b/7: AI 视觉图形评分", visual_cmd, timeout=1800)
-
-        # ── Step 5c: T+10 MA10 动量守恒追踪 🆕 ───────────────────────────────────
-        if skip_tracker:
-            print(f"\n[SKIP] Step 5c/7: MA10 动量追踪 (--skip-tracker)")
-            results["tracker"] = {"success": True, "duration": 0, "message": "Skipped"}
-        else:
-            tracker_cmd = [sys.executable, "-u", "scripts/tracker_engine.py", date]
-            results["tracker"] = _run_step("Step 5c/7: T+10 MA10 动量守恒追踪", tracker_cmd, timeout=600)
-
-    # ── Step 6: Supabase 同步 ──────────────────────────────────────────────
+    # ── Step 5: Supabase 同步 ──────────────────────────────────────────────
     # 注意：sync 放在 scan 阻断检查之后，确保雪球等独立数据源在 scan 失败时仍可同步
     if skip_sync:
-        print(f"\n[SKIP] Step 6/7: Supabase 同步 (--skip-sync)")
+        print(f"\n[SKIP] Step 5/5: Supabase 同步 (--skip-sync)")
         results["sync"] = {"success": True, "duration": 0, "message": "Skipped"}
     else:
         sync_cmd = [sys.executable, "-u", "scripts/sync_to_supabase.py", date]
-        results["sync"] = _run_step("Step 6/7: Supabase 数据同步", sync_cmd, timeout=600)
-        # tracker_engine 会更新历史信号日的 tracker 字段，必须全量同步 signals 表兜底
+        results["sync"] = _run_step("Step 5/5: Supabase 数据同步", sync_cmd, timeout=600)
+        # sentiment_only / concept_only 会更新历史信号日的 scoring_json 等字段，必须全量同步 signals 表兜底
         if results["sync"]["success"]:
             signals_sync_cmd = [sys.executable, "-u", "scripts/sync_to_supabase.py", "--table", "signals"]
-            results["sync_signals"] = _run_step("Step 6b/7: Supabase signals 全量同步", signals_sync_cmd, timeout=300)
+            results["sync_signals"] = _run_step("Step 5b/5: Supabase signals 全量同步", signals_sync_cmd, timeout=300)
 
-    # ── Step 7: 对话代理服务（默认跳过，ECS 已接管；--start-chat 启用本地服务）──
+    # ── Step 6: 对话代理服务（默认跳过，ECS 已接管；--start-chat 启用本地服务）──
     if skip_chat:
-        print(f"\n[SKIP] Step 7/7: 对话代理服务 (ECS 已接管，跳过本地启动)")
+        print(f"\n[SKIP] Step 6/5: 对话代理服务 (ECS 已接管，跳过本地启动)")
         results["chat"] = {"success": True, "duration": 0, "message": "Skipped (ECS running)"}
     else:
         results["chat"] = _start_chat_service()
@@ -1028,11 +975,6 @@ if __name__ == "__main__":
     skip_xueqiu = "--skip-xueqiu" in args
     skip_radar = "--skip-radar" in args
     skip_theme = "--skip-theme" in args
-    run_scoring = "--run-scoring" in args
-    run_visual = "--run-visual" in args
-    skip_scoring = not run_scoring
-    skip_visual = not run_visual
-    skip_tracker = "--skip-tracker" in args
     skip_sync = "--skip-sync" in args
     skip_chat = "--start-chat" not in args  # 默认跳过，ECS 已接管；显式 --start-chat 才启动本地服务
     # 兼容旧参数 --skip-chat（效果同默认）
@@ -1041,8 +983,6 @@ if __name__ == "__main__":
     skip_preflight = "--skip-preflight" in args
     skip_backfill = "--skip-backfill" in args
     backfill_days = None
-    visual_model = "auto"
-    visual_fallback = "--no-visual-fallback" not in args
     scan_limit = 0
     since_hours = None
 
@@ -1066,9 +1006,6 @@ if __name__ == "__main__":
             except ValueError:
                 print(f"[ERROR] --backfill-days 需要整数参数，收到: {args[i]}")
                 sys.exit(1)
-        elif arg == "--visual-model" and i + 1 < len(args):
-            i += 1
-            visual_model = args[i]
         elif arg in ("--help", "-h"):
             print(__doc__)
             sys.exit(0)
@@ -1082,16 +1019,11 @@ if __name__ == "__main__":
         skip_xueqiu=skip_xueqiu,
         skip_radar=skip_radar,
         skip_theme=skip_theme,
-        skip_scoring=skip_scoring,
-        skip_visual=skip_visual,
-        skip_tracker=skip_tracker,
         skip_sync=skip_sync,
         skip_chat=skip_chat,
         skip_preflight=skip_preflight,
         skip_backfill=skip_backfill,
         backfill_days=backfill_days,
-        visual_model=visual_model,
-        visual_fallback=visual_fallback,
         scan_limit=scan_limit,
         since_hours=since_hours,
     )
