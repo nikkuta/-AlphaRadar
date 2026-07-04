@@ -61,7 +61,12 @@ def run_signal_pool_summary(date: str = None, lookback_days: int = 5, dry_run: b
         print(f"[SIGNAL_POOL_SUMMARY] 概念簇 ({len(clusters)}):")
         for c in clusters:
             merged = ", ".join(c.get("merged_concepts", []))
-            print(f"  - {c.get('name', '')}: {merged}")
+            stocks = ", ".join(c.get("stocks", []))
+            print(f"  - {c.get('name', '')}")
+            if merged:
+                print(f"    合并概念: {merged}")
+            if stocks:
+                print(f"    代表股: {stocks}")
             print(f"    {c.get('trend', '')}")
 
     if dry_run:

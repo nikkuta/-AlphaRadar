@@ -1,7 +1,8 @@
 """
-AlphaRadar V3.13 — 信号池 AI 总结生成器（单阶段版）
-======================================================
-基于最近 N 个交易日入选信号池的股票名单（名称 + 行业 + 涨幅），
+AlphaRadar V3.13 — 信号池 AI 总结生成器（主线雷达输入风格版）
+=================================================================
+基于最近 N 个交易日入选信号池的股票名单，
+输入格式与主线雷达统一（名称/代码/涨幅/成交额/K线标签），
 由 LLM 一次性完成板块识别、聚类和趋势总结。
 
 不再依赖 concept_only.py 的个股 AI 概念标签，
@@ -84,6 +85,36 @@ def _call_deepseek_json(messages: list, model: str = _DEFAULT_MODEL, max_tokens:
     return None
 
 
+def _compute_kline_mood(row: dict) -> str:
+    """K线情绪底色判定（与主线雷达 theme_radar.py 保持一致）。"""
+    open_p = float(row.get("open", 0))
+    close = float(row.get("close", 0))
+    high = float(row.get("high", 0))
+    low = float(row.get("low", 0))
+    pct_chg = float(row.get("pct_chg", 0))
+
+    amplitude = high - low
+    if amplitude <= 0:
+        return "一字板"
+
+    body_ratio = abs(close - open_p) / amplitude
+
+    if body_ratio > 0.6 and pct_chg > 3:
+        return "坚实大阳"
+    elif pct_chg < -3:
+        return "实体大阴"
+    elif body_ratio < 0.3 and (high - max(close, open_p)) > amplitude * 0.5:
+        return "长上影诱多"
+    elif body_ratio < 0.3:
+        return "十字星"
+    elif pct_chg > 5:
+        return "大阳突破"
+    elif pct_chg < -5:
+        return "大阴破位"
+    else:
+        return "中性"
+
+
 def _get_lookback_dates(end_date: str, lookback_days: int) -> List[str]:
     """从 signals 表中取 end_date 前 lookback_days 个有数据的交易日。"""
     conn = get_connection()
@@ -99,9 +130,9 @@ def _get_lookback_dates(end_date: str, lookback_days: int) -> List[str]:
 
 
 def _load_signals_raw(dates: List[str]) -> Dict[str, List[Dict[str, Any]]]:
-    """加载指定日期的信号基础字段。
+    """加载指定日期的信号基础字段，并计算 K线标签。
 
-    返回: {date: [{ts_code, name, industry, pct_chg, amount}, ...]}
+    返回: {date: [{rank, ts_code, name, pct_chg, amount, mood}, ...]}
     """
     import sqlite3
     conn = get_connection()
@@ -109,19 +140,26 @@ def _load_signals_raw(dates: List[str]) -> Dict[str, List[Dict[str, Any]]]:
     try:
         placeholders = ",".join("?" * len(dates))
         rows = conn.execute(
-            f"SELECT date, ts_code, name, industry, pct_chg, amount FROM signals "
+            f"SELECT date, ts_code, name, open, high, low, close, pct_chg, amount FROM signals "
             f"WHERE date IN ({placeholders}) ORDER BY date, amount DESC",
             dates,
         ).fetchall()
 
         result: Dict[str, List[Dict[str, Any]]] = {d: [] for d in dates}
         for r in rows:
+            row_dict = {
+                "open": r["open"],
+                "high": r["high"],
+                "low": r["low"],
+                "close": r["close"],
+                "pct_chg": r["pct_chg"],
+            }
             result[r["date"]].append({
                 "ts_code": r["ts_code"],
                 "name": r["name"] or "",
-                "industry": r["industry"] or "—",
                 "pct_chg": r["pct_chg"] if r["pct_chg"] is not None else 0.0,
                 "amount": r["amount"] if r["amount"] is not None else 0.0,
+                "mood": _compute_kline_mood(row_dict),
             })
         return result
     finally:
@@ -129,55 +167,60 @@ def _load_signals_raw(dates: List[str]) -> Dict[str, List[Dict[str, Any]]]:
 
 
 def _format_daily_signals(signal_map: Dict[str, List[Dict[str, Any]]]) -> str:
-    """把每日信号格式化为 LLM 可读的文本。"""
+    """把每日信号格式化为与主线雷达统一的文本。"""
     lines = []
     for date in sorted(signal_map.keys()):
         stocks = signal_map[date]
-        lines.append(f"【{date} 信号池】共 {len(stocks)} 只股票")
-        for s in stocks:
-            pct = s["pct_chg"]
-            pct_str = f"{pct:+.2f}%" if pct is not None else "—"
-            lines.append(f"- {s['name']} | 行业: {s['industry']} | 涨幅: {pct_str}")
+        lines.append(f"===== {date} 信号池（共 {len(stocks)} 只）=====")
+        for i, s in enumerate(stocks, 1):
+            amount_yi = s["amount"] / 1e8  # 转为亿
+            pct_str = f"{s['pct_chg']:+.1f}%"
+            lines.append(
+                f"#{i} {s['name']}({s['ts_code']}) "
+                f"涨幅{pct_str} 成交额{amount_yi:.1f}亿 [{s['mood']}]"
+            )
         lines.append("")
     return "\n".join(lines)
 
 
-def _format_prompt(signal_map: Dict[str, List[Dict[str, Any]]], dates: List[str]) -> tuple:
-    """构造 system + user prompt。"""
-    if not dates:
-        return None, None
+def _build_prompt(signal_map: Dict[str, List[Dict[str, Any]]]) -> str:
+    """构建与主线雷达输入风格统一的单条 Prompt。"""
+    data_text = _format_daily_signals(signal_map)
 
-    user_content = _format_daily_signals(signal_map)
+    return f"""你是 A 股顶级量化私募的盘后分析大脑。请基于游资视角的当前产业逻辑（无视死板申万分类），对以下近几日入选信号池的股票进行语义聚类和趋势总结。
 
-    system_content = """You are an A-share market analyst. You will be given the list of momentum-screened stocks for the last several trading days, including stock name, industry, and daily gain.
+{data_text}
 
-Your task:
-1. Internally group the stocks into high-level sector/theme clusters (e.g., 半导体, 汽车产业链, 创新药/医药, 券商, 机器人, 国企改革).
-2. Identify:
-   - Newly emerging sectors in the latest day
-   - Persistently active sectors and their trend
-   - Cooling/fading sectors
-3. Output a human-readable Chinese summary for traders.
+## 分析要求
 
-Output strictly as JSON with this structure:
-{
+1. **数据来源限制**：你只能使用我提供的信号池股票，严禁引入列表外的股票。
+2. **聚类逻辑**：基于股票名称、行业属性和 K 线强度，将股票归入具体产业主题。例如：
+   - 半导体设备、半导体材料、光刻胶、硅片 → 合并为 **半导体**
+   - 新能源汽车、汽车电子、充电桩、锂电池 → 合并为 **汽车产业链**
+   - 创新药、生物医药、ADC、双抗 → 合并为 **创新药/医药**
+3. **趋势判断**：对每个主题判断：
+   - **新出现**：最后 1-2 天才首次出现
+   - **持续活跃**：连续多天出现且保持强度
+   - **降温/消退**：前几天有、最近减少或消失
+4. **命名规范**：使用游资式精准命名，如"北美 AI 光模块"、"华为智选车产业链"、"固态电池新技术"，避免"通信设备"等宽泛词汇。
+
+## 输出格式
+
+必须输出标准 JSON：
+
+{{
   "clusters": [
-    {
+    {{
       "name": "半导体",
-      "stocks": ["康强电子", "立昂微"],
-      "trend": "持续活跃，但信号强度减弱"
-    }
+      "merged_concepts": ["半导体设备", "半导体材料", "光刻胶", "硅片"],
+      "stocks": ["康强电子", "立昂微", "澜起科技"],
+      "trend": "持续活跃，但信号强度有所减弱"
+    }}
   ],
-  "summary": "本周新出现板块为机器人、券商... 选股启示：..."
-}
+  "summary": "本周新出现板块为机器人、券商、国企改革、工业母机、智能电网、风电等，其中机器人信号最强。持续活跃板块以半导体和汽车产业链为主，但半导体内部信号有所降温。降温板块包括 5G、CPO、光刻机、军工、算力等，需警惕退潮风险。选股启示：关注机器人产业链的扩散机会，同时留意半导体板块内部分化后的低吸机会。"
+}}
 
-Rules:
-- Only analyze stocks provided in the input. Do not invent stocks or sectors with zero signals.
-- Merge similar concepts aggressively (e.g., 半导体设备/材料/封测 all belong to 半导体).
-- Summary must be 3-6 sentences and include: new sectors, persistent sectors, cooling sectors, and stock-picking implication.
-- Output strictly valid JSON."""
-
-    return {"role": "system", "content": system_content}, {"role": "user", "content": user_content}
+summary 必须包含：新出现板块、持续活跃板块、降温板块、选股启示。只基于输入数据，不虚构未出现的板块。"""
 
 
 def summarize_signal_pool(trade_date: str, lookback_days: int = 5) -> Optional[Dict[str, Any]]:
@@ -199,12 +242,14 @@ def summarize_signal_pool(trade_date: str, lookback_days: int = 5) -> Optional[D
         print(f"[WARN] {trade_date} 无信号数据，跳过总结")
         return None
 
-    system_msg, user_msg = _format_prompt(signal_map, dates)
-    if not system_msg:
-        return None
+    prompt = _build_prompt(signal_map)
 
-    print("[SIGNAL_POOL_SUM] 调用 DeepSeek 分析信号池并生成总结...")
-    result = _call_deepseek_json([system_msg, user_msg], model=_DEFAULT_MODEL)
+    print("[SIGNAL_POOL_SUM] 调用 DeepSeek 按主线雷达风格分析信号池...")
+    result = _call_deepseek_json(
+        [{"role": "user", "content": prompt}],
+        model=_DEFAULT_MODEL,
+        max_tokens=1500,
+    )
     if not result:
         print("[ERROR] DeepSeek 调用失败，无法生成总结")
         return None
