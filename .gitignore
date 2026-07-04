@@ -48,3 +48,6 @@ scripts/xueqiu_*_site.html
 docs/punisher-falcon-power-girl.md
 docs/valkyrie-robin-cyborg.md
 docs/winter-soldier-punisher-donna-troy.md
+
+# Cache logs
+cache/*.log
