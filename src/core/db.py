@@ -77,7 +77,6 @@ CREATE TABLE IF NOT EXISTS signals (
     strategy                TEXT,
     pattern_stage           TEXT,
     confidence_score        REAL DEFAULT 0,
-    ai_reason               TEXT DEFAULT '',
     private_sentiment       TEXT DEFAULT '',
     master_confidence       REAL DEFAULT 0,
     is_hidden               INTEGER DEFAULT 0,
@@ -96,15 +95,8 @@ CREATE TABLE IF NOT EXISTS signals (
     trade_plan              TEXT DEFAULT '{}',
     matched_essays          TEXT DEFAULT '[]',
     technical_commentary    TEXT DEFAULT '',
-    -- V3.0 三维打分
+    -- V3.13 情绪/概念 JSON 缓存（复用原 scoring_json 字段）
     scoring_json            TEXT DEFAULT '{}',
-    total_score             REAL DEFAULT 0,
-    -- V3.11 T+10 MA10 动量追踪
-    tracker_status          TEXT DEFAULT NULL,
-    tracker_days            INTEGER DEFAULT 0,
-    tracker_alert           TEXT DEFAULT NULL,
-    tracker_warning         TEXT DEFAULT NULL,
-    tracker_eval_date       TEXT DEFAULT NULL,
     PRIMARY KEY (date, ts_code)
 );
 """
@@ -201,20 +193,6 @@ CREATE TABLE IF NOT EXISTS rs_daily (
     date        TEXT NOT NULL,
     ts_code     TEXT NOT NULL,
     rs          REAL,
-    PRIMARY KEY (date, ts_code)
-);
-"""
-
-# V3.12 T+10 MA10 动量追踪 — 每日买点快照表，避免 signals.tracker_alert 被覆盖后历史丢失
-_SQL_TRACKER_ALERT_LOG = """
-CREATE TABLE IF NOT EXISTS tracker_alert_log (
-    date        TEXT NOT NULL,
-    ts_code     TEXT NOT NULL,
-    alert       TEXT NOT NULL,
-    signal_date TEXT NOT NULL,
-    name        TEXT NOT NULL,
-    tracker_days INTEGER DEFAULT 0,
-    pct_chg     REAL,
     PRIMARY KEY (date, ts_code)
 );
 """
@@ -335,7 +313,6 @@ def init_db():
             + _SQL_AI_RADAR_REPORTS
             + _SQL_DAILY_INDICATORS
             + _SQL_RS_DAILY
-            + _SQL_TRACKER_ALERT_LOG
             + _SQL_XUEQIU_POSTS
             + _SQL_XUEQIU_SUMMARIES
             + _SQL_STOCK_CONCEPT_TAGS
@@ -369,20 +346,11 @@ def init_db():
             ("closing_range_pct", "0"),
             ("trade_plan", "'{}'"),
             ("technical_commentary", "''"),
-            # V3.0 三维打分字段
+            # V3.13 情绪/概念 JSON 缓存
             ("scoring_json", "'{}'"),
-            ("total_score", "0"),
             ("matched_essays", "'[]'"),
             # V3.0 rs_strength 替换旧 rs_rating
             ("rs_strength", "0"),
-            # V3.8+ AI 视觉图形评分
-            ("visual_score", "'{}'"),
-            # V3.11 T+10 MA10 动量追踪
-            ("tracker_status", "NULL"),
-            ("tracker_days", "0"),
-            ("tracker_alert", "NULL"),
-            ("tracker_warning", "NULL"),
-            ("tracker_eval_date", "NULL"),
         ]:
             if col not in cols_signals:
                 conn.execute(f"ALTER TABLE signals ADD COLUMN {col} DEFAULT {default}")
@@ -437,9 +405,8 @@ def upsert_signals(conn: sqlite3.Connection, rows: list):
         row.setdefault("vol_dry_up_days", 0)
         row.setdefault("trade_plan", "{}")
         row.setdefault("technical_commentary", "")
-        # V3.0
+        # V3.13 情绪/概念 JSON 缓存
         row.setdefault("scoring_json", "{}")
-        row.setdefault("total_score", 0)
 
     conn.executemany(
         """
@@ -452,13 +419,13 @@ def upsert_signals(conn: sqlite3.Connection, rows: list):
             body, upper_shadow, lower_shadow, amplitude,
             is_doji, is_yang_doji, is_big_yang, is_limit_up,
             volatility_contraction,
-            strategy, pattern_stage, confidence_score, ai_reason,
+            strategy, pattern_stage, confidence_score,
             private_sentiment, master_confidence, is_hidden,
             compression_ratio, wyckoff_ratio, is_higher_lows, vol_dry_up_days,
             base_high_resistance, base_max_depth_pct, pivot_low,
             atr_5, atr_20, atr_60, closing_range_pct,
             trade_plan, technical_commentary,
-            scoring_json, total_score
+            scoring_json
         ) VALUES (
             :date, :ts_code, :name, :industry,
             :open, :high, :low, :close, :vol, :amount, :pct_chg,
@@ -468,13 +435,13 @@ def upsert_signals(conn: sqlite3.Connection, rows: list):
             :body, :upper_shadow, :lower_shadow, :amplitude,
             :is_doji, :is_yang_doji, :is_big_yang, :is_limit_up,
             :volatility_contraction,
-            :strategy, :pattern_stage, :confidence_score, :ai_reason,
+            :strategy, :pattern_stage, :confidence_score,
             :private_sentiment, :master_confidence, :is_hidden,
             :compression_ratio, :wyckoff_ratio, :is_higher_lows, :vol_dry_up_days,
             :base_high_resistance, :base_max_depth_pct, :pivot_low,
             :atr_5, :atr_20, :atr_60, :closing_range_pct,
             :trade_plan, :technical_commentary,
-            :scoring_json, :total_score
+            :scoring_json
         )
         ON CONFLICT(date, ts_code) DO UPDATE SET
             name=excluded.name, industry=excluded.industry,
@@ -492,7 +459,7 @@ def upsert_signals(conn: sqlite3.Connection, rows: list):
             is_big_yang=excluded.is_big_yang, is_limit_up=excluded.is_limit_up,
             volatility_contraction=excluded.volatility_contraction,
             strategy=excluded.strategy, pattern_stage=excluded.pattern_stage,
-            confidence_score=excluded.confidence_score, ai_reason=excluded.ai_reason,
+            confidence_score=excluded.confidence_score,
             private_sentiment=excluded.private_sentiment,
             master_confidence=excluded.master_confidence,
             is_hidden=excluded.is_hidden,
@@ -507,8 +474,7 @@ def upsert_signals(conn: sqlite3.Connection, rows: list):
             closing_range_pct=excluded.closing_range_pct,
             trade_plan=excluded.trade_plan,
             technical_commentary=excluded.technical_commentary,
-            scoring_json=excluded.scoring_json,
-            total_score=excluded.total_score
+            scoring_json=excluded.scoring_json
         """,
         rows,
     )

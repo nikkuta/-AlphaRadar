@@ -47,7 +47,6 @@ CREATE TABLE IF NOT EXISTS signals (
     strategy                TEXT,
     pattern_stage           TEXT,
     confidence_score        REAL DEFAULT 0,
-    ai_reason               TEXT DEFAULT '',
     -- V2.0 Master Agent 预留字段
     private_sentiment       TEXT DEFAULT '',
     master_confidence       REAL DEFAULT 0,
@@ -66,15 +65,8 @@ CREATE TABLE IF NOT EXISTS signals (
     closing_range_pct       REAL DEFAULT 0,
     trade_plan              TEXT DEFAULT '{}',
     technical_commentary    TEXT DEFAULT '',
-    -- V3.0 三维打分
+    -- V3.13 情绪/概念 JSON 缓存（复用原 scoring_json 字段）
     scoring_json            TEXT DEFAULT '{}',
-    total_score             REAL DEFAULT 0,
-    -- V3.11 T+10 MA10 动量追踪
-    tracker_status          TEXT DEFAULT NULL,
-    tracker_days            INTEGER DEFAULT 0,
-    tracker_alert           TEXT DEFAULT NULL,
-    tracker_warning         TEXT DEFAULT NULL,
-    tracker_eval_date       TEXT DEFAULT NULL,
     PRIMARY KEY (date, ts_code)
 );
 
@@ -151,20 +143,12 @@ ALTER TABLE signals ADD COLUMN IF NOT EXISTS trade_plan           TEXT DEFAULT '
 ALTER TABLE signals ADD COLUMN IF NOT EXISTS technical_commentary TEXT DEFAULT '';
 ALTER TABLE signals ADD COLUMN IF NOT EXISTS matched_essays      TEXT DEFAULT NULL;
 
--- ── 迁移: 为已存在的 signals 表添加 V3.0 列 ───────
+-- ── 迁移: 为已存在的 signals 表添加 V3.13 情绪/概念 JSON 列 ───────
 ALTER TABLE signals ADD COLUMN IF NOT EXISTS scoring_json         TEXT DEFAULT '{}';
-ALTER TABLE signals ADD COLUMN IF NOT EXISTS total_score          REAL DEFAULT 0;
 
 -- ── 迁移: signals 表扩展列（交易计划拆解 + 额外指标）───
 ALTER TABLE signals ADD COLUMN IF NOT EXISTS financial_alert      TEXT DEFAULT '';
-ALTER TABLE signals ADD COLUMN IF NOT EXISTS visual_score         TEXT DEFAULT NULL;
 
--- ── 迁移: signals 表添加 V3.11 T+10 MA10 动量追踪字段 ──
-ALTER TABLE signals ADD COLUMN IF NOT EXISTS tracker_status       TEXT DEFAULT NULL;
-ALTER TABLE signals ADD COLUMN IF NOT EXISTS tracker_days         INTEGER DEFAULT 0;
-ALTER TABLE signals ADD COLUMN IF NOT EXISTS tracker_alert        TEXT DEFAULT NULL;
-ALTER TABLE signals ADD COLUMN IF NOT EXISTS tracker_warning      TEXT DEFAULT NULL;
-ALTER TABLE signals ADD COLUMN IF NOT EXISTS tracker_eval_date    TEXT DEFAULT NULL;
 ALTER TABLE signals ADD COLUMN IF NOT EXISTS vol_ma10             REAL;
 ALTER TABLE signals ADD COLUMN IF NOT EXISTS vol_ma20             REAL;
 ALTER TABLE signals ADD COLUMN IF NOT EXISTS rs_rating            REAL;
@@ -291,23 +275,7 @@ DROP POLICY IF EXISTS "Public read rs_daily" ON rs_daily;
 CREATE POLICY "Public read rs_daily" ON rs_daily
     FOR SELECT USING (true);
 
--- ── 9. tracker_alert_log T+10 每日买点快照 ───────────────────
-CREATE TABLE IF NOT EXISTS tracker_alert_log (
-    date        TEXT NOT NULL,
-    ts_code     TEXT NOT NULL,
-    alert       TEXT NOT NULL,
-    signal_date TEXT NOT NULL,
-    name        TEXT NOT NULL,
-    tracker_days INTEGER DEFAULT 0,
-    pct_chg     REAL,
-    PRIMARY KEY (date, ts_code)
-);
-ALTER TABLE tracker_alert_log ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Public read tracker_alert_log" ON tracker_alert_log;
-CREATE POLICY "Public read tracker_alert_log" ON tracker_alert_log
-    FOR SELECT USING (true);
-
--- ── 10. xueqiu_summaries 雪球大V AI 摘要 ─────────────────────
+-- ── 9. xueqiu_summaries 雪球大V AI 摘要 ─────────────────────
 CREATE TABLE IF NOT EXISTS xueqiu_summaries (
     date             TEXT NOT NULL,
     user_id          TEXT NOT NULL,

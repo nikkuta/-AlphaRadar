@@ -39,13 +39,16 @@ from config.settings import SUPABASE_URL, SUPABASE_KEY
 # 覆盖式（先删后插）：业务核心表，确保 SQLite ↔ Supabase 精确一致
 OVERWRITE_TABLES = ["signals", "market_breadth", "index_summary",
                     "market_macro_daily", "top_100_history", "ai_radar_reports",
-                    "tracker_alert_log", "xueqiu_summaries", "xueqiu_posts"]
+                    "xueqiu_summaries", "xueqiu_posts"]
 # Upsert 式（保留原行为）：大表（65万+行），删后重插太慢，会导致查询窗口期数据缺失
 UPSERT_TABLES = ["daily_indicators", "rs_daily"]
 TABLES = OVERWRITE_TABLES + UPSERT_TABLES
 
 # 批量写入大小（Supabase 单次请求上限约 1000 行）
 BATCH_SIZE = 500
+
+# 主线雷达价格一致性校验阈值（%）
+AI_RADAR_PRICE_TOLERANCE = 0.1
 
 # 重试配置（用于 PGRST002 等 schema cache / 瞬断错误）
 MAX_RETRIES = 5
@@ -279,6 +282,89 @@ def sync_table(client, table_name: str, df: pd.DataFrame, mode: str = "upsert") 
 
 
 
+def validate_ai_radar_reports(conn: sqlite3.Connection, date: str = None) -> bool:
+    """校验 ai_radar_reports.theme_clusters 中股票价格与 top_100_history 是否一致。
+
+    这是防止 theme_radar.py 读取错配快照后，把错误日期股价同步到云端的前置闸门。
+    不一致时返回 False 并打印具体股票和修复命令。
+    """
+    dates = []
+    if date:
+        dates = [date]
+    else:
+        rows = conn.execute(
+            "SELECT DISTINCT date FROM ai_radar_reports ORDER BY date"
+        ).fetchall()
+        dates = [r[0] for r in rows]
+
+    all_ok = True
+    for d in dates:
+        row = conn.execute(
+            "SELECT theme_clusters FROM ai_radar_reports WHERE date = ?", (d,)
+        ).fetchone()
+        if not row or not row[0]:
+            continue
+
+        try:
+            report = json.loads(row[0])
+        except Exception as e:
+            print(f"[VALIDATE] {d} theme_clusters JSON 解析失败: {e}")
+            all_ok = False
+            continue
+
+        clusters = report.get("clusters", [])
+        if not clusters:
+            continue
+
+        # 读取当天 top_100_history，建立价格映射（带后缀 + 不带后缀）
+        top_rows = conn.execute(
+            "SELECT ts_code, pct_chg FROM top_100_history WHERE date = ?", (d,)
+        ).fetchall()
+        price_map = {}
+        for ts_code, pct_chg in top_rows:
+            price_map[ts_code] = pct_chg
+            # 同时存一份去掉后缀的 key，方便匹配
+            if "." in ts_code:
+                price_map[ts_code.split(".")[0]] = pct_chg
+
+        mismatches = []
+        for c in clusters:
+            for s in c.get("stocks", []):
+                code = s.get("code", "")
+                name = s.get("name", "?")
+                cluster_pct = s.get("pct_chg")
+                if not code or cluster_pct is None:
+                    continue
+                expected = price_map.get(code)
+                if expected is None:
+                    # 该股票不在当天 TOP100（理论上 enrich_clusters 已剔除，但 JSON 可能残留）
+                    continue
+                if abs(float(cluster_pct) - float(expected)) > AI_RADAR_PRICE_TOLERANCE:
+                    mismatches.append({
+                        "name": name,
+                        "code": code,
+                        "cluster_pct": cluster_pct,
+                        "top100_pct": expected,
+                    })
+
+        if mismatches:
+            all_ok = False
+            print(f"[VALIDATE-FAILED] {d} ai_radar_reports 与 top_100_history 价格不一致:")
+            for m in mismatches[:10]:
+                print(f"  {m['name']}({m['code']}): cluster={m['cluster_pct']:+.2f}%, "
+                      f"top100={m['top100_pct']:+.2f}%")
+            if len(mismatches) > 10:
+                print(f"  ... 还有 {len(mismatches) - 10} 只")
+            print(f"  修复命令:")
+            print(f"    python scripts/scan_market.py {d}")
+            print(f"    python src/radar/theme_radar.py {d}")
+            print(f"    python scripts/sync_to_supabase.py {d} --table ai_radar_reports")
+
+    if all_ok:
+        print(f"[VALIDATE-OK] ai_radar_reports 价格一致性校验通过")
+    return all_ok
+
+
 def sync_all(date: str = None, table_filter: str = None):
     """同步全部或指定表到 Supabase。
 
@@ -287,6 +373,8 @@ def sync_all(date: str = None, table_filter: str = None):
       防止非交易日假数据污染前端。
     - 雪球大V表 (xueqiu_summaries/xueqiu_posts) 是独立信息源,
       周末/假期也会正常同步, 不受交易日限制。
+    - ai_radar_reports 额外增加价格一致性校验闸门,
+      防止 theme_radar 错配快照后污染云端。
     """
     # 检查数据库
     if not DB_PATH.exists():
@@ -296,7 +384,7 @@ def sync_all(date: str = None, table_filter: str = None):
 
     STOCK_TABLES = {
         "signals", "market_breadth", "index_summary", "market_macro_daily",
-        "top_100_history", "ai_radar_reports", "tracker_alert_log",
+        "top_100_history", "ai_radar_reports",
         "daily_indicators", "rs_daily",
     }
     XUEQIU_TABLES = {"xueqiu_summaries", "xueqiu_posts"}
@@ -373,6 +461,16 @@ def sync_all(date: str = None, table_filter: str = None):
         if df.empty:
             print(f"  无数据可同步\n")
             continue
+
+        # ── ai_radar_reports 价格一致性校验闸门 ──
+        if table_name == "ai_radar_reports":
+            vconn = get_connection()
+            try:
+                if not validate_ai_radar_reports(vconn, date):
+                    print(f"[SKIP] {table_name} — 价格一致性校验失败，跳过同步以防污染云端\n")
+                    continue
+            finally:
+                vconn.close()
 
         print(f"  读取 {len(df)} 行")
         mode = "overwrite" if table_name in OVERWRITE_TABLES else "upsert"

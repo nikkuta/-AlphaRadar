@@ -38,6 +38,20 @@ from config.settings import SUPABASE_URL, SUPABASE_KEY
 # 快照文件路径
 SNAPSHOT_FILE = Path(__file__).resolve().parent.parent.parent / "cache" / "snapshot_today.csv"
 
+
+def get_snapshot_file_for_date(trade_date: str, cache_dir: Path = None) -> Path:
+    """根据交易日获取对应的快照文件路径。
+
+    优先返回 cache/snapshot_YYYYMMDD.csv；不存在时回退到 snapshot_today.csv。
+    回退场景下，调用方必须在读取后校验 data_date 列与 trade_date 一致，
+    防止 snapshot_today.csv 被其他日期数据覆盖导致主线雷达日期错配。
+    """
+    cache_dir = cache_dir or Path(__file__).resolve().parent.parent.parent / "cache"
+    dated = cache_dir / f"snapshot_{trade_date}.csv"
+    if dated.exists():
+        return dated
+    return cache_dir / "snapshot_today.csv"
+
 # 默认交易日期
 if len(sys.argv) > 1 and len(sys.argv[1]) == 8 and sys.argv[1].isdigit():
     TRADE_DATE = sys.argv[1]
@@ -57,13 +71,19 @@ MAX_RETRIES = 2
 
 def get_top100_by_amount(snapshot_file: Path = None, trade_date: str = "") -> pd.DataFrame:
     """从全市场实时快照中取成交额 TOP 100。
-    
+
+    优先按 trade_date 读取 cache/snapshot_YYYYMMDD.csv；不存在则回退 snapshot_today.csv。
+    回退到 snapshot_today.csv 时，强制校验 data_date 列与 trade_date 一致，防止日期错配。
+
     标脏降权策略（防止 Tushare 数据延迟导致前端显示过期数据）:
       - data_date == trade_date: 正常参与
       - data_date == 前1日: [WARN] 标脏, 成交额 × 0.7 降权（惩罚性）, 不参与 TOP10
       - data_date ≤ 前2日: [BLOCK] 直接踢出
     """
-    fpath = snapshot_file or SNAPSHOT_FILE
+    fpath = snapshot_file
+    if fpath is None:
+        fpath = get_snapshot_file_for_date(trade_date) if trade_date else SNAPSHOT_FILE
+
     if not fpath.exists():
         print(f"[THEME] 错误: 快照文件不存在: {fpath}")
         print("  请先运行 scan_market.py 生成快照")
@@ -73,6 +93,15 @@ def get_top100_by_amount(snapshot_file: Path = None, trade_date: str = "") -> pd
     if df.empty:
         print("[THEME] 错误: 快照文件为空")
         return pd.DataFrame()
+
+    # ── 日期强校验（回退到 snapshot_today.csv 时必须通过）─────────────────
+    if trade_date and "data_date" in df.columns:
+        actual_date = str(df["data_date"].iloc[0]) if len(df) > 0 else ""
+        if fpath.name == "snapshot_today.csv" and actual_date and actual_date != trade_date:
+            print(f"[THEME] [FATAL] 快照日期不匹配: snapshot_today.csv 的 data_date={actual_date}, "
+                  f"但目标交易日={trade_date}")
+            print("  请先运行: python scripts/scan_market.py {trade_date}")
+            return pd.DataFrame()
 
     # ── 标脏降权 ──────────────────────────────────────────────────
     if trade_date and "data_date" in df.columns and "is_stale" in df.columns:
@@ -93,7 +122,7 @@ def get_top100_by_amount(snapshot_file: Path = None, trade_date: str = "") -> pd
                         pass
             except:
                 pass
-            
+
             if "_drop" in df.columns:
                 drop_n = df["_drop"].sum()
                 if drop_n > 0:
@@ -308,7 +337,7 @@ def _enrich_clusters(
 
     回退优先级:
       1. labeled TOP100 数据
-      2. snapshot_today.csv（非 stale 行）
+      2. snapshot_YYYYMMDD.csv（非 stale 行；不存在则回退 snapshot_today.csv 并校验日期）
       3. daily_indicators 表（最新两交易日计算涨幅）
 
     最终仍无价格的 stock 将被从集群中移除并打印警告。
@@ -324,10 +353,20 @@ def _enrich_clusters(
     top100_codes = set(price_map.keys())
 
     # 2) 快照回退表（AI 聚类可能包含不在 TOP100 的关联票）
-    fpath = snapshot_file or SNAPSHOT_FILE
+    fpath = snapshot_file
+    if fpath is None:
+        fpath = get_snapshot_file_for_date(trade_date) if trade_date else SNAPSHOT_FILE
     snap_map = {}
     if fpath.exists():
         _snap = pd.read_csv(fpath, dtype={"ts_code": str})
+        # 若回退到 snapshot_today.csv，强制校验日期，避免跨天数据错配
+        if trade_date and fpath.name == "snapshot_today.csv" and "data_date" in _snap.columns:
+            actual_date = str(_snap["data_date"].iloc[0]) if len(_snap) > 0 else ""
+            if actual_date and actual_date != trade_date:
+                print(f"[THEME] [FATAL] 集群富化快照日期不匹配: "
+                      f"snapshot_today.csv 的 data_date={actual_date}, 目标交易日={trade_date}")
+                print("  跳过快照回退，仅使用 labeled / daily_indicators 数据")
+                _snap = pd.DataFrame()
         if "is_stale" in _snap.columns:
             _stale_n = int(_snap["is_stale"].sum())
             if _stale_n > 0:
@@ -669,7 +708,10 @@ def run_theme_radar(trade_date: str = None, dry_run: bool = False):
                     c["cluster_type"] = "轮动/诱多噪音"
 
             # ── 用 labeled / 快照 / daily_indicators 三级回退补全价格，并剔除无数据股票 ──
-            cluster_list = _enrich_clusters(conn, TRADE_DATE, cluster_list, labeled, SNAPSHOT_FILE)
+            cluster_list = _enrich_clusters(
+                conn, TRADE_DATE, cluster_list, labeled,
+                get_snapshot_file_for_date(TRADE_DATE)
+            )
 
             # 按 cluster_type 分类展示
             mains = [c for c in cluster_list if c.get("cluster_type") == "今日绝对主线"]

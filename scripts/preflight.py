@@ -77,7 +77,7 @@ def check_l2_schema() -> tuple[bool, str]:
         cols = {row[1] for row in cursor.fetchall()}
         conn.close()
 
-        required = {"tracker_status", "tracker_days", "tracker_warning", "scoring_json"}
+        required = {"scoring_json"}
         missing = required - cols
         if missing:
             return False, f"L2 [FAIL] signals 表缺少字段: {', '.join(missing)} -> 请运行 init_db()"

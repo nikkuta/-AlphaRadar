@@ -49,6 +49,15 @@ START_DATE = LOCAL_DATA_START_DATE  # 拉取 K 线起始日期
 # 快照文件路径 (供 theme_radar 读取)
 SNAPSHOT_FILE = Path(__file__).resolve().parent.parent / "cache" / "snapshot_today.csv"
 
+
+def get_snapshot_file_for_date(date: str) -> Path:
+    """返回指定交易日的快照文件路径。
+
+    scan_market.py 会同时写入 snapshot_today.csv 与 snapshot_YYYYMMDD.csv。
+    theme_radar.py 优先按日期读取，避免手动补历史时snapshot_today.csv被覆盖导致日期错配。
+    """
+    return Path(__file__).resolve().parent.parent / "cache" / f"snapshot_{date}.csv"
+
 # pending 目录 (记录当日无 Tushare 数据的股票, 供次日回填)
 PENDING_DIR = Path(__file__).resolve().parent.parent / "cache" / "pending"
 
@@ -427,8 +436,11 @@ def main():
     # 放在 DB commit 之后确保 snapshot 和 DB 始终一致。
     if SCAN_LIMIT <= 0 and snap_df is not None:
         snap_df.to_csv(SNAPSHOT_FILE, index=False, encoding="utf-8-sig")
+        dated_snapshot_file = get_snapshot_file_for_date(END_DATE)
+        snap_df.to_csv(dated_snapshot_file, index=False, encoding="utf-8-sig")
         stale_in_top = snap_df["is_stale"].sum()
         print(f"[SNAP] TOP100 快照已保存: {SNAPSHOT_FILE} ({snap_df['amount'].iloc[-1]:.0f} 千元门槛)")
+        print(f"[SNAP] 日期化快照已保存: {dated_snapshot_file}")
         if stale_in_top > 0:
             print(f"[SNAP] [WARN] 其中 {stale_in_top} 只数据延迟（非今日），已标脏")
             for _, r in snap_df[snap_df["is_stale"]].iterrows():

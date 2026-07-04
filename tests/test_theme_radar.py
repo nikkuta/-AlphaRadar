@@ -16,6 +16,8 @@ import sqlite3
 import tempfile
 from pathlib import Path
 
+import pandas as pd  # noqa: E402
+
 # ── 路径注入 ──────────────────────────────────────────────────────────
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 _SRC_DIR = str(_PROJECT_ROOT / "src")
@@ -30,6 +32,8 @@ from radar.theme_radar import (  # noqa: E402
     _load_daily_indicators_price_map,
     _enrich_clusters,
     _build_clustering_prompt,
+    get_snapshot_file_for_date,
+    get_top100_by_amount,
 )
 
 
@@ -203,6 +207,94 @@ class TestClusteringPrompt(unittest.TestCase):
         prompt = _build_clustering_prompt(labeled)
         self.assertIn("TOP 100", prompt)
         self.assertIn("严禁引入列表外的股票", prompt)
+
+
+# ═══════════════════════════════════════════════════════════════════════
+#  日期化快照选择测试
+# ═══════════════════════════════════════════════════════════════════════
+
+
+class TestSnapshotFileForDate(unittest.TestCase):
+    """测试日期化快照文件选择逻辑。"""
+
+    def setUp(self):
+        self.tmp_dir = Path(tempfile.mkdtemp())
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.tmp_dir, ignore_errors=True)
+
+    def test_prefers_dated_file(self):
+        """存在 snapshot_YYYYMMDD.csv 时优先使用。"""
+        dated = self.tmp_dir / "snapshot_20260702.csv"
+        today = self.tmp_dir / "snapshot_today.csv"
+        dated.write_text("data")
+        today.write_text("data")
+        result = get_snapshot_file_for_date("20260702", self.tmp_dir)
+        self.assertEqual(result.name, "snapshot_20260702.csv")
+
+    def test_falls_back_to_today(self):
+        """日期化快照不存在时回退到 snapshot_today.csv。"""
+        today = self.tmp_dir / "snapshot_today.csv"
+        today.write_text("data")
+        result = get_snapshot_file_for_date("20260702", self.tmp_dir)
+        self.assertEqual(result.name, "snapshot_today.csv")
+
+    def test_returns_dated_even_if_today_missing(self):
+        """即使 snapshot_today.csv 不存在，只要有日期文件就返回日期文件。"""
+        dated = self.tmp_dir / "snapshot_20260702.csv"
+        dated.write_text("data")
+        result = get_snapshot_file_for_date("20260702", self.tmp_dir)
+        self.assertEqual(result.name, "snapshot_20260702.csv")
+
+
+class TestGetTop100ByAmountDateValidation(unittest.TestCase):
+    """测试 get_top100_by_amount 的日期校验与日期化快照读取。"""
+
+    def setUp(self):
+        self.tmp_dir = Path(tempfile.mkdtemp())
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.tmp_dir, ignore_errors=True)
+
+    def _write_snapshot(self, path: Path, data_date: str):
+        df = pd.DataFrame({
+            "ts_code": ["000001.SZ", "000002.SZ"],
+            "name": ["平安银行", "万科A"],
+            "open": [10.0, 20.0],
+            "high": [11.0, 21.0],
+            "low": [9.0, 19.0],
+            "close": [10.5, 20.5],
+            "amount": [1_000_000.0, 500_000.0],
+            "vol": [100_000.0, 50_000.0],
+            "pct_chg": [2.0, 1.0],
+            "data_date": [data_date, data_date],
+            "is_stale": [False, False],
+        })
+        df.to_csv(path, index=False, encoding="utf-8-sig")
+
+    def test_reads_dated_snapshot(self):
+        """优先读取日期匹配的快照文件。"""
+        dated = self.tmp_dir / "snapshot_20260702.csv"
+        self._write_snapshot(dated, "20260702")
+        result = get_top100_by_amount(dated, "20260702")
+        self.assertEqual(len(result), 2)
+        self.assertEqual(result.iloc[0]["ts_code"], "000001.SZ")
+
+    def test_rejects_mismatched_today_snapshot(self):
+        """回退到 snapshot_today.csv 时，data_date 与目标日期不匹配则返回空。"""
+        today = self.tmp_dir / "snapshot_today.csv"
+        self._write_snapshot(today, "20260703")
+        result = get_top100_by_amount(today, "20260702")
+        self.assertTrue(result.empty)
+
+    def test_accepts_matched_today_snapshot(self):
+        """回退到 snapshot_today.csv 时，data_date 与目标日期匹配则正常返回。"""
+        today = self.tmp_dir / "snapshot_today.csv"
+        self._write_snapshot(today, "20260702")
+        result = get_top100_by_amount(today, "20260702")
+        self.assertEqual(len(result), 2)
 
 
 if __name__ == "__main__":
