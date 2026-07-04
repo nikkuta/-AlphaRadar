@@ -358,6 +358,16 @@
         </div>
     </div>
 </section>
+<!-- 信号池板块雷达 -->
+<section id="layer-signal-theme" class="mb-4 sm:mb-5">
+    <div class="glass-card rounded-xl p-3 sm:p-4">
+        <div class="flex items-center justify-between mb-2">
+            <h3 class="text-xs sm:text-sm font-semibold text-slate-300">🧭 信号池板块雷达（近5日）</h3>
+        </div>
+        <p id="signalThemeSummary" class="text-sm text-slate-400 leading-relaxed whitespace-pre-wrap">加载中...</p>
+    </div>
+</section>
+
 <section id="layer-signals" class="space-y-3 sm:space-y-4">
     <div class="flex items-center justify-between flex-wrap gap-2">
         <div class="flex items-center gap-1">
@@ -944,7 +954,7 @@ async function fetchSupabaseData(date) {
         sbClient.from('index_summary').select('*').eq('date', date)
             .in('ts_code', ['000001.SH','399006.SZ','399001.SZ','000688.SH','000985.CSI','931643.CSI','399303.SZ']),
         sbClient.from('market_breadth').select('*').order('date', { ascending: true }).limit(60),
-        sbClient.from('ai_radar_reports').select('market_summary,theme_clusters').eq('date', date).single(),
+        sbClient.from('ai_radar_reports').select('market_summary,theme_clusters,signal_theme_summary').eq('date', date).single(),
         sbClient.from('signals').select('*').eq('date', date).eq('is_hidden', false).order('amount', { ascending: false }),
         sbClient.from('market_macro_daily').select('date,total_amount').order('date', { ascending: false }).limit(120),
         fetchTrackerAlertsWithPctChg(date),
@@ -1002,6 +1012,15 @@ async function fetchSupabaseData(date) {
         },
         market_summary: aiData?.market_summary || 'AI 总结暂未生成',
         theme_clusters: parseThemeClusters(aiData?.theme_clusters),
+        signal_theme_summary: (() => {
+            if (!aiData?.signal_theme_summary) return null;
+            try {
+                const parsed = typeof aiData.signal_theme_summary === 'string' ? JSON.parse(aiData.signal_theme_summary) : aiData.signal_theme_summary;
+                return parsed?.llm_summary || null;
+            } catch (e) {
+                return null;
+            }
+        })(),
         signals: signalsRows.map(s => ({
             ts_code: s.ts_code,
             name: s.name,
@@ -1067,6 +1086,7 @@ function renderAll(data) {
     renderAmountChart(data.amountHistory, currentDate);
     renderMarketSummary(data.market_summary);
     renderWarRoom(data.theme_clusters);
+    renderSignalThemeSummary(data.signal_theme_summary);
     renderTrackerAlerts(data.trackerAlerts, data.trackingCount);
     renderSignalPool(data.signals);
 }
@@ -1532,6 +1552,19 @@ function renderAmountChart(amountHistory, selectedDate) {
 // ── 1C. AI 市场总结 ─────────────────────────────────────
 function renderMarketSummary(text) {
     document.getElementById('marketSummary').textContent = text || 'AI 总结暂未生成';
+}
+
+// ── 信号池板块雷达 ─────────────────────────────────────
+function renderSignalThemeSummary(summary) {
+    const el = document.getElementById('signalThemeSummary');
+    if (!el) return;
+    if (!summary) {
+        el.textContent = '板块雷达暂未生成';
+        el.className = 'text-sm text-slate-500 leading-relaxed';
+        return;
+    }
+    el.textContent = summary;
+    el.className = 'text-sm text-slate-400 leading-relaxed whitespace-pre-wrap';
 }
 
 // ── 2. 中腰部战情室：主线雷达卡片流 ───────────────────

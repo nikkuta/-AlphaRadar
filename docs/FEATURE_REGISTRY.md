@@ -854,6 +854,7 @@ python scripts/scan_market.py 20260610
 4. `theme_radar.py` — 主线雷达 TOP100+AI聚类（V3.0 新接入管线）
 4b. `sentiment_only.py` — 🆕 V3.13 轻量情绪匹配 + 小作文摘要（默认启用）
 4c. `concept_only.py` — 🆕 V3.13 AI 个股概念聚类（默认启用）
+4d. `signal_theme_summary.py` — 🆕 V3.13 信号池板块雷达（默认启用）
 5. `scoring_engine.py` — V3.0 三维融合打分（默认跳过，`--run-scoring` 启用）
 5b. `visual_scorer.py` — AI 视觉图形评分（Qwen-VL + Kimi fallback，默认跳过，`--run-visual` 启用）
 5c. `tracker_engine.py` — 🆕 T+10 MA10 动量守恒追踪
@@ -987,6 +988,7 @@ INDEX_LIST = {
 | `scripts/pipeline.py` | 完整流水线（V3.13 默认跳过 scoring/visual） | ✅ |
 | `scripts/sentiment_only.py` | 轻量情绪匹配 + 小作文摘要 🆕 V3.13 | ✅ |
 | `scripts/concept_only.py` | AI 个股概念聚类 🆕 V3.13 | ✅ |
+| `scripts/signal_theme_summary.py` | 信号池板块雷达（AI 合并摘要）🆕 V3.13 | ✅ |
 | `scripts/visual_scorer.py` | AI 视觉图形评分（Qwen-VL）— 保留，默认不调用 | ⏸️ |
 | `scripts/tracker_engine.py` | T+10 MA10 动量守恒追踪器 🆕 V3.11 | ✅ |
 | `scripts/export.py` | CSV导出工具 | ✅ |

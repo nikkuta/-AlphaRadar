@@ -223,12 +223,13 @@ CREATE TABLE IF NOT EXISTS top_100_history (
 
 -- ── 6. ai_radar_reports AI 雷达报告 ────────────────────────────
 CREATE TABLE IF NOT EXISTS ai_radar_reports (
-    date                TEXT PRIMARY KEY,
-    market_summary      TEXT,
-    theme_clusters      TEXT,
-    traffic_light       TEXT,
-    style_analysis      TEXT,
-    generated_at        TEXT
+    date                    TEXT PRIMARY KEY,
+    market_summary          TEXT,
+    theme_clusters          TEXT,
+    signal_theme_summary    TEXT,
+    traffic_light           TEXT,
+    style_analysis          TEXT,
+    generated_at            TEXT
 );
 
 -- ── 7. daily_indicators 全市场每日指标 (K线 + 均线 + 成交量) ─
