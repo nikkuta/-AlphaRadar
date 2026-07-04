@@ -170,13 +170,12 @@ CREATE TABLE IF NOT EXISTS top_100_history (
 
 _SQL_AI_RADAR_REPORTS = """
 CREATE TABLE IF NOT EXISTS ai_radar_reports (
-    date                    TEXT PRIMARY KEY,
-    market_summary          TEXT,
-    theme_clusters          TEXT,
-    signal_theme_summary    TEXT,
-    traffic_light           TEXT,
-    style_analysis          TEXT,
-    generated_at            TEXT
+    date                TEXT PRIMARY KEY,
+    market_summary      TEXT,
+    theme_clusters      TEXT,
+    traffic_light       TEXT,
+    style_analysis      TEXT,
+    generated_at        TEXT
 );
 """
 
@@ -349,10 +348,6 @@ def init_db():
             conn.execute("ALTER TABLE market_breadth ADD COLUMN width_50 REAL DEFAULT 0")
         if "count_250y" not in cols_breadth:
             conn.execute("ALTER TABLE market_breadth ADD COLUMN count_250y INTEGER DEFAULT 0")
-
-        cols_ai = [r[1] for r in conn.execute("PRAGMA table_info(ai_radar_reports)").fetchall()]
-        if "signal_theme_summary" not in cols_ai:
-            conn.execute("ALTER TABLE ai_radar_reports ADD COLUMN signal_theme_summary TEXT")
 
         # ── 迁移: signals 表 V2.0 预留字段 ──
         cols_signals = [r[1] for r in conn.execute("PRAGMA table_info(signals)").fetchall()]
@@ -607,19 +602,18 @@ def upsert_ai_radar_reports(conn: sqlite3.Connection, row: dict):
     conn.execute(
         """
         INSERT INTO ai_radar_reports (
-            date, market_summary, theme_clusters, signal_theme_summary, traffic_light,
+            date, market_summary, theme_clusters, traffic_light,
             style_analysis, generated_at
         ) VALUES (
-            :date, :market_summary, :theme_clusters, :signal_theme_summary, :traffic_light,
+            :date, :market_summary, :theme_clusters, :traffic_light,
             :style_analysis, :generated_at
         )
         ON CONFLICT(date) DO UPDATE SET
-            market_summary          = excluded.market_summary,
-            theme_clusters          = excluded.theme_clusters,
-            signal_theme_summary    = excluded.signal_theme_summary,
-            traffic_light           = excluded.traffic_light,
-            style_analysis          = excluded.style_analysis,
-            generated_at            = excluded.generated_at
+            market_summary  = excluded.market_summary,
+            theme_clusters  = excluded.theme_clusters,
+            traffic_light   = excluded.traffic_light,
+            style_analysis  = excluded.style_analysis,
+            generated_at    = excluded.generated_at
         """,
         row,
     )

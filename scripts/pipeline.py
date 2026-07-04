@@ -922,10 +922,6 @@ def run_pipeline(
         concept_cmd = [sys.executable, "-u", "scripts/concept_only.py", date]
         results["concept"] = _run_step("Step 4c/7: AI 概念聚类", concept_cmd, timeout=600)
 
-        # ── Step 4d: V3.13 信号池板块雷达 ────────────────────────────────────────
-        theme_summary_cmd = [sys.executable, "-u", "scripts/signal_theme_summary.py", date, "--llm", "--save"]
-        results["theme_summary"] = _run_step("Step 4d/7: 信号池板块雷达", theme_summary_cmd, timeout=300)
-
         # ── Step 5: V3.0 三维融合打分 ───────────────────────────────────────────
         if skip_scoring:
             print(f"\n[SKIP] Step 5/7: V3.0 打分引擎 (--skip-scoring / 默认跳过)")
