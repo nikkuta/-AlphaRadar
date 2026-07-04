@@ -11,6 +11,7 @@ AlphaRadar V3.13 — 信号池 AI 总结生成器（主线雷达输入风格版�
 输出结构直接适配 signal_pool_summaries 表。
 """
 import json
+import re
 import sys
 from pathlib import Path
 from datetime import datetime
@@ -183,26 +184,68 @@ def _format_daily_signals(signal_map: Dict[str, List[Dict[str, Any]]]) -> str:
     return "\n".join(lines)
 
 
-def _build_prompt(signal_map: Dict[str, List[Dict[str, Any]]]) -> str:
-    """构建与主线雷达输入风格统一的单条 Prompt。"""
-    data_text = _format_daily_signals(signal_map)
+def _clean_summary(summary: str) -> str:
+    """清理 LLM summary 中多余的空类别表述，使文本更紧凑。
 
-    return f"""你是 A 股顶级量化私募的盘后分析大脑。请基于游资视角的当前产业逻辑（无视死板申万分类），对以下近几日入选信号池的股票进行语义聚类和趋势总结。
+    例如：
+      - "今日新出现板块：无；" → 删除
+      - "今日加强板块无；" → 删除
+    """
+    if not summary:
+        return summary
+
+    # 删除 "今日新出现板块：无"、"今日加强板块无" 等表述（含中文冒号、分号、句号）
+    summary = re.sub(
+        r"今日(?:新出现|加强|减弱|消失)板块[：:]?无[；;。\\.]?",
+        "",
+        summary,
+    )
+
+    # 清理连续分号/顿号/空格
+    summary = re.sub(r"[；;、]+", "；", summary)
+    summary = re.sub(r"；\s*；", "；", summary)
+    summary = re.sub(r"今日变化：\s*；", "今日变化：", summary)
+    summary = re.sub(r"；\s*$", "", summary)
+    summary = re.sub(r"；\s*(\\n\\n|$)", r"\1", summary)
+
+    # 将分号统一转为逗号（LLM 常把顿号列表写成分号）
+    summary = summary.replace('；', '，')
+    summary = re.sub(r"，+", "，", summary)
+    summary = re.sub(r"，\s*）", "）", summary)
+
+    # 清理多余空行
+    summary = re.sub(r"\n{3,}", "\n\n", summary)
+
+    return summary.strip()
+
+
+def _build_prompt(signal_map: Dict[str, List[Dict[str, Any]]]) -> str:
+    """构建单日信号池分析 Prompt。
+
+    summary 固定三段：总览、强势概念、选股启示。
+    强势概念以入选股票数量为主，概念内总成交额为辅。
+    """
+    data_text = _format_daily_signals(signal_map)
+    trade_date = max(signal_map.keys())
+    total_signals = sum(len(v) for v in signal_map.values())
+
+    sparse_hint = ""
+    if total_signals < 3:
+        sparse_hint = "总览中需追加：\"（当日信号稀疏，概念分布参考价值有限）\""
+
+    return f"""你是 A 股顶级量化私募的盘后分析大脑。请基于游资视角的当前产业逻辑（无视死板申万分类），对 {trade_date} 当日入选信号池的股票进行概念归类和强度分析。
 
 {data_text}
 
 ## 分析要求
 
-1. **数据来源限制**：你只能使用我提供的信号池股票，严禁引入列表外的股票。
+1. **数据来源限制**：只能使用我提供的 {trade_date} 当日股票，严禁引入列表外股票。
 2. **聚类逻辑**：基于股票名称、行业属性和 K 线强度，将股票归入具体产业主题。例如：
    - 半导体设备、半导体材料、光刻胶、硅片 → 合并为 **半导体**
-   - 新能源汽车、汽车电子、充电桩、锂电池 → 合并为 **汽车产业链**
+   - 机器人、减速器、传感器、机器视觉 → 合并为 **机器人**
    - 创新药、生物医药、ADC、双抗 → 合并为 **创新药/医药**
-3. **趋势判断**：对每个主题判断：
-   - **新出现**：最后 1-2 天才首次出现
-   - **持续活跃**：连续多天出现且保持强度
-   - **降温/消退**：前几天有、最近减少或消失
-4. **命名规范**：使用游资式精准命名，如"北美 AI 光模块"、"华为智选车产业链"、"固态电池新技术"，避免"通信设备"等宽泛词汇。
+3. **命名规范**：使用游资式精准命名，如"北美 AI 光模块"、"华为智选车产业链"、"固态电池新技术"，避免"通信设备"等宽泛词汇。
+4. **强度判断**：以该概念当日入选股票数量为主，概念内总成交额为辅，判断哪个概念最强势。
 
 ## 输出格式
 
@@ -211,32 +254,33 @@ def _build_prompt(signal_map: Dict[str, List[Dict[str, Any]]]) -> str:
 {{
   "clusters": [
     {{
-      "name": "半导体",
-      "merged_concepts": ["半导体设备", "半导体材料", "光刻胶", "硅片"],
-      "stocks": ["康强电子", "立昂微", "澜起科技"],
-      "trend": "持续活跃，但信号强度有所减弱"
+      "name": "机器人",
+      "merged_concepts": ["机器人", "减速器", "机器视觉"],
+      "stocks": ["双环传动", "奥比中光-W", "凌云光"],
+      "trend": "当日最强，3只同时入池，扩散明显"
     }}
   ],
-  "summary": "本周新出现板块为机器人、券商、国企改革、工业母机、智能电网、风电等，其中机器人信号最强。持续活跃板块以半导体和汽车产业链为主，但半导体内部信号有所降温。降温板块包括 5G、CPO、光刻机、军工、算力等，需警惕退潮风险。选股启示：关注机器人产业链的扩散机会，同时留意半导体板块内部分化后的低吸机会。"
+  "summary": "今日信号池共8只，主要集中在机器人（含机器视觉）和半导体两大方向，机器人板块占优。\\n\\n强势概念：机器人 / 机器视觉（3只同时入池，覆盖减速器、3D视觉、机器视觉分支，代表股：奥比中光-W / 凌云光）。\\n\\n选股启示：机器人产业链仍是今日最强方向，关注减速器、机器视觉等细分支的持续性，半导体仍有核心标活跃，但内部出现分化，可留意低吸机会。"
 }}
 
-summary 必须包含：新出现板块、持续活跃板块、降温板块、选股启示。只基于输入数据，不虚构未出现的板块。"""
+summary 必须严格按以下三段输出，段与段之间用"\\n\\n"分隔，不要有其他段落：
+1. **今日信号池总览**：格式为\"今日信号池共X只，主要集中在...方向，...板块占优/最强。\" {sparse_hint}
+2. **强势概念**：只输出最强势的1-2个概念。格式为\"强势概念：概念名（N只同时入池，覆盖...分支，代表股：股票名 / 股票名）。\" 列表项统一使用顿号\"、\"分隔，不要使用分号\"；\"。
+3. **选股启示**：1条简短、可执行的建议。列表项同样统一使用顿号\"、\"分隔，不要使用分号\"；\"。
+
+只基于输入数据，不虚构未出现的板块。"""
 
 
 def summarize_signal_pool(trade_date: str, lookback_days: int = 5) -> Optional[Dict[str, Any]]:
-    """生成指定日期的信号池 AI 总结。
+    """生成指定日期的信号池 AI 总结（单日分析版）。
 
+    仅分析 trade_date 当日入选信号，输出三段式 summary。
+    lookback_days 参数保留仅用于兼容 CLI，不再参与分析。
     返回结构化字典，可直接写入 signal_pool_summaries 表。
     """
-    print(f"[SIGNAL_POOL_SUM] 生成 {trade_date} 信号池总结，回看 {lookback_days} 个交易日")
+    print(f"[SIGNAL_POOL_SUM] 生成 {trade_date} 信号池总结（仅分析当日）")
 
-    dates = _get_lookback_dates(trade_date, lookback_days)
-    if len(dates) < 2:
-        print(f"[WARN] {trade_date} 历史信号不足（仅 {len(dates)} 天），跳过总结")
-        return None
-
-    print(f"[SIGNAL_POOL_SUM] 使用历史日期: {', '.join(dates)}")
-    signal_map = _load_signals_raw(dates)
+    signal_map = _load_signals_raw([trade_date])
     total_signals = sum(len(v) for v in signal_map.values())
     if total_signals == 0:
         print(f"[WARN] {trade_date} 无信号数据，跳过总结")
@@ -244,18 +288,18 @@ def summarize_signal_pool(trade_date: str, lookback_days: int = 5) -> Optional[D
 
     prompt = _build_prompt(signal_map)
 
-    print("[SIGNAL_POOL_SUM] 调用 DeepSeek 按主线雷达风格分析信号池...")
+    print("[SIGNAL_POOL_SUM] 调用 DeepSeek 分析当日信号池概念分布...")
     result = _call_deepseek_json(
         [{"role": "user", "content": prompt}],
         model=_DEFAULT_MODEL,
-        max_tokens=1500,
+        max_tokens=1200,
     )
     if not result:
         print("[ERROR] DeepSeek 调用失败，无法生成总结")
         return None
 
     clusters = result.get("clusters", []) if isinstance(result.get("clusters"), list) else []
-    summary = str(result.get("summary", "")).strip()
+    summary = _clean_summary(str(result.get("summary", "")).strip())
 
     if not summary:
         print("[ERROR] DeepSeek 返回 summary 为空")
@@ -267,7 +311,7 @@ def summarize_signal_pool(trade_date: str, lookback_days: int = 5) -> Optional[D
         "date": trade_date,
         "summary": summary,
         "clusters": json.dumps(clusters, ensure_ascii=False),
-        "raw_stats": json.dumps({"dates": dates, "total_signals": total_signals}, ensure_ascii=False),
+        "raw_stats": json.dumps({"dates": [trade_date], "total_signals": total_signals}, ensure_ascii=False),
         "model": _DEFAULT_MODEL,
         "generated_at": generated_at,
     }

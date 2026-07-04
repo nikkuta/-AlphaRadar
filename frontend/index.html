@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>αRadar V3.10</title>
+    <title>αRadar V3.13</title>
 
     <!-- Tailwind CSS CDN -->
     <script src="https://cdn.tailwindcss.com"></script>
@@ -213,7 +213,7 @@
         <div class="flex items-center gap-2 sm:gap-4">
             <h1 class="text-lg sm:text-xl font-bold tracking-tight">
                 <span class="text-sky-400">α</span><span class="text-white">Radar</span>
-                <span class="text-xs text-slate-500 font-normal ml-1">V3.10</span>
+                <span class="text-xs text-slate-500 font-normal ml-1">V3.13</span>
             </h1>
         </div>
         <div class="flex items-center gap-2 sm:gap-3 text-xs sm:text-sm">
@@ -324,10 +324,18 @@
 <!-- ═══════════════════════════════════════════════════════════ -->
 <div id="tab-选股" class="tab-panel">
 <!-- 信号池 AI 总结 -->
-<section id="layer-signal-pool-summary" class="space-y-2 mb-4">
-    <div class="glass-card rounded-xl p-3 sm:p-4">
-        <h3 class="text-sm font-bold text-slate-200">🧠 信号池 AI 总结</h3>
-        <p id="signalPoolSummary" class="text-sm text-slate-300 mt-2 leading-relaxed">AI 总结加载中...</p>
+<section id="layer-signal-pool-summary" class="mb-4 sm:mb-5">
+    <div class="glass-card rounded-xl p-3 sm:p-4 space-y-3">
+        <h3 class="text-xs sm:text-sm font-semibold text-slate-300 mb-2">🧠 信号池 AI 总结</h3>
+        <p id="signalPoolOverview" class="text-sm text-slate-400 leading-relaxed">AI 总结加载中...</p>
+        <div id="signalPoolStrong">
+            <h4 class="text-xs font-semibold text-slate-400 mb-1">强势概念</h4>
+            <p class="text-sm text-slate-400 leading-relaxed"></p>
+        </div>
+        <div id="signalPoolAdvice">
+            <h4 class="text-xs font-semibold text-slate-400 mb-1">选股启示</h4>
+            <p class="text-sm text-slate-400 leading-relaxed"></p>
+        </div>
     </div>
 </section>
 
@@ -1440,11 +1448,42 @@ function renderMarketSummary(text) {
 }
 
 // ── 2. 中腰部战情室：主线雷达卡片流 ───────────────────
-// ── 2b. 信号池 AI 总结 ───────────────────────────────────
+// ── 2b. 信号池 AI 总结（三段式：总览 / 强势概念 / 选股启示） ──
 function renderSignalPoolSummary(summary) {
-    const summaryEl = document.getElementById('signalPoolSummary');
-    if (summaryEl) {
-        summaryEl.textContent = summary || '信号池 AI 总结暂未生成';
+    const overviewEl = document.getElementById('signalPoolOverview');
+    const strongEl = document.getElementById('signalPoolStrong');
+    const adviceEl = document.getElementById('signalPoolAdvice');
+
+    if (!summary) {
+        if (overviewEl) overviewEl.textContent = '信号池 AI 总结暂未生成';
+        if (strongEl) strongEl.style.display = 'none';
+        if (adviceEl) adviceEl.style.display = 'none';
+        return;
+    }
+
+    // 后端 summary 用 \n\n 分隔三段
+    const parts = String(summary).split('\n\n').map(s => s.trim()).filter(Boolean);
+
+    if (overviewEl) {
+        overviewEl.textContent = parts[0] || summary;
+    }
+
+    if (strongEl) {
+        if (parts[1]) {
+            strongEl.style.display = 'block';
+            strongEl.querySelector('p').textContent = parts[1].replace(/^强势概念[：:]/, '');
+        } else {
+            strongEl.style.display = 'none';
+        }
+    }
+
+    if (adviceEl) {
+        if (parts[2]) {
+            adviceEl.style.display = 'block';
+            adviceEl.querySelector('p').textContent = parts[2].replace(/^选股启示[：:]/, '');
+        } else {
+            adviceEl.style.display = 'none';
+        }
     }
 }
 

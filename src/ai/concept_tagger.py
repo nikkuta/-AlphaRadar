@@ -104,8 +104,8 @@ Requirements:
 1. Tags must reflect current market炒作概念, not traditional Shenwan industry classifications.
 2. Each tag must include a confidence score between 0 and 1.
 3. Each tag should have a short reason in Chinese.
-4. Output 3-8 tags per stock.
-5. If the stock has no clear market concept, return an empty tags list (the caller will add a fallback tag).
+4. Output 1-8 tags per stock. You MUST return at least 1 tag.
+5. If no obvious hot market concept exists, derive tags from the company name, core business, or industry classification. Do NOT return an empty tags list.
 6. Output strictly as JSON.
 
 Output format:
@@ -146,6 +146,15 @@ Generate concept tags and return strictly as JSON format."""
                 "confidence": max(0.0, min(1.0, conf)),
                 "reason": reason,
             })
+
+    # 强制兜底：不允许空标签
+    if not valid_tags:
+        fallback_tag = industry.strip() if industry and str(industry).strip() else "其他"
+        valid_tags.append({
+            "tag": fallback_tag,
+            "confidence": 0.5,
+            "reason": "未识别到明确热点概念，以主营业务/行业兜底",
+        })
 
     return valid_tags[:max_tags]
 
