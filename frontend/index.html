@@ -1963,7 +1963,8 @@ function switchTab(name) {
     // V3.13: 'ai' 分析 Tab 已隐藏，传入时自动切换到研报
     if (name === 'ai') name = 'essay';
     ['ai','essay','chat'].forEach(t => {
-        document.getElementById('tab-'+t).classList.toggle('hidden', t !== name);
+        const tabEl = document.getElementById('tab-'+t);
+        if (tabEl) tabEl.classList.toggle('hidden', t !== name);
         const btnId = t === 'ai' ? 'tabBtnAi' : t === 'essay' ? 'tabBtnEssay' : 'tabBtnChat';
         const btn = document.getElementById(btnId);
         if (btn) btn.classList.toggle('active', t === name);
