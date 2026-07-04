@@ -171,6 +171,18 @@ CREATE TABLE IF NOT EXISTS ai_radar_reports (
 );
 """
 
+# V3.13 信号池 AI 总结
+_SQL_SIGNAL_POOL_SUMMARIES = """
+CREATE TABLE IF NOT EXISTS signal_pool_summaries (
+    date            TEXT PRIMARY KEY,
+    summary         TEXT,
+    clusters        TEXT DEFAULT '[]',
+    raw_stats       TEXT DEFAULT '{}',
+    model           TEXT,
+    generated_at    TEXT
+);
+"""
+
 _SQL_DAILY_INDICATORS = """
 CREATE TABLE IF NOT EXISTS daily_indicators (
     date        TEXT NOT NULL,
@@ -311,6 +323,7 @@ def init_db():
             + _SQL_MARKET_MACRO_DAILY
             + _SQL_TOP_100_HISTORY
             + _SQL_AI_RADAR_REPORTS
+            + _SQL_SIGNAL_POOL_SUMMARIES
             + _SQL_DAILY_INDICATORS
             + _SQL_RS_DAILY
             + _SQL_XUEQIU_POSTS
@@ -580,6 +593,26 @@ def upsert_ai_radar_reports(conn: sqlite3.Connection, row: dict):
             traffic_light   = excluded.traffic_light,
             style_analysis  = excluded.style_analysis,
             generated_at    = excluded.generated_at
+        """,
+        row,
+    )
+
+
+def upsert_signal_pool_summary(conn: sqlite3.Connection, row: dict):
+    """插入/更新信号池 AI 总结（按 date 主键 UPSERT）。"""
+    conn.execute(
+        """
+        INSERT INTO signal_pool_summaries (
+            date, summary, clusters, raw_stats, model, generated_at
+        ) VALUES (
+            :date, :summary, :clusters, :raw_stats, :model, :generated_at
+        )
+        ON CONFLICT(date) DO UPDATE SET
+            summary      = excluded.summary,
+            clusters     = excluded.clusters,
+            raw_stats    = excluded.raw_stats,
+            model        = excluded.model,
+            generated_at = excluded.generated_at
         """,
         row,
     )

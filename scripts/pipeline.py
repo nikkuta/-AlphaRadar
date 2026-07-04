@@ -12,6 +12,7 @@ AlphaRadar V1 — 全自动管线 (Pipeline)
   Step 4/5: theme_radar.py           (主线雷达 TOP100+AI聚类 — V3.0 新接入)
   Step 4b/5: sentiment_only.py       (V3.13 轻量情绪匹配 + 小作文摘要)
   Step 4c/5: concept_only.py         (V3.13 AI 概念聚类)
+  Step 4d/5: signal_pool_summary.py  (V3.13 信号池 AI 总结)
   Step 5/5: sync_to_supabase.py      (Supabase 数据同步)
   Step 5b/5: sync_to_supabase.py --table signals  (signals 全量同步兜底)
 
@@ -21,6 +22,7 @@ AlphaRadar V1 — 全自动管线 (Pipeline)
     python pipeline.py --skip-xueqiu            # 跳过雪球大V抓取与摘要
     python pipeline.py --skip-radar             # 跳过趋势判定
     python pipeline.py --skip-theme             # 跳过主线雷达
+    python pipeline.py --skip-signal-summary    # 跳过信号池 AI 总结
     python pipeline.py --skip-sync              # 跳过 Supabase 同步
     python pipeline.py --skip-backfill          # 跳过 pending 历史回填
     python pipeline.py --backfill-days 5        # 只回填最近 5 个交易日的 pending
@@ -133,6 +135,7 @@ def _fill_pipeline_gaps(target_date: str, **skip_flags):
             skip_chat=True,     # 缺口补跑不启动对话服务
             skip_radar=skip_flags.get("skip_radar", False),
             skip_theme=skip_flags.get("skip_theme", False),
+            skip_signal_summary=skip_flags.get("skip_signal_summary", False),
             skip_sync=skip_flags.get("skip_sync", False),
             _is_gap_fill=True,
         )
@@ -688,6 +691,7 @@ def run_pipeline(
     skip_xueqiu: bool = False,
     skip_radar: bool = False,
     skip_theme: bool = False,
+    skip_signal_summary: bool = False,
     skip_sync: bool = False,
     scan_limit: int = 0,
     since_hours: int = None,
@@ -707,6 +711,7 @@ def run_pipeline(
             date,
             skip_radar=skip_radar,
             skip_theme=skip_theme,
+            skip_signal_summary=skip_signal_summary,
             skip_sync=skip_sync,
         )
 
@@ -729,8 +734,8 @@ def run_pipeline(
     print(f"#  AlphaRadar V1 — 盘后全自动管线")
     print(f"#  日期: {date}")
     print(f"#  选项: skip_feishu={skip_feishu} skip_xueqiu={skip_xueqiu} skip_radar={skip_radar} "
-          f"skip_theme={skip_theme} skip_sync={skip_sync} skip_backfill={skip_backfill} "
-          f"backfill_days={backfill_days}")
+          f"skip_theme={skip_theme} skip_signal_summary={skip_signal_summary} skip_sync={skip_sync} "
+          f"skip_backfill={skip_backfill} backfill_days={backfill_days}")
     if scan_limit > 0:
         print(f"#  调试: scan_limit={scan_limit}")
     print(f"{'#'*60}")
@@ -742,6 +747,7 @@ def run_pipeline(
             "skip_xueqiu": skip_xueqiu,
             "skip_radar": skip_radar,
             "skip_theme": skip_theme,
+            "skip_signal_summary": skip_signal_summary,
             "skip_sync": skip_sync,
         }
         send_pipeline_start(date, start_options)
@@ -812,7 +818,7 @@ def run_pipeline(
 
     if not scan_ok:
         print("[PIPELINE] [CRITICAL] 全市场扫描失败或未完成！")
-        print("[PIPELINE] 下游步骤（market_radar / theme_radar / sentiment_only / concept_only）")
+        print("[PIPELINE] 下游步骤（market_radar / theme_radar / sentiment_only / concept_only / signal_pool_summary）")
         print("[PIPELINE] 依赖 scan 产出的 snapshot_today.csv + signals + market_breadth，")
         print("[PIPELINE] scan 失败时继续执行会使用陈旧数据，导致前端展示错误数据。")
         print("[PIPELINE] 阻断所有依赖 scan 的下游步骤。")
@@ -861,7 +867,7 @@ def run_pipeline(
     # ── scan 失败阻断检查：以下步骤依赖 scan 产出 ───────────────────────────
     if not scan_ok:
         _ABORT_MSG = "Aborted: scan failed"
-        for blocked_step in ["radar", "theme", "sentiment", "concept"]:
+        for blocked_step in ["radar", "theme", "sentiment", "concept", "signal_summary"]:
             results[blocked_step] = {
                 "success": False, "duration": 0, "message": _ABORT_MSG
             }
@@ -869,6 +875,7 @@ def run_pipeline(
         print(f"[BLOCKED] Step 4/5: 主线雷达 — scan 失败，阻断")
         print(f"[BLOCKED] Step 4b/5: 轻量情绪匹配 — scan 失败，阻断")
         print(f"[BLOCKED] Step 4c/5: AI 概念聚类 — scan 失败，阻断")
+        print(f"[BLOCKED] Step 4d/5: 信号池 AI 总结 — scan 失败，阻断")
         # sync 不阻断：雪球摘要等独立数据源仍需要同步到云端
         print(f"[WARN] Step 5/5: Supabase 同步 — scan 失败但继续执行，独立数据源（雪球）仍可同步")
     else:
@@ -895,6 +902,14 @@ def run_pipeline(
         # ── Step 4c: V3.13 AI 概念聚类 ──────────────────────────────────────────
         concept_cmd = [sys.executable, "-u", "scripts/concept_only.py", date]
         results["concept"] = _run_step("Step 4c/5: AI 概念聚类", concept_cmd, timeout=600)
+
+        # ── Step 4d: V3.13 信号池 AI 总结 ────────────────────────────────────────
+        if skip_signal_summary:
+            print(f"\n[SKIP] Step 4d/5: 信号池 AI 总结 (--skip-signal-summary)")
+            results["signal_summary"] = {"success": True, "duration": 0, "message": "Skipped"}
+        else:
+            signal_summary_cmd = [sys.executable, "-u", "scripts/signal_pool_summary.py", date]
+            results["signal_summary"] = _run_step("Step 4d/5: 信号池 AI 总结", signal_summary_cmd, timeout=300)
 
     # ── Step 5: Supabase 同步 ──────────────────────────────────────────────
     # 注意：sync 放在 scan 阻断检查之后，确保雪球等独立数据源在 scan 失败时仍可同步
@@ -975,6 +990,7 @@ if __name__ == "__main__":
     skip_xueqiu = "--skip-xueqiu" in args
     skip_radar = "--skip-radar" in args
     skip_theme = "--skip-theme" in args
+    skip_signal_summary = "--skip-signal-summary" in args
     skip_sync = "--skip-sync" in args
     skip_chat = "--start-chat" not in args  # 默认跳过，ECS 已接管；显式 --start-chat 才启动本地服务
     # 兼容旧参数 --skip-chat（效果同默认）
@@ -1019,6 +1035,7 @@ if __name__ == "__main__":
         skip_xueqiu=skip_xueqiu,
         skip_radar=skip_radar,
         skip_theme=skip_theme,
+        skip_signal_summary=skip_signal_summary,
         skip_sync=skip_sync,
         skip_chat=skip_chat,
         skip_preflight=skip_preflight,

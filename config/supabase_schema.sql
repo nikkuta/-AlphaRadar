@@ -319,3 +319,17 @@ ALTER TABLE xueqiu_posts ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Public read xueqiu_posts" ON xueqiu_posts;
 CREATE POLICY "Public read xueqiu_posts" ON xueqiu_posts
     FOR SELECT USING (true);
+
+-- ── 12. signal_pool_summaries 信号池 AI 总结 ─────────────────
+CREATE TABLE IF NOT EXISTS signal_pool_summaries (
+    date            TEXT PRIMARY KEY,
+    summary         TEXT,
+    clusters        TEXT DEFAULT '[]',
+    raw_stats       TEXT DEFAULT '{}',
+    model           TEXT,
+    generated_at    TEXT
+);
+ALTER TABLE signal_pool_summaries ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Public read signal_pool_summaries" ON signal_pool_summaries;
+CREATE POLICY "Public read signal_pool_summaries" ON signal_pool_summaries
+    FOR SELECT USING (true);
