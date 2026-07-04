@@ -326,14 +326,8 @@
 <!-- 信号池 AI 总结 -->
 <section id="layer-signal-pool-summary" class="space-y-2 mb-4">
     <div class="glass-card rounded-xl p-3 sm:p-4">
-        <div class="flex items-center justify-between">
-            <h3 class="text-sm font-bold text-slate-200">🧠 信号池 AI 总结</h3>
-            <button id="signalPoolSummaryToggle" onclick="toggleSignalPoolClusters()" class="text-xs text-slate-400 hover:text-slate-200">展开详情</button>
-        </div>
+        <h3 class="text-sm font-bold text-slate-200">🧠 信号池 AI 总结</h3>
         <p id="signalPoolSummary" class="text-sm text-slate-300 mt-2 leading-relaxed">AI 总结加载中...</p>
-        <div id="signalPoolClusters" class="hidden mt-3 space-y-2">
-            <!-- JS 动态渲染概念簇 -->
-        </div>
     </div>
 </section>
 
@@ -864,7 +858,7 @@ async function fetchSupabaseData(date) {
             .in('ts_code', ['000001.SH','399006.SZ','399001.SZ','000688.SH','000985.CSI','931643.CSI','399303.SZ']),
         sbClient.from('market_breadth').select('*').order('date', { ascending: true }).limit(60),
         sbClient.from('ai_radar_reports').select('market_summary,theme_clusters').eq('date', date).single(),
-        sbClient.from('signal_pool_summaries').select('summary,clusters').eq('date', date).single(),
+        sbClient.from('signal_pool_summaries').select('summary').eq('date', date).single(),
         sbClient.from('signals').select('*').eq('date', date).eq('is_hidden', false).order('amount', { ascending: false }),
         sbClient.from('market_macro_daily').select('date,total_amount').order('date', { ascending: false }).limit(120),
     ]);
@@ -917,7 +911,6 @@ async function fetchSupabaseData(date) {
         market_summary: aiData?.market_summary || 'AI 总结暂未生成',
         theme_clusters: parseThemeClusters(aiData?.theme_clusters),
         signal_pool_summary: signalPoolData?.summary || '信号池 AI 总结暂未生成',
-        signal_pool_clusters: parseSignalPoolClusters(signalPoolData?.clusters),
         signals: signalsRows.map(s => ({
             ts_code: s.ts_code,
             name: s.name,
@@ -970,18 +963,6 @@ function parseThemeClusters(jsonText) {
     }
 }
 
-// ── signal_pool_clusters JSON 安全解析 ───────────────────
-function parseSignalPoolClusters(jsonText) {
-    if (!jsonText) return null;
-    try {
-        const parsed = typeof jsonText === 'string' ? JSON.parse(jsonText) : jsonText;
-        return Array.isArray(parsed) ? parsed : null;
-    } catch(e) {
-        console.warn('[AlphaRadar] signal_pool_clusters 解析失败:', e.message);
-        return null;
-    }
-}
-
 // ── 渲染 ─────────────────────────────────────────────────
 function renderAll(data) {
     allData = data;
@@ -991,7 +972,7 @@ function renderAll(data) {
     renderAmountChart(data.amountHistory, currentDate);
     renderMarketSummary(data.market_summary);
     renderWarRoom(data.theme_clusters);
-    renderSignalPoolSummary(data.signal_pool_summary, data.signal_pool_clusters);
+    renderSignalPoolSummary(data.signal_pool_summary);
     renderSignalPool(data.signals);
 }
 
@@ -1460,44 +1441,10 @@ function renderMarketSummary(text) {
 
 // ── 2. 中腰部战情室：主线雷达卡片流 ───────────────────
 // ── 2b. 信号池 AI 总结 ───────────────────────────────────
-function renderSignalPoolSummary(summary, clusters) {
+function renderSignalPoolSummary(summary) {
     const summaryEl = document.getElementById('signalPoolSummary');
-    const clustersEl = document.getElementById('signalPoolClusters');
-    const toggleBtn = document.getElementById('signalPoolSummaryToggle');
-
-    summaryEl.textContent = summary || '信号池 AI 总结暂未生成';
-
-    if (!clusters || clusters.length === 0) {
-        clustersEl.innerHTML = '<p class="text-xs text-slate-500">暂无概念簇数据</p>';
-        if (toggleBtn) toggleBtn.classList.add('hidden');
-        return;
-    }
-
-    if (toggleBtn) toggleBtn.classList.remove('hidden');
-
-    clustersEl.innerHTML = clusters.map(c => {
-        const merged = (c.merged_concepts || []).map(x => `<span class="text-[10px] bg-slate-700/60 text-slate-300 px-1.5 py-0.5 rounded">${escapeHtml(x)}</span>`).join(' ');
-        return `<div class="rounded-lg border border-slate-700/50 p-2.5">
-            <div class="flex items-center gap-2 mb-1">
-                <span class="text-sm font-semibold text-slate-200">${escapeHtml(c.name || '未命名')}</span>
-            </div>
-            <div class="flex flex-wrap gap-1 mb-1.5">${merged}</div>
-            <p class="text-xs text-slate-400 leading-relaxed">${escapeHtml(c.trend || '')}</p>
-        </div>`;
-    }).join('');
-}
-
-function toggleSignalPoolClusters() {
-    const clustersEl = document.getElementById('signalPoolClusters');
-    const toggleBtn = document.getElementById('signalPoolSummaryToggle');
-    if (!clustersEl || !toggleBtn) return;
-    const isHidden = clustersEl.classList.contains('hidden');
-    if (isHidden) {
-        clustersEl.classList.remove('hidden');
-        toggleBtn.textContent = '收起详情';
-    } else {
-        clustersEl.classList.add('hidden');
-        toggleBtn.textContent = '展开详情';
+    if (summaryEl) {
+        summaryEl.textContent = summary || '信号池 AI 总结暂未生成';
     }
 }
 
