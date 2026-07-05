@@ -48,7 +48,7 @@
         .signal-row { transition: background 0.15s; cursor: pointer; }
         .signal-row:hover { background: rgba(56,189,248,0.06); }
         
-        .signal-row.expanded { background: rgba(56,189,248,0.08); border-bottom-color: transparent; }
+        .signal-row.expanded { background: rgba(56,189,248,0.08); }
         
         .expand-detail { max-height: 0; overflow: hidden; transition: max-height 0.35s ease; }
         .expand-detail.open { max-height: 600px; }
@@ -1679,8 +1679,8 @@ function applySignalFilter(signals) {
                 <td class="px-2 sm:px-3 py-2 text-violet-300 text-[10px] sm:text-xs whitespace-nowrap">${s.ai_concepts || '—'}</td>
             </tr>
             <tr id="${detailId}" class="expand-detail">
-                <td colspan="5" class="px-3 sm:px-4 py-0 border-b border-slate-700/30">
-                    <div class="py-2 sm:py-3 space-y-2">
+                <td colspan="5" class="px-3 sm:px-4 py-0">
+                    <div class="py-2 sm:py-3 space-y-2 border-t border-slate-700/20">
                         ${s.private_sentiment || matchedEssays.length > 0 ? `
                         <div class="bg-violet-500/5 border border-violet-500/15 rounded p-2">
                             <span class="text-[10px] text-violet-400 font-semibold uppercase tracking-wider">${matchedEssays.length > 0 ? 'Agent D · 私域摘要' : 'Agent D · 暂无小作文'}</span>
