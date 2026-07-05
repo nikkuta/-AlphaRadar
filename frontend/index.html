@@ -1670,27 +1670,25 @@ function applySignalFilter(signals) {
         const detailId = `detail-${i}`;
         const rowId = `row-${i}`;
 
-        const hasSummary = !!(s.private_sentiment || matchedEssays.length > 0);
-
         return `<tbody class="signal-group">
-            <tr class="signal-row border-b border-slate-700/30" id="${rowId}" onclick="_klineSource='signals'; ${hasSummary ? `toggleSignalDetail('${detailId}','${rowId}');` : ''} openKlineModal('${s.ts_code}')">
+            <tr class="signal-row border-b border-slate-700/30" id="${rowId}" onclick="_klineSource='signals'; toggleSignalDetail('${detailId}','${rowId}'); openKlineModal('${s.ts_code}')">
                 <td class="px-2 sm:px-3 py-2 font-mono text-slate-400 text-[10px] sm:text-xs">${(s.ts_code || '').replace('.SZ','').replace('.SH','')}</td>
                 <td class="px-2 sm:px-3 py-2 font-medium text-slate-200 whitespace-nowrap">${s.name} ${badges.join('')}</td>
                 <td class="px-2 sm:px-3 py-2 text-right font-mono ${pctCls}">${pctSign}${(s.pct_chg || 0).toFixed(2)}%</td>
                 <td class="px-2 sm:px-3 py-2 text-slate-400 text-[10px] sm:text-xs whitespace-nowrap">${s.industry || '—'}</td>
                 <td class="px-2 sm:px-3 py-2 text-violet-300 text-[10px] sm:text-xs whitespace-nowrap">${s.ai_concepts || '—'}</td>
             </tr>
-            ${hasSummary ? `
             <tr id="${detailId}" class="expand-detail">
                 <td colspan="5" class="px-3 sm:px-4 py-0 border-b border-slate-700/30">
-                    <div class="pb-2 sm:pb-3">
+                    <div class="py-2 sm:py-3 space-y-2">
+                        ${s.private_sentiment || matchedEssays.length > 0 ? `
                         <div class="bg-violet-500/5 border border-violet-500/15 rounded p-2">
                             <span class="text-[10px] text-violet-400 font-semibold uppercase tracking-wider">${matchedEssays.length > 0 ? 'Agent D · 私域摘要' : 'Agent D · 暂无小作文'}</span>
                             ${s.private_sentiment ? `<p class="text-xs text-slate-400 mt-0.5 leading-relaxed">${s.private_sentiment}</p>` : '<p class="text-xs text-slate-500 mt-0.5">暂无摘要</p>'}
-                        </div>
+                        </div>` : ''}
                     </div>
                 </td>
-            </tr>` : ''}
+            </tr>
         </tbody>`;
     }).join('');
 }
