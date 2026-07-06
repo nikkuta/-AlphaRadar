@@ -473,7 +473,6 @@ def upsert_signals(conn: sqlite3.Connection, rows: list):
             volatility_contraction=excluded.volatility_contraction,
             strategy=excluded.strategy, pattern_stage=excluded.pattern_stage,
             confidence_score=excluded.confidence_score,
-            private_sentiment=excluded.private_sentiment,
             master_confidence=excluded.master_confidence,
             is_hidden=excluded.is_hidden,
             compression_ratio=excluded.compression_ratio,
@@ -486,8 +485,9 @@ def upsert_signals(conn: sqlite3.Connection, rows: list):
             atr_5=excluded.atr_5, atr_20=excluded.atr_20, atr_60=excluded.atr_60,
             closing_range_pct=excluded.closing_range_pct,
             trade_plan=excluded.trade_plan,
-            technical_commentary=excluded.technical_commentary,
-            scoring_json=excluded.scoring_json
+            technical_commentary=excluded.technical_commentary
+            -- private_sentiment 和 scoring_json 由 sentiment_only / concept_only 维护，
+            -- scan_market.py 不应覆盖这两个字段
         """,
         rows,
     )
