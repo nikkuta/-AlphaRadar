@@ -2274,6 +2274,15 @@ function openDatePicker() {
     }
 }
 
+// ── 日期按钮显式触发选择器（修复桌面端透明 input 点击无效）────
+document.getElementById('dateBtn').addEventListener('click', function(e) {
+    // 如果点击已经落在原生 input 上且能正常工作，不要重复干预
+    if (e.target && e.target.id === 'datePicker') return;
+    e.preventDefault();
+    e.stopPropagation();
+    openDatePicker();
+});
+
 // ── 日期选择器事件 ──────────────────────────────────────
 document.getElementById('datePicker').addEventListener('change', async function() {
     const date = this.value.replace(/-/g, '');
