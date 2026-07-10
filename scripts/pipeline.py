@@ -114,6 +114,42 @@ def release_pipeline_lock() -> None:
         _clear_lock()
         print("[PIPELINE] [LOCK] 已释放管线锁")
 
+
+# ── 管线启动审计日志 ───────────────────────────────────────────────────────────
+# 用于排查 pipeline 被谁/什么重复触发
+PIPELINE_RUNS_LOG = PROJECT_ROOT / "cache" / "pipeline_runs.log"
+
+
+def _log_pipeline_start(date: str, lock_acquired: bool, lock_owner_pid: int | None = None) -> None:
+    """记录 pipeline 启动审计信息。"""
+    try:
+        proc = psutil.Process()
+        parent = proc.parent()
+        parent_pid = parent.pid if parent else None
+        parent_name = parent.name() if parent else "N/A"
+        parent_cmdline = " ".join(parent.cmdline()) if parent else "N/A"
+        current_cmdline = " ".join(sys.argv)
+        cwd = os.getcwd()
+        timestamp = datetime.now().isoformat()
+
+        log_entry = {
+            "timestamp": timestamp,
+            "date": date,
+            "pid": os.getpid(),
+            "ppid": parent_pid,
+            "parent_name": parent_name,
+            "parent_cmdline": parent_cmdline,
+            "current_cmdline": current_cmdline,
+            "cwd": cwd,
+            "lock_acquired": lock_acquired,
+            "lock_owner_pid": lock_owner_pid,
+        }
+
+        with open(PIPELINE_RUNS_LOG, "a", encoding="utf-8") as f:
+            f.write(json.dumps(log_entry, ensure_ascii=False) + "\n")
+    except Exception as e:
+        print(f"[PIPELINE] [AUDIT] 记录启动日志失败: {e}")
+
 # ── 引入 settings.py 中的全局配置 ──────────────────────────────────────────────
 _CONFIG_DIR = str(PROJECT_ROOT / "config")
 _SRC_DIR = str(PROJECT_ROOT / "src")
@@ -768,7 +804,11 @@ def run_pipeline(
     # 主流程获取进程锁；缺口补跑作为子调用，不重复获取/释放锁
     if not _is_gap_fill:
         if not acquire_pipeline_lock():
+            lock = _read_lock()
+            owner_pid = lock[0] if lock else None
+            _log_pipeline_start(date, lock_acquired=False, lock_owner_pid=owner_pid)
             return False
+        _log_pipeline_start(date, lock_acquired=True)
         atexit.register(release_pipeline_lock)
 
     # ── 缺口检测与自动回填（仅主流程触发，缺口补跑时跳过以免递归）──
