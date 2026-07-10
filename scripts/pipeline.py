@@ -38,10 +38,12 @@ import signal
 import time
 import subprocess
 import platform
+import atexit
 from datetime import datetime
 from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+import psutil
 import pandas as pd
 
 # Windows GBK 控制台兼容：强制 stdout/stderr 使用 UTF-8，无法编码字符用替换符
@@ -53,6 +55,64 @@ if sys.platform == "win32":
 
 # ── 项目根目录 ─────────────────────────────────────────────────────────────────
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+# ── 管线进程锁 ─────────────────────────────────────────────────────────────────
+# 防止多个 pipeline 实例并发运行导致通知重复、Supabase 主键冲突、缓存污染
+PIPELINE_LOCK_FILE = PROJECT_ROOT / "cache" / ".pipeline.lock"
+PIPELINE_LOCK_MAX_AGE_SECONDS = 4 * 3600  # 4 小时，超过视为僵尸锁
+
+
+def _read_lock() -> tuple[int, float] | None:
+    """读取锁文件，返回 (pid, timestamp)，不存在或格式错误返回 None。"""
+    if not PIPELINE_LOCK_FILE.exists():
+        return None
+    try:
+        content = PIPELINE_LOCK_FILE.read_text(encoding="utf-8").strip()
+        pid_str, ts_str = content.split(",")
+        return int(pid_str), float(ts_str)
+    except Exception:
+        return None
+
+
+def _write_lock() -> None:
+    """写入当前进程 PID 和时间戳。"""
+    PIPELINE_LOCK_FILE.write_text(f"{os.getpid()},{time.time()}", encoding="utf-8")
+
+
+def _clear_lock() -> None:
+    """清除锁文件（幂等）。"""
+    try:
+        if PIPELINE_LOCK_FILE.exists():
+            PIPELINE_LOCK_FILE.unlink()
+    except OSError:
+        pass
+
+
+def acquire_pipeline_lock() -> bool:
+    """尝试获取管线锁。若已有实例在运行，返回 False。"""
+    lock = _read_lock()
+    if lock is not None:
+        pid, ts = lock
+        age = time.time() - ts
+        if age < PIPELINE_LOCK_MAX_AGE_SECONDS and psutil.pid_exists(pid):
+            print(f"[PIPELINE] [LOCK] 已有管线实例在运行 (PID={pid}), 本次启动被拒绝")
+            return False
+        print(f"[PIPELINE] [LOCK] 发现僵尸锁 (PID={pid}, age={age:.0f}s), 清理后继续")
+        _clear_lock()
+    _write_lock()
+    print(f"[PIPELINE] [LOCK] 已获取管线锁 (PID={os.getpid()})")
+    return True
+
+
+def release_pipeline_lock() -> None:
+    """释放管线锁。"""
+    lock = _read_lock()
+    if lock is None:
+        return
+    pid, _ = lock
+    if pid == os.getpid():
+        _clear_lock()
+        print("[PIPELINE] [LOCK] 已释放管线锁")
 
 # ── 引入 settings.py 中的全局配置 ──────────────────────────────────────────────
 _CONFIG_DIR = str(PROJECT_ROOT / "config")
@@ -705,6 +765,12 @@ def run_pipeline(
     if date is None:
         date = datetime.now().strftime("%Y%m%d")
 
+    # 主流程获取进程锁；缺口补跑作为子调用，不重复获取/释放锁
+    if not _is_gap_fill:
+        if not acquire_pipeline_lock():
+            return False
+        atexit.register(release_pipeline_lock)
+
     # ── 缺口检测与自动回填（仅主流程触发，缺口补跑时跳过以免递归）──
     if not _is_gap_fill:
         _fill_pipeline_gaps(
@@ -974,6 +1040,10 @@ def run_pipeline(
         send_pipeline_report(date, total_duration, results)
     except Exception as e:
         print(f"[NOTIFY] 发送通知时出错: {e}")
+
+    # 主流程主动释放锁；atexit 兜底处理异常退出
+    if not _is_gap_fill:
+        release_pipeline_lock()
 
     return all_ok
 
