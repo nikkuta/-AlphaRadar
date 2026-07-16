@@ -186,8 +186,10 @@ def _get_trading_days_from_cache(end_date: str) -> list:
 
 
 def _fill_pipeline_gaps(target_date: str, **skip_flags):
-    """检测 0610 以来 signals 表的交易日缺口，自动补跑完整管线。
+    """检测 0610 以来 market_breadth 表的交易日缺口，自动补跑完整管线。
 
+    以 market_breadth 为准判断管线是否已跑完（该表每日必产出，不因无信号而缺失），
+    避免无信号日被误判为缺口而反复补跑。
     只补 target_date 之前缺失的日期，target_date 本身由主流程处理。
     历史日期自动跳过飞书拉取（无法回溯拉取历史消息）。
     """
@@ -204,8 +206,9 @@ def _fill_pipeline_gaps(target_date: str, **skip_flags):
 
     from core.db import get_connection
     conn = get_connection()
+    # market_breadth 是管线每日必出产物，比 signals 更能代表“管线已跑完”
     cursor = conn.execute(
-        "SELECT DISTINCT date FROM signals WHERE date >= ? AND date < ? ORDER BY date",
+        "SELECT DISTINCT date FROM market_breadth WHERE date >= ? AND date < ? ORDER BY date",
         (ANCHOR_DATE, target_date),
     )
     existing = set(row[0] for row in cursor.fetchall())

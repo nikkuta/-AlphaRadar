@@ -48,6 +48,19 @@ def run_signal_pool_summary(date: str = None, lookback_days: int = 5, dry_run: b
         print(f"[ERROR] 数据库不存在: {db_path}")
         return False
 
+    # 提前检查是否有信号数据：0 只信号是正常的无选股结果，不应视为失败
+    conn_check = get_connection()
+    try:
+        signal_count = conn_check.execute(
+            "SELECT COUNT(*) FROM signals WHERE date = ?", (date,)
+        ).fetchone()[0]
+    finally:
+        conn_check.close()
+
+    if signal_count == 0:
+        print(f"[OK] {date} 无信号数据，无需生成信号池总结")
+        return True
+
     from ai.signal_pool_summarizer import summarize_signal_pool
 
     result = summarize_signal_pool(trade_date=date, lookback_days=lookback_days)

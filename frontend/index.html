@@ -559,8 +559,9 @@ function initSupabase() {
 
 // ── 所有数据从 Supabase 实时获取，无本地 Mock ────────────
 
-// ── 可用日期（从 Supabase signals 表获取完整管线日期）────────
-// 只有 >= ANCHOR_DATE 的日期才有完整 6 步管线数据（signals + scoring + radar + theme）
+// ── 可用日期（从 Supabase market_breadth 表获取完整管线日期）────────
+// market_breadth 是管线每日必出产物；即便当日无信号股，仍有大盘宽度/情绪/主线数据。
+// 因此可用日期以 market_breadth 为准，而不是 signals（signals 在无信号日会为空）。
 const PIPELINE_ANCHOR = '20260611';
 let availableDates = [];
 let availableDatesLoaded = false;
@@ -572,7 +573,7 @@ async function loadAvailableDates() {
         return [];
     }
     try {
-        const { data } = await sbClient.from('signals').select('date').order('date', { ascending: false });
+        const { data } = await sbClient.from('market_breadth').select('date').order('date', { ascending: false });
         const seen = new Set();
         availableDates = [];
         (data || []).forEach(r => {
@@ -869,7 +870,7 @@ async function fetchSupabaseData(date) {
             .in('ts_code', ['000001.SH','399006.SZ','399001.SZ','000688.SH','000985.CSI','931643.CSI','399303.SZ']),
         sbClient.from('market_breadth').select('*').order('date', { ascending: true }).limit(60),
         sbClient.from('ai_radar_reports').select('market_summary,theme_clusters').eq('date', date).single(),
-        sbClient.from('signal_pool_summaries').select('summary').eq('date', date).single(),
+        sbClient.from('signal_pool_summaries').select('summary').eq('date', date).maybeSingle(),
         sbClient.from('signals').select('*').eq('date', date).eq('is_hidden', false).order('amount', { ascending: false }),
         sbClient.from('market_macro_daily').select('date,total_amount').order('date', { ascending: false }).limit(120),
     ]);
@@ -2311,20 +2312,20 @@ async function init() {
     useSupabase = initSupabase();
     setupFilterEvents();
 
-    // 从 Supabase 获取最新日期
+    // 从 Supabase 获取最新完整管线日期（以 market_breadth 为准，避免无信号日回退）
     let latest = null;
     if (useSupabase && sbClient) {
         try {
-            const { data: sigDates } = await sbClient.from('signals').select('date').order('date', { ascending: false }).limit(1);
-            if (sigDates && sigDates.length > 0) {
-                latest = sigDates[0].date.replace(/-/g, '');
+            const { data: breadthDates } = await sbClient.from('market_breadth').select('date').order('date', { ascending: false }).limit(1);
+            if (breadthDates && breadthDates.length > 0) {
+                latest = breadthDates[0].date.replace(/-/g, '');
                 console.log('[AlphaRadar] Supabase 最新日期:', latest);
             }
         } catch(e) {
             console.warn('[AlphaRadar] 获取 Supabase 最新日期失败:', e.message);
         }
     }
-    // 兜底：若 signals 表最新日期在锚点之前（残缺数据），从完整管线日期列表取值
+    // 兜底：若 market_breadth 最新日期在锚点之前（残缺数据），从完整管线日期列表取值
     if (!latest || latest < PIPELINE_ANCHOR) {
         const dates = await loadAvailableDates();
         latest = dates[0] || null;
