@@ -21,7 +21,7 @@ import sys
 import time
 import json
 import pandas as pd
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from collections import Counter
 
@@ -36,6 +36,7 @@ if _SRC_DIR not in sys.path:
 from config.settings import LOCAL_DATA_START_DATE  # noqa: E402
 from core.data_fetcher import get_stock_basic, get_daily_data, fetch_all_indices, get_index_data  # noqa: E402
 from engine.strategies import MomentumCoarseFilter  # noqa: E402
+from engine.strategy_ma10_pit import MA10GoldenPitFilter  # noqa: E402
 from engine.indicators import compute_indicators, compute_market_breadth, calculate_original_rs  # noqa: E402
 from engine.feature_extractor import extract_vcp_features  # noqa: E402
 from core.db import init_db, get_connection, upsert_market_breadth, upsert_signals, upsert_index_summary, upsert_daily_indicators, upsert_rs_daily  # noqa: E402
@@ -323,6 +324,74 @@ def main():
                     f"| K\u7ebf: {len(df)}\u5929"
                 )
 
+    # ── MA10 黄金坑二次筛选（盘后候选版）─────────────────────────────────────
+    # 设计意图：只筛最近 15 个交易日内被五关 breakout 选中的股票，
+    # 找出缩量回踩 MA10 附近的低吸候选，strategy='ma10_golden_pit'。
+    ma10_pit_hits = []
+    if SCAN_LIMIT <= 0 and large_cap_set is not None:
+        print("\n[MA10-PIT] 开始黄金坑二次筛选（最近 15 天 breakout 信号池）...")
+        try:
+            conn = get_connection()
+            cursor = conn.execute(
+                """
+                SELECT DISTINCT ts_code FROM signals
+                WHERE strategy = 'MomentumCoarseFilter'
+                  AND date >= ?
+                  AND date < ?
+                """,
+                ((datetime.strptime(END_DATE, "%Y%m%d") - timedelta(days=15)).strftime("%Y%m%d"), END_DATE),
+            )
+            pit_candidates = {row[0] for row in cursor.fetchall()}
+            conn.close()
+
+            # 排除今天已经出信号的票，避免 (date, ts_code) 主键冲突
+            today_signal_codes = {row["ts_code"] for row in signal_rows}
+            pit_candidates -= today_signal_codes
+
+            print(f"[MA10-PIT] 候选池: {len(pit_candidates)} 只（已排除今日 breakout 信号）")
+
+            for ts_code in sorted(pit_candidates):
+                try:
+                    df = get_daily_data(ts_code, start_date=START_DATE, end_date=END_DATE)
+                except Exception as e:
+                    print(f"[MA10-PIT] [WARN] {ts_code} 拉取 K 线失败: {e}")
+                    continue
+
+                if df.empty or df.iloc[-1]["trade_date"] != END_DATE:
+                    continue
+
+                result = MA10GoldenPitFilter.scan(df)
+                if not result.get("is_golden_pit"):
+                    continue
+
+                ind = compute_indicators(df, sh_index_df if not sh_index_df.empty else None)
+                if ind is None:
+                    continue
+                vcp = extract_vcp_features(df)
+                ind.update(vcp)
+                ind["date"] = END_DATE
+                ind["ts_code"] = ts_code
+                ind["name"] = stock_name.get(ts_code, "")
+                ind["industry"] = stock_industry.get(ts_code, "未知")
+                ind["strategy"] = "ma10_golden_pit"
+                ind["pattern_stage"] = ""
+                detail = result.get("details", {})
+                ind["flagpole_gain"] = detail.get("flagpole_gain", 0)
+                ind["ma10_ratio"] = detail.get("ma10_ratio", 0)
+                ind["vol_ratio_to_ma5"] = detail.get("vol_ratio_to_ma5", 0)
+                signal_rows.append(ind)
+                ma10_pit_hits.append(ts_code)
+                print(
+                    f"[MA10-PIT] {ts_code} {stock_name.get(ts_code, '')} "
+                    f"| 旗杆 {detail.get('flagpole_gain', '?')}% "
+                    f"| MA10比值 {detail.get('ma10_ratio', '?')} "
+                    f"| 缩量至 {detail.get('vol_ratio_to_ma5', '?')}"
+                )
+
+            print(f"[MA10-PIT] 完成: 命中 {len(ma10_pit_hits)} 只")
+        except Exception as e:
+            print(f"[MA10-PIT] [WARN] 二次筛选异常: {e}")
+
     # ── 保存 TOP100 成交额快照 (供 theme_radar 读取) ────────────────────
     # 分批重建时跳过：避免覆盖正确值，等全量扫描最后统一生成
     snap_df = None
@@ -458,6 +527,7 @@ def main():
         "signal_count": len(signal_rows),
         "vcp_count": len(vcp_hits),
         "breakout_count": len(breakout_hits),
+        "ma10_pit_count": len(ma10_pit_hits),
         "complete": True,
         "completed_at": datetime.now().isoformat(),
     }
@@ -474,6 +544,7 @@ def main():
     print(f"  信号入库: {len(signal_rows)} 只")
     print(f"  VCP 阵地构筑: {len(vcp_hits)} 只 {vcp_hits if vcp_hits else ''}")
     print(f"  终极突破确立: {len(breakout_hits)} 只 {breakout_hits if breakout_hits else ''}")
+    print(f"  MA10 黄金坑: {len(ma10_pit_hits)} 只 {ma10_pit_hits if ma10_pit_hits else ''}")
     print("=" * 60)
 
     # ── 防线淘汰分布 ───────────────────────────────────────────────────────

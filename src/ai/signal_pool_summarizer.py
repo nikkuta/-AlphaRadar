@@ -142,7 +142,7 @@ def _load_signals_raw(dates: List[str]) -> Dict[str, List[Dict[str, Any]]]:
         placeholders = ",".join("?" * len(dates))
         rows = conn.execute(
             f"SELECT date, ts_code, name, open, high, low, close, pct_chg, amount FROM signals "
-            f"WHERE date IN ({placeholders}) ORDER BY date, amount DESC",
+            f"WHERE date IN ({placeholders}) AND strategy = 'MomentumCoarseFilter' ORDER BY date, amount DESC",
             dates,
         ).fetchall()
 

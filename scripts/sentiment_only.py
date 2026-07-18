@@ -133,7 +133,7 @@ def run_sentiment_only(date: str = None, dry_run: bool = False) -> bool:
 
     try:
         rows = conn.execute(
-            "SELECT ts_code, name FROM signals WHERE date = ? ORDER BY ts_code",
+            "SELECT ts_code, name FROM signals WHERE date = ? AND strategy = 'MomentumCoarseFilter' ORDER BY ts_code",
             (date,),
         ).fetchall()
 

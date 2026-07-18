@@ -375,6 +375,35 @@
             当日无信号，请检查管线是否正常运行
         </div>
     </div>
+
+    <!-- MA10 黄金坑候选池 -->
+    <div class="flex items-center justify-between flex-wrap gap-2 mt-4">
+        <div class="flex items-center gap-1">
+            <h2 class="text-sm sm:text-base font-bold text-slate-200">🕳️ MA10 黄金坑候选 <span id="ma10SignalCount" class="text-slate-500 font-normal text-xs"></span></h2>
+        </div>
+    </div>
+    <div class="glass-card rounded-xl overflow-hidden section-body signals-body">
+        <div class="overflow-x-auto">
+            <table class="w-full text-xs sm:text-sm" id="ma10SignalTable">
+                <thead>
+                    <tr class="text-slate-500 border-b border-slate-700/50">
+                        <th class="text-left px-2 sm:px-3 py-2 font-medium w-14">代码</th>
+                        <th class="text-left px-2 sm:px-3 py-2 font-medium">名称</th>
+                        <th class="text-right px-2 sm:px-3 py-2 font-medium">涨幅</th>
+                        <th class="text-right px-2 sm:px-3 py-2 font-medium whitespace-nowrap">MA10比值</th>
+                        <th class="text-right px-2 sm:px-3 py-2 font-medium whitespace-nowrap">旗杆涨幅</th>
+                        <th class="text-right px-2 sm:px-3 py-2 font-medium whitespace-nowrap">量比</th>
+                    </tr>
+                </thead>
+                <tbody id="ma10SignalTableBody">
+                    <!-- JS 动态渲染 -->
+                </tbody>
+            </table>
+        </div>
+        <div id="ma10SignalEmpty" class="hidden p-8 text-center text-slate-500 text-sm">
+            当日无 MA10 黄金坑候选
+        </div>
+    </div>
 </section>
 </div>
 
@@ -474,6 +503,14 @@
             <!-- 信号日内容提示（仅追踪池进入时显示） -->
             <div id="signalDateHint" class="hidden text-center text-[11px] text-slate-500 mb-1.5 tracking-wide">
                 以下为信号日分析内容，非当日
+            </div>
+
+            <!-- MA10 黄金坑策略信息条 -->
+            <div id="ma10StrategyInfo" class="hidden glass-card rounded-lg p-2 sm:p-3 mb-3">
+                <div class="flex items-center gap-2 flex-wrap">
+                    <span class="text-[10px] bg-emerald-500/20 text-emerald-400 px-1.5 py-0.5 rounded font-semibold">MA10</span>
+                    <span id="ma10StrategyText" class="text-xs text-slate-300 font-mono"></span>
+                </div>
             </div>
 
             <!-- 分析 Tab 切换 -->
@@ -1629,15 +1666,28 @@ function renderSignalPool(signals) {
     const emptyDiv = document.getElementById('signalEmpty');
     const countEl = document.getElementById('signalCount');
 
+    const ma10Tbody = document.getElementById('ma10SignalTableBody');
+    const ma10EmptyDiv = document.getElementById('ma10SignalEmpty');
+    const ma10CountEl = document.getElementById('ma10SignalCount');
+
     if (!signals || signals.length === 0) {
         tbody.innerHTML = '';
         emptyDiv.classList.remove('hidden');
         countEl.textContent = '(0 条)';
+        ma10Tbody.innerHTML = '';
+        ma10EmptyDiv.classList.remove('hidden');
+        ma10CountEl.textContent = '(0 条)';
         return;
     }
     emptyDiv.classList.add('hidden');
     _allSignals = signals;
-    applySignalFilter(signals);
+
+    // 按 strategy 拆分两个池
+    const breakoutSignals = signals.filter(s => s.strategy !== 'ma10_golden_pit');
+    const ma10Signals = signals.filter(s => s.strategy === 'ma10_golden_pit');
+
+    applySignalFilter(breakoutSignals);
+    renderMa10SignalPool(ma10Signals);
 }
 
 function applySignalFilter(signals) {
@@ -1675,7 +1725,7 @@ function applySignalFilter(signals) {
         const hasSummary = !!(s.private_sentiment || matchedEssays.length > 0);
 
         return `<tbody class="signal-group">
-            <tr class="signal-row border-b border-slate-700/30" id="${rowId}" onclick="_klineSource='signals'; ${hasSummary ? `toggleSignalDetail('${detailId}','${rowId}');` : ''} openKlineModal('${s.ts_code}')">
+            <tr class="signal-row border-b border-slate-700/30" id="${rowId}" onclick="_klineSource='signals'; ${hasSummary ? `toggleSignalDetail('${detailId}','${rowId}');` : ''} openKlineModal('${s.ts_code}', null, '${s.date}')">
                 <td class="px-2 sm:px-3 py-3 font-mono text-slate-400 text-[10px] sm:text-xs">${(s.ts_code || '').replace('.SZ','').replace('.SH','')}</td>
                 <td class="px-2 sm:px-3 py-3 font-medium text-slate-200 whitespace-nowrap">${s.name} ${badges.join('')}</td>
                 <td class="px-2 sm:px-3 py-3 text-right font-mono ${pctCls}">${pctSign}${(s.pct_chg || 0).toFixed(2)}%</td>
@@ -1693,6 +1743,52 @@ function applySignalFilter(signals) {
                     </div>
                 </td>
             </tr>` : ''}
+        </tbody>`;
+    }).join('');
+}
+
+// ── MA10 黄金坑候选池渲染 ──
+function renderMa10SignalPool(signals) {
+    const tbody = document.getElementById('ma10SignalTableBody');
+    const emptyDiv = document.getElementById('ma10SignalEmpty');
+    const countEl = document.getElementById('ma10SignalCount');
+
+    if (!signals || signals.length === 0) {
+        tbody.innerHTML = '';
+        emptyDiv.classList.remove('hidden');
+        countEl.textContent = '(0 条)';
+        return;
+    }
+    emptyDiv.classList.add('hidden');
+
+    // 按旗杆涨幅降序
+    const sorted = [...signals].sort((a, b) => {
+        const ga = parseFloat(a.flagpole_gain || 0);
+        const gb = parseFloat(b.flagpole_gain || 0);
+        return gb - ga;
+    });
+
+    countEl.textContent = `(${sorted.length} 条)`;
+
+    tbody.innerHTML = sorted.map((s, i) => {
+        const pctCls = s.pct_chg >= 0 ? 'text-up' : 'text-down';
+        const pctSign = s.pct_chg >= 0 ? '+' : '';
+        const ma10Ratio = s.ma10_ratio ? parseFloat(s.ma10_ratio).toFixed(3) : '—';
+        const flagpoleGain = s.flagpole_gain ? parseFloat(s.flagpole_gain).toFixed(1) + '%' : '—';
+        const volRatio = s.vol_ratio_to_ma5 ? parseFloat(s.vol_ratio_to_ma5).toFixed(2) : '—';
+
+        const detailId = `ma10-detail-${i}`;
+        const rowId = `ma10-row-${i}`;
+
+        return `<tbody class="signal-group">
+            <tr class="signal-row border-b border-slate-700/30" id="${rowId}" onclick="_klineSource='ma10'; openKlineModal('${s.ts_code}', null, '${s.date}')">
+                <td class="px-2 sm:px-3 py-3 font-mono text-slate-400 text-[10px] sm:text-xs">${(s.ts_code || '').replace('.SZ','').replace('.SH','')}</td>
+                <td class="px-2 sm:px-3 py-3 font-medium text-slate-200 whitespace-nowrap">${s.name} <span class="text-[10px] bg-emerald-500/20 text-emerald-400 px-1 rounded">MA10</span></td>
+                <td class="px-2 sm:px-3 py-3 text-right font-mono ${pctCls}">${pctSign}${(s.pct_chg || 0).toFixed(2)}%</td>
+                <td class="px-2 sm:px-3 py-3 text-right font-mono text-emerald-300 text-[10px] sm:text-xs">${ma10Ratio}</td>
+                <td class="px-2 sm:px-3 py-3 text-right font-mono text-amber-300 text-[10px] sm:text-xs">${flagpoleGain}</td>
+                <td class="px-2 sm:px-3 py-3 text-right font-mono text-slate-400 text-[10px] sm:text-xs">${volRatio}</td>
+            </tr>
         </tbody>`;
     }).join('');
 }
@@ -1845,6 +1941,19 @@ async function openKlineModal(tsCode, signalData = null, signalDate = null) {
 
     renderModalEssays(signal);
     switchTab('essay');
+
+    // ── MA10 黄金坑策略信息条 ──
+    const ma10InfoEl = document.getElementById('ma10StrategyInfo');
+    const ma10TextEl = document.getElementById('ma10StrategyText');
+    if (signal.strategy === 'ma10_golden_pit') {
+        const flagpole = signal.flagpole_gain ? parseFloat(signal.flagpole_gain).toFixed(1) + '%' : '—';
+        const ma10Ratio = signal.ma10_ratio ? parseFloat(signal.ma10_ratio).toFixed(3) : '—';
+        const volRatio = signal.vol_ratio_to_ma5 ? parseFloat(signal.vol_ratio_to_ma5).toFixed(2) + '倍' : '—';
+        ma10TextEl.textContent = `旗杆 ${flagpole} | 回踩MA10 ${ma10Ratio} | 缩量至${volRatio}`;
+        ma10InfoEl.classList.remove('hidden');
+    } else {
+        ma10InfoEl.classList.add('hidden');
+    }
 
     // ── 隐藏 tab 面板 + 全屏显示 + 更新 URL hash ──
     // CSS body.kline-open .tab-panel { display: none !important } 自动隐藏内容

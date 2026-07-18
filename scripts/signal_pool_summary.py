@@ -52,7 +52,7 @@ def run_signal_pool_summary(date: str = None, lookback_days: int = 5, dry_run: b
     conn_check = get_connection()
     try:
         signal_count = conn_check.execute(
-            "SELECT COUNT(*) FROM signals WHERE date = ?", (date,)
+            "SELECT COUNT(*) FROM signals WHERE date = ? AND strategy = 'MomentumCoarseFilter'", (date,)
         ).fetchone()[0]
     finally:
         conn_check.close()

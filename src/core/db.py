@@ -97,6 +97,10 @@ CREATE TABLE IF NOT EXISTS signals (
     technical_commentary    TEXT DEFAULT '',
     -- V3.13 情绪/概念 JSON 缓存（复用原 scoring_json 字段）
     scoring_json            TEXT DEFAULT '{}',
+    -- V3.14 MA10 黄金坑特征
+    flagpole_gain           REAL DEFAULT 0,
+    ma10_ratio              REAL DEFAULT 0,
+    vol_ratio_to_ma5        REAL DEFAULT 0,
     PRIMARY KEY (date, ts_code)
 );
 """
@@ -364,6 +368,10 @@ def init_db():
             ("matched_essays", "'[]'"),
             # V3.0 rs_strength 替换旧 rs_rating
             ("rs_strength", "0"),
+            # V3.14 MA10 黄金坑特征
+            ("flagpole_gain", "0"),
+            ("ma10_ratio", "0"),
+            ("vol_ratio_to_ma5", "0"),
         ]:
             if col not in cols_signals:
                 conn.execute(f"ALTER TABLE signals ADD COLUMN {col} DEFAULT {default}")
@@ -420,6 +428,10 @@ def upsert_signals(conn: sqlite3.Connection, rows: list):
         row.setdefault("technical_commentary", "")
         # V3.13 情绪/概念 JSON 缓存
         row.setdefault("scoring_json", "{}")
+        # V3.14 MA10 黄金坑特征
+        row.setdefault("flagpole_gain", 0)
+        row.setdefault("ma10_ratio", 0)
+        row.setdefault("vol_ratio_to_ma5", 0)
 
     conn.executemany(
         """
@@ -438,7 +450,8 @@ def upsert_signals(conn: sqlite3.Connection, rows: list):
             base_high_resistance, base_max_depth_pct, pivot_low,
             atr_5, atr_20, atr_60, closing_range_pct,
             trade_plan, technical_commentary,
-            scoring_json
+            scoring_json,
+            flagpole_gain, ma10_ratio, vol_ratio_to_ma5
         ) VALUES (
             :date, :ts_code, :name, :industry,
             :open, :high, :low, :close, :vol, :amount, :pct_chg,
@@ -454,7 +467,8 @@ def upsert_signals(conn: sqlite3.Connection, rows: list):
             :base_high_resistance, :base_max_depth_pct, :pivot_low,
             :atr_5, :atr_20, :atr_60, :closing_range_pct,
             :trade_plan, :technical_commentary,
-            :scoring_json
+            :scoring_json,
+            :flagpole_gain, :ma10_ratio, :vol_ratio_to_ma5
         )
         ON CONFLICT(date, ts_code) DO UPDATE SET
             name=excluded.name, industry=excluded.industry,
@@ -485,7 +499,10 @@ def upsert_signals(conn: sqlite3.Connection, rows: list):
             atr_5=excluded.atr_5, atr_20=excluded.atr_20, atr_60=excluded.atr_60,
             closing_range_pct=excluded.closing_range_pct,
             trade_plan=excluded.trade_plan,
-            technical_commentary=excluded.technical_commentary
+            technical_commentary=excluded.technical_commentary,
+            flagpole_gain=excluded.flagpole_gain,
+            ma10_ratio=excluded.ma10_ratio,
+            vol_ratio_to_ma5=excluded.vol_ratio_to_ma5
             -- private_sentiment 和 scoring_json 由 sentiment_only / concept_only 维护，
             -- scan_market.py 不应覆盖这两个字段
         """,

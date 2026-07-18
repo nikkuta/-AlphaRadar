@@ -122,11 +122,27 @@ class MomentumCoarseFilter:
             return result
 
         # ── 5. 温和爆量引擎 (1.2x ~ 3.0x) ────────────────────────────────
+        # 涨停封死例外：早盘即涨停会导致成交量被制度锁死，不能因此判定无资金认可。
+        # 若收盘接近最高价（收盘强度 ≥ 90%）且涨幅已达涨停阈值×0.95，量比下限放宽至 1.0。
+        ts_code = str(df["ts_code"].iloc[-1]) if "ts_code" in df.columns else ""
+        limit_threshold = 19.5 if ts_code.startswith(("30", "68")) else 9.8
+        range_t0 = high.iloc[-1] - low.iloc[-1]
+        if range_t0 > 0:
+            closing_range = (close.iloc[-1] - low.iloc[-1]) / range_t0 * 100
+        else:
+            closing_range = 100.0 if df["pct_chg"].iloc[-1] >= limit_threshold * 0.95 else 0.0
+
+        is_locked_limit_up = (
+            df["pct_chg"].iloc[-1] >= limit_threshold * 0.95
+            and closing_range >= 90.0
+        )
+        vol_ratio_min = 1.0 if is_locked_limit_up else 1.2
+
         vol_ratio = vol.iloc[-1] / ma5_vol.iloc[-2]
-        if not (1.2 <= vol_ratio <= 3.0):
+        if not (vol_ratio_min <= vol_ratio <= 3.0):
             result["details"] = {
                 "step_failed": "Volume",
-                "reason": f"Vol ratio {vol_ratio:.2f} out of [1.2, 3.0]",
+                "reason": f"Vol ratio {vol_ratio:.2f} out of [{vol_ratio_min}, 3.0]",
             }
             return result
 

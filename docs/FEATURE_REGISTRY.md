@@ -35,6 +35,29 @@
 
 **关键设计**：小盘股照常拉 K 线、计算 MA/RS、写入 `daily_indicators`/`rs_daily`、参与 `market_breadth` 宽度统计——仅跳过五关筛选。K 线数据和 market_breadth 完全不受影响。
 
+### 1.1-B MA10 极致缩量黄金坑（二次筛选）🆕 V3.14
+**文件**: `src/engine/strategy_ma10_pit.py` → `MA10GoldenPitFilter.scan()`
+
+| 条件 | 规则 | 状态 |
+|------|------|------|
+| 筛选范围 | 最近 15 个交易日内被 `MomentumCoarseFilter` 选中的股票 | ✅ 已实现 |
+| 市值门槛 | 总市值 ≥ 300亿（`total_mv >= 3,000,000` 万元） | ✅ 已实现 |
+| 非 ST | 代码/名称不含 ST | ✅ 已实现 |
+| 旗杆前置 | 近 15 日最大累计涨幅 ≥ 20%（30/68 开头 ≥ 25%） | ✅ 已实现 |
+| 回踩 MA10 | `0.97 <= close / ma10 <= 1.03` | ✅ 已实现 |
+| 冰点缩量 | 当日成交量 < 0.9 × **前一日** MA5（与五关突破同一基准） | ✅ 已实现 |
+| 趋势保护 | MA10 走平或向上（`ma10.iloc[-1] >= ma10.iloc[-2]`） | ✅ 已实现 |
+| 非涨停 | 今日不能是涨停（仍在主升浪，非回踩） | ✅ 已实现 |
+| 去重 | 同票同日只写一条 `ma10_golden_pit` | ✅ 已实现 |
+
+**关键逻辑**：
+- 该策略是**盘后候选版**，收盘后筛选符合洗盘特征的龙头，第二天 14:45-14:55 人工看盘口决定是否低吸
+- 与 `MomentumCoarseFilter` 完全独立，命中后 `signals.strategy = 'ma10_golden_pit'`
+- 前端拆分为两个表：上方「信号池 · 选股成果」（breakout），下方「MA10 黄金坑候选」（低吸）
+- K 线弹窗头部新增 MA10 策略信息条：`旗杆 X% | 回踩MA10 X.XXX | 缩量至X.XX倍`
+- `signals` 表新增 `flagpole_gain` / `ma10_ratio` / `vol_ratio_to_ma5` 三列
+- AI 总结 / 概念标签 / 情绪匹配仅处理 `MomentumCoarseFilter` 信号，MA10 信号不参与
+
 ### 1.2 技术指标计算
 **文件**: `src/engine/indicators.py` → `compute_indicators()`
 

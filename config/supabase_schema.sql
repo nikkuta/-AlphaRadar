@@ -67,6 +67,10 @@ CREATE TABLE IF NOT EXISTS signals (
     technical_commentary    TEXT DEFAULT '',
     -- V3.13 情绪/概念 JSON 缓存（复用原 scoring_json 字段）
     scoring_json            TEXT DEFAULT '{}',
+    -- V3.14 MA10 黄金坑特征
+    flagpole_gain           REAL DEFAULT 0,
+    ma10_ratio              REAL DEFAULT 0,
+    vol_ratio_to_ma5        REAL DEFAULT 0,
     PRIMARY KEY (date, ts_code)
 );
 

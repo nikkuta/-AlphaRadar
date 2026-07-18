@@ -100,7 +100,7 @@ def run_concept_only(date: str = None, dry_run: bool = False) -> bool:
 
     try:
         rows = conn.execute(
-            "SELECT ts_code, name, industry, scoring_json FROM signals WHERE date = ? ORDER BY ts_code",
+            "SELECT ts_code, name, industry, scoring_json FROM signals WHERE date = ? AND strategy = 'MomentumCoarseFilter' ORDER BY ts_code",
             (date,),
         ).fetchall()
 
