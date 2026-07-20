@@ -1182,11 +1182,9 @@ function renderCockpit(traffic, indices, style) {
     const styleKey = `${style.style_direction || '—'}_${style.style_stable ? '稳定' : '波动'}`;
     const styleInfo = styleLabelMap[styleKey] || { label: '—', cls: 'bg-slate-600 text-slate-400' };
 
-    // 闸门数值段：破的指标红色标注（CLOSED 时哪条腿破了）
+    // 闸门数值段
     const c250 = traffic.count_250y, c250ma = traffic.count_250y_ma10;
     const w50 = traffic.width_50, w50ma = traffic.width_50_ma10;
-    const c250Weak = gate === 'CLOSED' && c250 != null && c250ma != null && c250 < c250ma;
-    const w50Weak = gate === 'CLOSED' && w50 != null && w50ma != null && w50 < w50ma;
     const c250Txt = c250 != null ? `${c250}/${c250ma}` : '—';
     const w50Txt = w50 != null ? `${w50}%/${w50ma}%` : '—';
 
@@ -1195,9 +1193,9 @@ function renderCockpit(traffic, indices, style) {
             ${gateLabel}
         </span>
         <span class="text-slate-600 text-xs">·</span>
-        <span class="text-xs ${c250Weak ? 'text-red-400 font-bold' : 'text-slate-300'}">新高 ${c250Txt}</span>
+        <span class="text-xs text-slate-300">新高 ${c250Txt}</span>
         <span class="text-slate-600 text-xs">·</span>
-        <span class="text-xs ${w50Weak ? 'text-red-400 font-bold' : 'text-slate-300'}">50日线 ${w50Txt}</span>
+        <span class="text-xs text-slate-300">50日线 ${w50Txt}</span>
         <span class="text-slate-600 text-xs">·</span>
         <span class="px-2 py-0.5 rounded-full text-xs font-semibold ${styleInfo.cls}">${styleInfo.label}</span>`;
 }
@@ -1388,7 +1386,7 @@ function renderBreadthCharts(breadth, selectedDate) {
     });
 }
 
-// ── 1B-extra: 两市成交额趋势（MA10 + MA60） ───────────────────
+// ── 1B-extra: 两市成交额趋势（MA10） ───────────────────
 function renderAmountChart(amountHistory, selectedDate) {
     const dom = document.getElementById('chartTotalAmount');
     const labelEl = document.getElementById('totalAmountToday');
@@ -1399,7 +1397,7 @@ function renderAmountChart(amountHistory, selectedDate) {
     const dates = amountHistory.map(d => d.date);
     const amounts = amountHistory.map(d => d.amount);
 
-    // 计算 MA10 / MA60
+    // 计算 MA10
     const calcMA = (arr, n) => {
         const result = [];
         for (let i = 0; i < arr.length; i++) {
@@ -1411,18 +1409,15 @@ function renderAmountChart(amountHistory, selectedDate) {
         return result;
     };
     const ma10 = calcMA(amounts, 10);
-    const ma60 = calcMA(amounts, 60);
 
     const lastIdx = amounts.length - 1;
     const todayAmt = amounts[lastIdx];
     const todayMA10 = ma10[lastIdx];
-    const todayMA60 = ma60[lastIdx];
     // 格式化成交额：万/万亿
     const fmtAmt = (v) => v >= 10000 ? (v/10000).toFixed(1) + '万亿' : v + '亿';
     const dateLabel = selectedDate ? (selectedDate.slice(4,6) + '/' + selectedDate.slice(6,8)) : '今日';
     labelEl.textContent = dateLabel + ': ' + fmtAmt(todayAmt)
-        + (todayMA10 != null ? '  MA10: ' + fmtAmt(todayMA10) : '')
-        + (todayMA60 != null ? '  MA60: ' + fmtAmt(todayMA60) : '');
+        + (todayMA10 != null ? '  MA10: ' + fmtAmt(todayMA10) : '');
 
     if (chartAmountInstance) chartAmountInstance.dispose();
     chartAmountInstance = echarts.init(dom);
@@ -1463,12 +1458,6 @@ function renderAmountChart(amountHistory, selectedDate) {
                 name: 'MA10', type: 'line', data: ma10,
                 lineStyle: { color: '#38bdf8', width: 1.5, type: 'dashed' },
                 itemStyle: { color: '#38bdf8' },
-                symbol: 'none',
-            },
-            {
-                name: 'MA60', type: 'line', data: ma60,
-                lineStyle: { color: '#94a3b8', width: 1.5, type: 'dashed' },
-                itemStyle: { color: '#94a3b8' },
                 symbol: 'none',
             },
         ],
