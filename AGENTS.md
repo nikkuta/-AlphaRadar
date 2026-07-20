@@ -109,7 +109,7 @@ Supabase PostgreSQL
 │   │   ├── strategies.py           # 五道关卡动量粗筛
 │   │   └── feature_extractor.py    # VCP 形态特征
 │   ├── radar/                      # 盘后雷达
-│   │   ├── market_radar.py         # 大盘趋势红绿灯状态机
+│   │   ├── market_radar.py         # 大盘趋势宽度闸门
 │   │   └── theme_radar.py          # 主线雷达（TOP100 + AI 聚类）
 │   ├── crawlers/                   # 外部数据源适配器
 │   │   ├── feishu_adapter.py       # 飞书小作文适配 + 缓存
@@ -124,7 +124,7 @@ Supabase PostgreSQL
 │   ├── pipeline.py                 # 每日盘后主流程编排
 │   ├── scan_market.py              # 全市场扫描
 │   ├── sync_to_supabase.py         # SQLite → Supabase 同步
-│   ├── market_radar.py             # 大盘雷达 CLI
+│   ├── market_radar.py             # 大盘雷达 CLI（双指标宽度闸门）
 │   ├── theme_radar.py              # 主线雷达 CLI
 │   ├── preflight.py                # 管线前置校验
 │   ├── pre-commit                  # Git hook 模板

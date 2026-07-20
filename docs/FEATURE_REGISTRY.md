@@ -278,28 +278,27 @@ result = compute_market_breadth(all_stock_data, target_date)
 
 ---
 
-## 七、大盘趋势 (V3.8-L 二级嵌套状态机)
+## 七、大盘趋势 (V3.16 双指标宽度闸门)
 
 **文件**: `src/radar/market_radar.py`
 
-**核心逻辑** (V3.8-L 重构):
-1. 分析中证全指 MA20/MA60 方向 → 第一级: 基座判定（多头/震荡/空头）
-2. 读取市场宽度 count_250y + width_50 + 昨日 count_250y → 第二级: 剧本判定
-3. 读取两市成交额 ratio（当日/SMA60）→ 量价共振验证
-4. 输出趋势 + 仓位建议
-5. 风格 Delta（科创创业50 vs 国证2000）
-6. 写入 `market_macro_daily` 表
+**核心逻辑** (V3.16 重构):
+1. 读取市场宽度 `count_250y` 及其滚动 MA10 → 判断强势股动能是否处于扩张
+2. 读取市场宽度 `width_50` 及其滚动 MA10 → 判断市场宽度是否处于扩张
+3. 双强则 `breadth_gate = OPEN`，允许开新仓；否则 `CLOSED`，禁止开新仓（含一强一弱）
+4. 风格 Delta（科创创业50 vs 国证2000）继续保留，作为大小盘风格提示
+5. 写入 `market_macro_daily` 表
 
-**V3.8-L 状态机**:
-| 基座 | 剧本 | 触发条件 | 仓位 | width_50 修正 |
-|------|------|----------|------|-------------|
-| 🟢 多头 | 共振向上 | count≥MA10 ∧ ≥昨日 ∧ ≥30 | 100% | ≥75%→高潮警报 |
-| 🟢 多头 | 动量转移 | count≥MA10 ∧ <昨日 | 50% | — |
-| 🟢 多头 | 核心破位 | count<MA10 | 30% | — |
-| 🟡 震荡 | 量价共振 | count≥MA10 ∧ ≥昨日 ∧ ≥50 ∧ ratio>1.0 | 75% | — |
-| 🟡 震荡 | 局部抱团 | count≥MA10 ∧ ≥20 | 50% | ≤30%→冰点试错30% |
-| 🟡 震荡 | 全面退潮 | count<MA10 ∨ <20 | 30% | — |
-| 🔴 空头 | 绝对空头 | 无条件（无视count） | 0% | ≤20%→纳入观察 |
+**闸门规则**:
+| 条件 | breadth_gate | 说明 |
+|------|--------------|------|
+| count_250y ≥ MA10 ∧ width_50 ≥ MA10 | OPEN | 强势股动能 + 市场宽度双扩张，允许开新仓 |
+| count_250y < MA10 | CLOSED/c250 | 强势股动能退潮，回避 |
+| width_50 < MA10 | CLOSED/w50 | 市场宽度退潮，回避 |
+| 双破 | CLOSED/both | 系统性退潮 |
+| MA10 为 0/None | CLOSED/insufficient | 数据不足 |
+
+> 注：V3.8-L 及更早的红绿灯二级状态机已移除；旧字段 `traffic_climate`、`momentum_state`、`action_instruction`、`max_position_pct` 在 `market_macro_daily` 表中保留以兼容历史数据，但新数据不再写入。
 
 **用法**:
 ```bash
@@ -473,7 +472,7 @@ python src/crawlers/feishu_adapter.py --clear-cache    # 清除当日缓存后�
 | signals | 突破信号 | date, ts_code, scoring_json, confidence_score, trade_plan（V3.13 起三维打分/AI看图模块已删除，旧字段保留兼容但默认不再更新） |
 | market_breadth | 市场宽度 | date, count_250y, width_50 |
 | index_summary | 指数摘要 | date, ts_code, close, pct_chg |
-| market_macro_daily | 趋势状态 | date, traffic_climate, momentum_state, style_direction, action_instruction |
+| market_macro_daily | 趋势状态 | date, breadth_gate, count_250y, count_250y_ma10, width_50, width_50_ma10, style_direction（旧字段 traffic_climate/momentum_state/action_instruction/max_position_pct 保留兼容历史数据） |
 | top_100_history | TOP100历史 | date, ts_code, name, amount, pct_chg |
 | ai_radar_reports | AI聚类报告 | date, theme_clusters (JSON) |
 | daily_indicators | 全市场每日指标 | date, ts_code, open, high, low, close, vol, vol_ma5, ma5, ma10, ma20 |

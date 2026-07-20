@@ -30,9 +30,6 @@
     <style>
         body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif; }
         .glass-card { background: rgba(30, 41, 59, 0.85); backdrop-filter: blur(12px); border: 1px solid rgba(148, 163, 184, 0.12); }
-        .traffic-green { background: linear-gradient(135deg, #166534, #22c55e); }
-        .traffic-yellow { background: linear-gradient(135deg, #854d0e, #eab308); }
-        .traffic-red { background: linear-gradient(135deg, #7f1d1d, #ef4444); }
         .pulse-dot { animation: pulse 2s infinite; }
         @keyframes pulse { 0%,100% { opacity:1 } 50% { opacity:0.5 } }
         /* Theme cards */
@@ -934,10 +931,11 @@ async function fetchSupabaseData(date) {
             ts_code: i.ts_code || '', name: i.name, close: i.close, pct_chg: i.pct_chg
         })),
         traffic: {
-            traffic_climate: macro?.traffic_climate || 'yellow',
-            momentum_state: macro?.momentum_state || '—',
-            action_instruction: macro?.action_instruction || '—',
-            max_position_pct: macro?.max_position_pct || 0,
+            breadth_gate: macro?.breadth_gate || null,
+            count_250y: macro?.count_250y ?? null,
+            count_250y_ma10: macro?.count_250y_ma10 ?? null,
+            width_50: macro?.width_50 ?? null,
+            width_50_ma10: macro?.width_50_ma10 ?? null,
             index_close: macro?.index_close || 0,
             index_pct_chg: csiAll?.pct_chg ?? (macro?.index_pct_chg || 0),
         },
@@ -1120,18 +1118,21 @@ function renderPipelineInfo(data) {
     }
 }
 
-// ── 1A. 驾驶舱：六大指数 + 大盘状态 + 风格 ──────────────
+// ── 1A. 驾驶舱：六大指数 + 宽度闸门 + 风格 ──────────────
 function renderCockpit(traffic, indices, style) {
-    const climate = traffic.traffic_climate?.toLowerCase() || 'yellow';
-    const iconMap = { green: '🟢', yellow: '🟡', red: '🔴' };
-    const labelMap = { green: '多头', yellow: '震荡', red: '空头' };
-
-    const climateColorMap = {
-        green: 'bg-green-500/20 text-green-400 border-green-500/30',
-        yellow: 'bg-yellow-500/20 text-yellow-400 border-yellow-500/30',
-        red: 'bg-red-500/20 text-red-400 border-red-500/30',
-    };
-    const climateBadge = climateColorMap[climate] || climateColorMap.yellow;
+    // V3.15: 宽度闸门徽章（OPEN/CLOSED，历史日期无数据显灰色）
+    const gate = traffic.breadth_gate || null;
+    let gateBadge, gateLabel;
+    if (gate === 'OPEN') {
+        gateBadge = 'bg-green-500/20 text-green-400 border-green-500/30';
+        gateLabel = '闸门 OPEN';
+    } else if (gate === 'CLOSED') {
+        gateBadge = 'bg-red-500/20 text-red-400 border-red-500/30';
+        gateLabel = '闸门 CLOSED';
+    } else {
+        gateBadge = 'bg-slate-600/40 text-slate-400 border-slate-600/30';
+        gateLabel = '—';
+    }
 
     // ── 上排：六大指数迷你卡 ──
     const displayIndices = [
@@ -1176,19 +1177,23 @@ function renderCockpit(traffic, indices, style) {
     };
     const styleKey = `${style.style_direction || '—'}_${style.style_stable ? '稳定' : '波动'}`;
     const styleInfo = styleLabelMap[styleKey] || { label: '—', cls: 'bg-slate-600 text-slate-400' };
-    const position = traffic.max_position_pct || 0;
-    
+
+    // 闸门数值段：破的指标红色标注（CLOSED 时哪条腿破了）
+    const c250 = traffic.count_250y, c250ma = traffic.count_250y_ma10;
+    const w50 = traffic.width_50, w50ma = traffic.width_50_ma10;
+    const c250Weak = gate === 'CLOSED' && c250 != null && c250ma != null && c250 < c250ma;
+    const w50Weak = gate === 'CLOSED' && w50 != null && w50ma != null && w50 < w50ma;
+    const c250Txt = c250 != null ? `${c250}/${c250ma}` : '—';
+    const w50Txt = w50 != null ? `${w50}%/${w50ma}%` : '—';
+
     document.getElementById('cockpitStatus').innerHTML = `
-        <span class="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-bold border ${climateBadge}">
-            <span>${iconMap[climate] || '🟡'}</span>${labelMap[climate] || '震荡'}
+        <span class="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-bold border ${gateBadge}">
+            ${gateLabel}
         </span>
         <span class="text-slate-600 text-xs">·</span>
-        <span class="text-slate-200 text-xs font-medium">${traffic.momentum_state || '—'}</span>
+        <span class="text-xs ${c250Weak ? 'text-red-400 font-bold' : 'text-slate-300'}">新高 ${c250Txt}</span>
         <span class="text-slate-600 text-xs">·</span>
-        <span class="text-slate-300 text-xs">${traffic.action_instruction || '—'}</span>
-        <span class="text-slate-600 text-xs">·</span>
-        <span class="text-slate-400 text-xs">仓位</span>
-        <span class="font-mono font-bold text-sm text-white">${position}%</span>
+        <span class="text-xs ${w50Weak ? 'text-red-400 font-bold' : 'text-slate-300'}">50日线 ${w50Txt}</span>
         <span class="text-slate-600 text-xs">·</span>
         <span class="px-2 py-0.5 rounded-full text-xs font-semibold ${styleInfo.cls}">${styleInfo.label}</span>`;
 }
@@ -2623,10 +2628,12 @@ function initModalChat() {
         scoring_json: signal.scoring_json || '{}',
         private_sentiment: signal.private_sentiment || '',
         matched_essays: signal.matched_essays || '[]',
-        // V3.13: 大盘市场上下文（AI对话需要）
-        market_climate: allData?.traffic?.traffic_climate || '',
-        market_momentum: allData?.traffic?.momentum_state || '',
-        market_action: allData?.traffic?.action_instruction || '',
+        // V3.15: 大盘宽度闸门上下文（AI对话需要）
+        market_gate: allData?.traffic?.breadth_gate || '',
+        market_c250: allData?.traffic?.count_250y ?? '',
+        market_c250_ma10: allData?.traffic?.count_250y_ma10 ?? '',
+        market_w50: allData?.traffic?.width_50 ?? '',
+        market_w50_ma10: allData?.traffic?.width_50_ma10 ?? '',
         market_style: allData?.style?.style_direction || '',
         theme_name: allData?.theme?.clusters?.[0]?.cluster_name || '',
     };

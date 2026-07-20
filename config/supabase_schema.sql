@@ -193,11 +193,17 @@ CREATE TABLE IF NOT EXISTS market_macro_daily (
     momentum_state      TEXT,
     action_instruction  TEXT,
     max_position_pct    INTEGER,
+    breadth_gate        TEXT,
+    width_50_ma10       REAL,
     style_delta         REAL,
     style_direction     TEXT,
     style_stable        INTEGER,
     width_50_extreme    TEXT
 );
+
+-- ── 迁移: V3.15 宽度闸门列（已存在库执行） ─────────────────────
+ALTER TABLE market_macro_daily ADD COLUMN IF NOT EXISTS breadth_gate TEXT;
+ALTER TABLE market_macro_daily ADD COLUMN IF NOT EXISTS width_50_ma10 REAL;
 
 -- ── 5. top_100_history TOP100 历史 (霸榜值) ───────────────────
 CREATE TABLE IF NOT EXISTS top_100_history (

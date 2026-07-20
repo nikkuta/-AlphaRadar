@@ -212,50 +212,44 @@ def translate_chase_risk(
                 f"价格有安全边际，回踩不破MA10是理想买点")
 
 
-def build_market_narrative(
-    climate: str, momentum: str, action: str,
-    market_style: str, traffic_score: int
-) -> str:
-    """大盘趋势状态机 → 自然语言叙述。
+def _to_num(v):
+    """前端注入字段可能是数字或空字符串，统一转 float 或 None。"""
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
 
-    来源: scoring_engine.py L471-529
+
+def build_market_narrative(
+    gate: str, c250, c250_ma10, w50, w50_ma10, market_style: str
+) -> str:
+    """宽度闸门 → 自然语言叙述 (V3.15)。
+
+    替代原红绿灯状态机叙述（气候×剧本矩阵已随 V3.15 移除）。
+    闸门只管开关，不给仓位建议 — 仓位由用户自决。
     """
-    if climate == "green":
-        if action == "高潮警报":
-            narrative = (f"[GREEN] 多头·{momentum} → {action}。"
-                         f"大盘结构健康但宽度已达高潮，已有仓位需追踪止盈，不开新仓。仓位上限 0%。")
-        elif action == "重拳出击":
-            narrative = (f"[GREEN] 多头·{momentum} → {action}。"
-                         f"大盘 MA60/MA20 多头排列 + 新高数共振向上，安全做多环境。仓位可积极，上限 100%。")
-        elif action == "防守主线":
-            narrative = (f"[GREEN] 多头·{momentum} → {action}。"
-                         f"大盘结构仍在但动量衰减，只做主线方向，仓位减半，上限 50%。")
-        elif action == "持守观望":
-            narrative = (f"[GREEN] 多头·{momentum} → {action}。"
-                         f"大盘结构尚好但核心动量已跌破均线，趋势存疑，轻仓跟踪观察。仓位上限 30%。")
+    c250_n, c250ma_n = _to_num(c250), _to_num(c250_ma10)
+    w50_n, w50ma_n = _to_num(w50), _to_num(w50_ma10)
+
+    if gate == "OPEN":
+        narrative = (f"[OPEN] 宽度闸门开启 — 新高家数 {c250} 站上其MA10({c250_ma10})，"
+                     f"50日线上占比 {w50}% 站上其MA10({w50_ma10}%)。"
+                     f"先锋与广度双强共振，环境允许开新仓。")
+    elif gate == "CLOSED":
+        c250_weak = c250_n is not None and c250ma_n is not None and c250_n < c250ma_n
+        w50_weak = w50_n is not None and w50ma_n is not None and w50_n < w50ma_n
+        if c250_weak and w50_weak:
+            reason = "新高家数与50日线上占比双双跌破MA10，宽度全面收缩"
+        elif c250_weak:
+            reason = f"新高家数 {c250} 跌破其MA10({c250_ma10})，先锋股退潮"
+        elif w50_weak:
+            reason = f"50日线上占比 {w50}% 跌破其MA10({w50_ma10}%)，市场广度收缩"
         else:
-            narrative = f"[GREEN] 大盘多头趋势（{traffic_score}分）— 环境有利，可积极但仍需严格止损。"
-    elif climate == "yellow":
-        if action == "放量加仓":
-            narrative = (f"[YELLOW] 震荡·{momentum} → {action}。"
-                         f"大盘方向未定但新高持续扩散且成交放量，量价共振确认，"
-                         f"可加码至 75% 仓位博弈主线。止损严格执行。")
-        elif action == "控仓游击":
-            narrative = (f"[YELLOW] 震荡·{momentum} → {action}。"
-                         f"大盘偏弱但局部主线坚挺，缩到主线方向打游击，严格止损。仓位上限 50%。")
-        elif action == "冰点试错":
-            narrative = (f"[YELLOW] 震荡·{momentum} → {action}。"
-                         f"市场宽度冰点，只允许 3 成仓博弈极品 VCP 结构。仓位上限 30%。")
-        elif action == "全面防守":
-            narrative = (f"[YELLOW] 震荡·{momentum} → {action}。"
-                         f"大盘方向不明且宽度持续收缩，最多 3 成仓，防守为主。仓位上限 30%。")
-        else:
-            narrative = f"[YELLOW] 大盘震荡趋势（{traffic_score}分）— 方向不明，收着打。"
-    elif climate == "red":
-        narrative = (f"[RED] 空头·绝对空头 → 关停交易。"
-                     f"MA20+MA60 全面压制，市场极度危险，不开任何新仓，建议离场观望。仓位上限 0%。")
+            reason = "宽度指标转弱"
+        narrative = (f"[CLOSED] 宽度闸门关闭 — {reason}。"
+                     f"禁止开新仓，已有持仓按结构止损/均线止盈纪律执行。")
     else:
-        narrative = f"大盘状态未知（{traffic_score}分），偏保守对待。"
+        narrative = "宽度闸门数据缺失（历史日期），大盘环境请结合宽度走势图自行判断。"
 
     if market_style:
         narrative += f" 今日市场风格偏向「{market_style}」。"
@@ -391,13 +385,14 @@ def build_data_message(signal_data: Dict[str, Any]) -> str:
     limit_warning = build_limit_warning(ts_code, is_limit_up, pct_chg)
 
     # ── 市场叙述 ──
-    # V3.10: 从 signal_data 读大盘上下文（前端注入 allData）
-    climate = signal_data.get("market_climate", "")
-    momentum = signal_data.get("market_momentum", "")
-    action = signal_data.get("market_action", "")
-    market_style = signal_data.get("market_style", "")
+    # V3.15: 从 signal_data 读宽度闸门上下文（前端注入 allData）
     market_narrative = build_market_narrative(
-        climate, momentum, action, market_style, 20
+        signal_data.get("market_gate", ""),
+        signal_data.get("market_c250", ""),
+        signal_data.get("market_c250_ma10", ""),
+        signal_data.get("market_w50", ""),
+        signal_data.get("market_w50_ma10", ""),
+        signal_data.get("market_style", ""),
     )
 
     # ── 概念与主线 ──
@@ -420,9 +415,8 @@ def build_data_message(signal_data: Dict[str, Any]) -> str:
     mention_count = len(matched_essays) if isinstance(matched_essays, list) else 0
     sentiment_summary = signal_data.get("private_sentiment", "") or ""
 
-    # ── 大盘上下文（V3.13: 前端注入，来自 allData） ──
-    market_climate = signal_data.get("market_climate", "")
-    market_action = signal_data.get("market_action", "")
+    # ── 大盘上下文（V3.16: 前端注入宽度闸门，来自 allData） ──
+    market_gate = signal_data.get("market_gate", "")
 
     # ── 涨跌停状态文本 ──
     if is_limit_up:
@@ -432,9 +426,9 @@ def build_data_message(signal_data: Dict[str, Any]) -> str:
     else:
         limit_status = "正常波动"
 
-    # ── 趋势 emoji + 标签 ──
-    climate_label_map = {"green": "多头", "yellow": "震荡", "red": "空头"}
-    climate_label = climate_label_map.get(market_climate, market_climate or "?")
+    # ── 闸门标签 ──
+    gate_label_map = {"OPEN": "闸门开", "CLOSED": "闸门关"}
+    gate_label = gate_label_map.get(market_gate, market_gate or "?")
 
     # ── VCP 突破状态文本 ──
     if breakout_above:
@@ -459,7 +453,7 @@ def build_data_message(signal_data: Dict[str, Any]) -> str:
 {name}（{ts_code}）| 行业: {industry} | 策略: {strategy}
 日期: {trade_date} | 今日: {limit_status}，涨幅 {pct_chg:.2f}%，收盘 {close:.2f}{limit_warning}
 ══ 第一层：决策摘要 ══
-追高风险 {chase_risk_label} | 大盘 {climate_label}·{market_action}
+追高风险 {chase_risk_label} | 大盘 {gate_label}
 → 盘面语言: {ma_narrative}
 → 结构解读: {breakout_semantic}
 ══ 第二层：技术细节 ══

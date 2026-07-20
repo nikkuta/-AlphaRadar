@@ -145,6 +145,9 @@ CREATE TABLE IF NOT EXISTS market_macro_daily (
     momentum_state      TEXT,
     action_instruction  TEXT,
     max_position_pct    INTEGER,
+    -- 宽度闸门 (V3.15: 双指标严格闸门, 替代红绿灯状态机)
+    breadth_gate        TEXT,
+    width_50_ma10       REAL,
     -- 风格
     style_delta         REAL,
     style_direction     TEXT,
@@ -343,6 +346,13 @@ def init_db():
         if "count_250y" not in cols_breadth:
             conn.execute("ALTER TABLE market_breadth ADD COLUMN count_250y INTEGER DEFAULT 0")
 
+        # ── 迁移: market_macro_daily V3.15 宽度闸门字段 ──
+        cols_macro = [r[1] for r in conn.execute("PRAGMA table_info(market_macro_daily)").fetchall()]
+        if "breadth_gate" not in cols_macro:
+            conn.execute("ALTER TABLE market_macro_daily ADD COLUMN breadth_gate TEXT")
+        if "width_50_ma10" not in cols_macro:
+            conn.execute("ALTER TABLE market_macro_daily ADD COLUMN width_50_ma10 REAL")
+
         # ── 迁移: signals 表 V2.0 预留字段 ──
         cols_signals = [r[1] for r in conn.execute("PRAGMA table_info(signals)").fetchall()]
         for col, default in [
@@ -533,7 +543,12 @@ def upsert_index_summary(conn: sqlite3.Connection, rows: list):
 
 
 def upsert_market_macro_daily(conn: sqlite3.Connection, row: dict):
-    """插入/更新每日宏观快照（按 date 主键 UPSERT）。"""
+    """插入/更新每日宏观快照（按 date 主键 UPSERT）。
+
+    V3.15: 停写红绿灯字段（traffic_climate/momentum_state/action_instruction/
+    max_position_pct），改写宽度闸门字段（breadth_gate/width_50_ma10）。
+    旧字段列保留，ON CONFLICT 不再更新它们，历史数据不受影响。
+    """
     conn.execute(
         """
         INSERT INTO market_macro_daily (
@@ -541,14 +556,14 @@ def upsert_market_macro_daily(conn: sqlite3.Connection, row: dict):
             ma20_direction, ma60_direction,
             count_250y, count_250y_ma10, width_50,
             total_amount, amount_ratio,
-            traffic_climate, momentum_state, action_instruction, max_position_pct,
+            breadth_gate, width_50_ma10,
             style_delta, style_direction, style_stable, width_50_extreme
         ) VALUES (
             :date, :index_close, :index_ma20, :index_ma60,
             :ma20_direction, :ma60_direction,
             :count_250y, :count_250y_ma10, :width_50,
             :total_amount, :amount_ratio,
-            :traffic_climate, :momentum_state, :action_instruction, :max_position_pct,
+            :breadth_gate, :width_50_ma10,
             :style_delta, :style_direction, :style_stable, :width_50_extreme
         )
         ON CONFLICT(date) DO UPDATE SET
@@ -562,10 +577,8 @@ def upsert_market_macro_daily(conn: sqlite3.Connection, row: dict):
             width_50         = excluded.width_50,
             total_amount     = excluded.total_amount,
             amount_ratio     = excluded.amount_ratio,
-            traffic_climate  = excluded.traffic_climate,
-            momentum_state   = excluded.momentum_state,
-            action_instruction = excluded.action_instruction,
-            max_position_pct = excluded.max_position_pct,
+            breadth_gate     = excluded.breadth_gate,
+            width_50_ma10    = excluded.width_50_ma10,
             style_delta      = excluded.style_delta,
             style_direction  = excluded.style_direction,
             style_stable     = excluded.style_stable,

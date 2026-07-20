@@ -26,6 +26,7 @@ for _p in [_SRC_DIR, str(_PROJECT_ROOT), _SCRIPTS_DIR]:
 # ── 导入被测对象 ──────────────────────────────────────────────────────
 from engine.indicators import calculate_original_rs
 from engine.feature_extractor import extract_vcp_features
+from radar.gate_logic import compute_breadth_gate
 from scan_market import is_stale_ohlc
 
 
@@ -120,6 +121,46 @@ class TestOHLCStaleDetection(unittest.TestCase):
         self.assertTrue(is_stale_ohlc(curr, prev))
 
 
+class TestBreadthGate(unittest.TestCase):
+    """覆盖 SACRED: 宽度闸门判定 (V3.16)"""
+
+    def test_dual_strong_opens(self):
+        """双强 → OPEN"""
+        result = compute_breadth_gate(120, 100, 55.0, 50.0)
+        self.assertEqual(result["gate"], "OPEN")
+        self.assertEqual(result["broken_leg"], "none")
+
+    def test_c250_broken_closes(self):
+        """c250 破 MA10 → CLOSED/c250"""
+        result = compute_breadth_gate(80, 100, 55.0, 50.0)
+        self.assertEqual(result["gate"], "CLOSED")
+        self.assertEqual(result["broken_leg"], "c250")
+
+    def test_w50_broken_closes(self):
+        """width_50 破 MA10 → CLOSED/w50"""
+        result = compute_breadth_gate(120, 100, 45.0, 50.0)
+        self.assertEqual(result["gate"], "CLOSED")
+        self.assertEqual(result["broken_leg"], "w50")
+
+    def test_both_broken_closes(self):
+        """双破 → CLOSED/both"""
+        result = compute_breadth_gate(80, 100, 45.0, 50.0)
+        self.assertEqual(result["gate"], "CLOSED")
+        self.assertEqual(result["broken_leg"], "both")
+
+    def test_insufficient_data_closes(self):
+        """MA10 为 0/None → CLOSED/insufficient"""
+        result = compute_breadth_gate(120, 0, 55.0, 50.0)
+        self.assertEqual(result["gate"], "CLOSED")
+        self.assertEqual(result["broken_leg"], "insufficient")
+
+    def test_boundary_equals_counts_open(self):
+        """等于 MA10 视为 OPEN"""
+        result = compute_breadth_gate(100, 100, 50.0, 50.0)
+        self.assertEqual(result["gate"], "OPEN")
+        self.assertEqual(result["broken_leg"], "none")
+
+
 class TestFeatureExtractorInvariants(unittest.TestCase):
     """覆盖 SACRED: VCP 特征提取核心算子"""
 
@@ -188,10 +229,10 @@ def main():
         print("[SMOKE] 快速模式：仅运行 2 项核心测试\n")
     else:
         suite.addTests(loader.loadTestsFromTestCase(cls) for cls in [
-            TestRSFormula, TestVolRatio,
+            TestRSFormula, TestVolRatio, TestBreadthGate,
             TestOHLCStaleDetection, TestFeatureExtractorInvariants,
         ])
-        print("[SMOKE] 完整模式：运行全部 4 项测试\n")
+        print("[SMOKE] 完整模式：运行全部 5 项测试\n")
 
     runner = unittest.TextTestRunner(verbosity=2)
     result = runner.run(suite)
