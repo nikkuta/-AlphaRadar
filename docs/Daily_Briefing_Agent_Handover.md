@@ -1,14 +1,103 @@
 # Daily Briefing Agent 交接文档
 
-> 版本: V1.0 | 日期: 2026-07-20 | 上一个 commit: 18f8693
-> 当前 commit: 6c908ae
+> 版本: V1.1 | 日期: 2026-07-20  
+> 上一个 commit: 18f8693 | 当前 commit: d5eeb02  
 > 状态: 代码已完成，未部署
 
 ---
 
-## 一、这次改了什么（对比 18f8693）
+## 一、为什么要做这个功能
 
-本次新增了一个 **Daily Briefing Agent（盘后分析 Agent）**，把 AlphaRadar 的碎片化数据（大盘、主线、选股、大 V、小作文）统一成一份连续的每日分析。
+AlphaRadar 每天收盘后会产出很多独立数据：大盘闸门、主线 TOP100、选股信号、雪球大 V 摘要、飞书小作文。但这些都是**分散在各个 Tab 里的碎片**。
+
+原来的系统存在三个明显痛点：
+
+1. **数据割裂**：大盘、主线、选股、大 V、小作文各自分析，彼此之间没有联系起来。用户每天要在多个 Tab 之间切换，自己把信息串起来。
+2. **没有记忆**：今天的分析和昨天无关，昨天关注的方向今天是否验证、昨天提出的假设今天是否成立，系统不会主动回顾。
+3. **没有连续性**：每天都像重新开始，无法形成对市场叙事演变的追踪。
+
+Daily Briefing Agent（盘后分析 Agent）的目的就是：**把 AlphaRadar 当成一个会记忆、会连续思考的市场元分析师，把系统内部数据与外部观点（大 V + 小作文）串成一份每日盘后简报。**
+
+---
+
+## 二、解决什么问题
+
+这个 Agent 解决的不是"选股准确率"问题，而是**信息整合与判断效率**问题：
+
+- **减少信息过载**：不用再分别看大盘、主线、选股、大 V、小作文，打开一个 Tab 就能看到当日综合判断。
+- **引入外部视角验证**：用自己的系统数据去验证大 V 的观点，避免被单一叙事带偏。
+- **发现叙事与数据的分歧**：找出"故事很热闹但数据不支持"或"数据很强但没人讨论"的方向，这些往往是后续最值得观察的地方。
+- **建立连续性**：通过记忆 yesterday 的分析，今天可以回答"昨天我们认为什么，今天是否被验证"。
+
+---
+
+## 三、设计思路与定位
+
+### 3.1 不是蒸馏某个人，而是做"元分析师"
+
+早期讨论过"蒸馏 metalslime"，但结论是从零散帖子中蒸馏出稳定的市场判断能力不可靠，也解决不了 AlphaRadar 自身数据割裂的问题。
+
+所以这个 Agent 的定位不是复制某个大 V，而是：
+
+> **站在 AlphaRadar 已有系统数据之上，把外部观点当作"待验证的假设"，用系统数据去验证、对比、发现分歧，最终生成一份综合性的盘后判断。**
+
+### 3.2 ABC 统一分析框架
+
+Agent 把分析过程拆成三个互相补充的模块：
+
+- **A. 观点验证（Verify）**：从 6 位大 V 的摘要中提取具体观点，用 AlphaRadar 的系统数据判断这些观点是被支持、被反驳还是无法验证。
+- **B. 叙事追踪（Narrative）**：从 6 位大 V + 全量小作文中提取当天市场的主流叙事，判断哪些是新出现、哪些在发酵、哪些在退潮。
+- **C. 分歧检测（Divergence）**：对比叙事侧和数据侧，找出"叙事强但数据弱"、"数据强但叙事弱"、"大 V 观点与系统数据冲突"的地方。
+
+关系：先提取叙事，再验证观点，最后发现分歧。分歧和验证结果再进入综合判断。
+
+### 3.3 按需调用外部数据，而不是预加载全部
+
+Agent 不预先抓取所有概念指数、所有龙虎榜、所有资金流向。它只在以下场景按需调用 Tushare 的 `ths_*` 接口：
+
+- 大 V 或小作文提到某个具体概念
+- 系统数据不足以下结论
+- 调用失败时自动降级，不影响核心分析
+
+这个设计是为了避免系统变重、避免预加载导致积分浪费，同时保持 Agent 的可扩展性。
+
+### 3.4 记忆与连续性
+
+Agent 每天运行时会读取昨日记忆，验证昨天的关注项和结论，然后生成今日分析。完整记忆保留 **30 个自然日**，超过自动清理。30 天足以覆盖近期交易日序列，同时避免 LLM 上下文过长。
+
+---
+
+## 四、输入与输出
+
+### 4.1 输入数据
+
+| 数据 | 来源 | 说明 |
+|------|------|------|
+| 大盘状态 | `market_macro_daily` + `market_breadth` | 闸门 OPEN/CLOSED、市场宽度、成交额 |
+| 主线/TOP100 | `top_100_history` + `ai_radar_reports` | 成交额 TOP100 + AI 聚类主题 |
+| 选股信号 | `signals` 表 | 突破信号 + MA10 黄金坑信号（按 `strategy` 字段区分） |
+| 大 V 摘要 | `xueqiu_summaries` | 6 位大 V 当日摘要 |
+| 全量小作文 | `feishu_essays`（新增） | 所有私域小作文原文，从今天开始保存 |
+| 概念指数 | Tushare `ths_index` / `ths_member` / `ths_daily` | 按需调用 |
+
+### 4.2 输出内容
+
+保存在 `agent_memory` 表中，主要字段：
+
+- `narratives`：今日市场叙事
+- `big_v_views`：大 V 观点及验证结果
+- `divergences`：关键分歧
+- `overall_judgment` / `confidence`：综合判断与置信度
+- `watch_tomorrow`：明日观察
+- `conclusion`：人类可读结论
+- `verified_yesterday`：昨日验证结果
+- `raw_analysis`：完整分析文本
+
+前端通过 Supabase 读取 `raw_analysis` 展示在「盘后分析」Tab。
+
+---
+
+## 五、这次改了什么（对比 18f8693）
 
 ### 新增文件
 
@@ -20,6 +109,7 @@
 | `src/ai/daily_briefing_agent.py` | 主入口：整合以上模块生成分析 |
 | `docs/Daily_Briefing_Agent_Plan.md` | 完整方案文档 V1.3 |
 | `docs/Daily_Briefing_Agent_Risk_Assessment.md` | 实施前风险评估报告 |
+| 本文件 | 交接文档 |
 
 ### 修改文件
 
@@ -29,39 +119,10 @@
 | `src/crawlers/feishu_adapter.py` | 抓取飞书小作文后，同时写入 SQLite `feishu_essays` 表 |
 | `scripts/pipeline.py` | 新增 Step 5c：Daily Briefing Agent 调用；`ENABLE_DAILY_BRIEFING` 默认关闭 |
 | `scripts/sync_to_supabase.py` | 新增 `agent_memory` 表同步到 Supabase |
-| `config/supabase_schema.sql` | 新增 `agent_memory` 表建表语句 |
+| `config/supabase_schema.sql` | 新增 `agent_memory` 表建表语句 + RLS 策略 |
 | `frontend/index.html` | 新增「盘后分析」Tab，展示 Agent 生成的 `raw_analysis` 文本 |
 
----
-
-## 二、核心设计逻辑
-
-### 2.1 Agent 做什么
-
-每天 17:00 pipeline 跑完后，Agent 做这几件事：
-
-1. 读取昨日 `agent_memory`（连续性）
-2. 读取今日系统数据：
-   - 大盘：`market_macro_daily` + `market_breadth`
-   - 主线：`top_100_history` + `ai_radar_reports`
-   - 选股：`signals`（突破 + MA10 黄金坑，按 `strategy` 区分）
-   - 大 V：`xueqiu_summaries`（6 位全部纳入）
-   - 小作文：`feishu_essays`（全量，从今天开始保存）
-3. 提取当天市场叙事
-4. 提取并验证大 V 观点（metalslime + 花匠秀重点验证）
-5. 按需调用 Tushare `ths_*` 接口查概念指数数据
-6. 检测叙事与数据之间的分歧
-7. 验证昨日内容
-8. 生成结论并保存到 `agent_memory`
-
-### 2.2 不做什么（Slice 1 明确排除）
-
-- 不做龙虎榜、融资融券、券商金股、资金流向
-- 不做分钟级数据
-- 不做实时提醒
-- 不做复杂前端交互
-
-### 2.3 关键配置
+### 关键配置
 
 | 配置项 | 位置 | 默认值 | 说明 |
 |--------|------|--------|------|
@@ -71,16 +132,16 @@
 
 ---
 
-## 三、回家后要做的操作
+## 六、回家后要做的操作
 
-### 3.1 环境准备
+### 6.1 拉取最新代码
 
 ```bash
-cd C:\project\-AlphaRadar  # 或你家里的实际路径
+cd C:\project\-AlphaRadar   # 或你家里的实际路径
 git pull origin master
 ```
 
-### 3.2 本地 SQLite 初始化新表
+### 6.2 本地 SQLite 初始化新表
 
 ```bash
 python -c "from core.db import init_db; init_db()"
@@ -90,7 +151,7 @@ python -c "from core.db import init_db; init_db()"
 - `feishu_essays` 表
 - `agent_memory` 表
 
-### 3.3 Supabase 创建 agent_memory 表
+### 6.3 Supabase 创建 agent_memory 表
 
 在 Supabase SQL Editor 执行 `config/supabase_schema.sql` 文件末尾的这段：
 
@@ -116,7 +177,7 @@ CREATE POLICY "Public read agent_memory" ON agent_memory
     FOR SELECT USING (true);
 ```
 
-### 3.4 检查 .env 配置
+### 6.4 检查 .env 配置
 
 确认 `config/.env` 中：
 
@@ -135,7 +196,7 @@ CREATE POLICY "Public read agent_memory" ON agent_memory
    FEISHU_WEBHOOK_URL=https://open.feishu.cn/open-apis/bot/v2/hook/xxxxx
    ```
 
-### 3.5 手动测试 Agent
+### 6.5 手动测试 Agent
 
 在启用 pipeline 自动调用之前，先手动跑一次：
 
@@ -151,7 +212,7 @@ python src/ai/daily_briefing_agent.py 20260720
 
 如果输出质量差，先调 `src/ai/agent_prompts.py` 里的 Prompt。
 
-### 3.6 跑完整 pipeline
+### 6.6 跑完整 pipeline
 
 ```bash
 python scripts/pipeline.py
@@ -159,7 +220,7 @@ python scripts/pipeline.py
 
 如果 `ENABLE_DAILY_BRIEFING=false`，pipeline 会跳过 Agent（Step 5c 显示 Skipped）。
 
-### 3.7 部署前端
+### 6.7 部署前端
 
 前端已改好，但需要部署才能看到「盘后分析」Tab：
 
@@ -167,7 +228,7 @@ python scripts/pipeline.py
 .\deploy-frontend.ps1
 ```
 
-### 3.8 观察 1-2 周
+### 6.8 观察 1-2 周
 
 每天看「盘后分析」Tab，评估：
 - 叙事提取是否准确
@@ -177,7 +238,7 @@ python scripts/pipeline.py
 
 ---
 
-## 四、常见问题排查
+## 七、常见问题排查
 
 ### Q1: `agent_memory` 表不存在
 
@@ -222,7 +283,7 @@ python scripts/pipeline.py
 
 ---
 
-## 五、后续可扩展方向（Slice 2+）
+## 八、后续可扩展方向（Slice 2+）
 
 如果 Slice 1 跑下来有价值，可以继续做：
 
@@ -234,7 +295,7 @@ python scripts/pipeline.py
 
 ---
 
-## 六、关键文件速查
+## 九、关键文件速查
 
 | 文件 | 关键内容 |
 |------|---------|
@@ -249,6 +310,6 @@ python scripts/pipeline.py
 
 ---
 
-## 七、一句话总结
+## 十、一句话总结
 
-**这次加了盘后分析 Agent，把系统数据和大 V/小作文串起来，生成每日连续性分析。回家要先建表、配 Key、手动测试，再开启 pipeline 自动运行。**
+**这次加了 Daily Briefing Agent，把 AlphaRadar 自己的系统数据和大 V/小作文串起来，解决数据割裂、无记忆、无连续性的问题。回家要先建表、配 Key、手动测试，再开启 pipeline 自动运行。**

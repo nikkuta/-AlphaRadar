@@ -41,7 +41,7 @@ Agent 核心功能：
 | `src/ai/agent_tools.py` | 新增：读取系统数据 + `ths_*` 概念工具 | 低 |
 | `src/ai/agent_prompts.py` | 新增：叙事提取、观点验证、分歧检测、综合生成 Prompt | 中 |
 | `src/ai/daily_briefing_agent.py` | 新增：主入口 | 中 |
-| `scripts/pipeline.py` | 最后一步调用 Agent（默认启用） | 高 |
+| `scripts/pipeline.py` | 最后一步调用 Agent（默认关闭） | 高 |
 | `scripts/sync_to_supabase.py` | 新增 `agent_memory` 表同步 | 中 |
 | `app.py` | 可能需新增 API 读取 agent_memory（如前端不直连 Supabase） | 低 |
 
@@ -211,7 +211,7 @@ Agent 核心功能：
 |------|------|---------|
 | 准备阶段 | 写代码、本地测试、Supabase schema 更新 | 5-7 天 |
 | 灰度阶段 | 在 pipeline 中默认关闭 Agent，手动触发测试 3-5 天 | 3-5 天 |
-| 上线阶段 | pipeline 默认开启，前端 Tab 上线 | 1-2 天 |
+| 上线阶段 | 确认 Slice 1 输出质量后，pipeline 默认开启，前端 Tab 上线 | 1-2 天 |
 | 观察阶段 | 跑 1-2 周，评估输出质量 | 1-2 周 |
 
 ### 8.2 部署顺序
