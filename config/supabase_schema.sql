@@ -343,3 +343,24 @@ ALTER TABLE signal_pool_summaries ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Public read signal_pool_summaries" ON signal_pool_summaries;
 CREATE POLICY "Public read signal_pool_summaries" ON signal_pool_summaries
     FOR SELECT USING (true);
+
+-- ── 13. agent_memory Daily Briefing Agent 记忆 ─────────────────
+CREATE TABLE IF NOT EXISTS agent_memory (
+    date                TEXT PRIMARY KEY,
+    generated_at        TEXT,
+    narratives          TEXT,
+    big_v_views         TEXT,
+    divergences         TEXT,
+    overall_judgment    TEXT,
+    confidence          REAL,
+    consensus_opportunities TEXT,
+    divergence_risks    TEXT,
+    watch_tomorrow      TEXT,
+    conclusion          TEXT,
+    verified_yesterday  TEXT,
+    raw_analysis        TEXT
+);
+ALTER TABLE agent_memory ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Public read agent_memory" ON agent_memory;
+CREATE POLICY "Public read agent_memory" ON agent_memory
+    FOR SELECT USING (true);

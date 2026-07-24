@@ -353,10 +353,53 @@ def fetch_feishu_essays(target_date: str = None) -> list:
     # ⑤ 合并到全量存储
     _merge_to_all(adapted)
 
+    # ⑤b 持久化到 SQLite feishu_essays 表（供 Daily Briefing Agent 消费）
+    _persist_to_sqlite(target_date, adapted)
+
     # ⑥ 清理超期缓存（日缓存文件 + 全量库历史条目）
     _cleanup_old_cache()
 
     return adapted
+
+
+def _persist_to_sqlite(target_date: str, adapted: list) -> None:
+    """将适配后的小作文写入 SQLite feishu_essays 表。
+
+    设计意图：
+        Daily Briefing Agent 需要稳定的全量小作文来源，
+        JSON 缓存文件不适合结构化查询，故同时写入 SQLite。
+    """
+    if not adapted:
+        return
+
+    try:
+        from core.db import get_connection, upsert_feishu_essays
+    except ImportError as e:
+        print(f"  [FEISHU-SQLITE] [WARN] 无法导入 db 模块: {e}")
+        return
+
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    rows = []
+    for item in adapted:
+        datetime_str = item.get("datetime", "")
+        essay_date = datetime_str[:10].replace("-", "") if datetime_str else target_date
+        rows.append({
+            "date": essay_date,
+            "essay_id": item.get("content_hash", ""),
+            "source": "feishu",
+            "content": item.get("content", ""),
+            "raw_text": item.get("content", ""),
+            "created_at": now_str,
+        })
+
+    try:
+        conn = get_connection()
+        upsert_feishu_essays(conn, rows)
+        conn.commit()
+        conn.close()
+        print(f"  [FEISHU-SQLITE] [OK] 已写入 SQLite: {len(rows)} 条")
+    except Exception as e:
+        print(f"  [FEISHU-SQLITE] [WARN] SQLite 写入失败: {e}")
 
 
 def get_feishu_sentiment(target_date: str = None) -> str:

@@ -12,12 +12,14 @@ Python 内置 sqlite3，零依赖。
 """
 
 import sqlite3
+import os
 from pathlib import Path
 
 # ── 数据库路径 ──────────────────────────────────────────────────────────────────
 _DB_DIR = Path(__file__).resolve().parent.parent.parent / "cache"
 _DB_DIR.mkdir(parents=True, exist_ok=True)
-DB_PATH = _DB_DIR / "alpha_radar.db"
+_DB_PATH_ENV = os.getenv("LOCAL_DB_PATH", "")
+DB_PATH = Path(_DB_PATH_ENV) if _DB_PATH_ENV else (_DB_DIR / "alpha_radar.db")
 
 
 def _configure_connection(conn: sqlite3.Connection) -> sqlite3.Connection:
@@ -292,6 +294,41 @@ CREATE INDEX IF NOT EXISTS idx_si_l2 ON stock_industries(industry_l2);
 CREATE INDEX IF NOT EXISTS idx_si_l3 ON stock_industries(industry_l3);
 """
 
+# V1.0 Daily Briefing Agent — 全量小作文存储
+_SQL_FEISHU_ESSAYS = """
+CREATE TABLE IF NOT EXISTS feishu_essays (
+    date            TEXT NOT NULL,
+    essay_id        TEXT NOT NULL,
+    source          TEXT,
+    content         TEXT,
+    raw_text        TEXT,
+    created_at      TEXT,
+    PRIMARY KEY (date, essay_id)
+);
+CREATE INDEX IF NOT EXISTS idx_fe_essays_date ON feishu_essays(date);
+CREATE INDEX IF NOT EXISTS idx_fe_essays_created ON feishu_essays(created_at);
+"""
+
+# V1.0 Daily Briefing Agent — 记忆表
+_SQL_AGENT_MEMORY = """
+CREATE TABLE IF NOT EXISTS agent_memory (
+    date                TEXT PRIMARY KEY,
+    generated_at        TEXT,
+    narratives          TEXT,
+    big_v_views         TEXT,
+    divergences         TEXT,
+    overall_judgment    TEXT,
+    confidence          REAL,
+    consensus_opportunities TEXT,
+    divergence_risks    TEXT,
+    watch_tomorrow      TEXT,
+    conclusion          TEXT,
+    verified_yesterday  TEXT,
+    raw_analysis        TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_agent_memory_generated ON agent_memory(generated_at);
+"""
+
 _SQL_INDEXES = """
 CREATE INDEX IF NOT EXISTS idx_signals_date ON signals(date);
 CREATE INDEX IF NOT EXISTS idx_signals_code ON signals(ts_code);
@@ -337,6 +374,8 @@ def init_db():
             + _SQL_XUEQIU_SUMMARIES
             + _SQL_STOCK_CONCEPT_TAGS
             + _SQL_STOCK_INDUSTRIES
+            + _SQL_FEISHU_ESSAYS
+            + _SQL_AGENT_MEMORY
             + _SQL_INDEXES
         )
         # ── 迁移: 为已存在的表添加新字段 ──
@@ -742,6 +781,93 @@ def upsert_xueqiu_summaries(conn: sqlite3.Connection, rows: list):
         """,
         rows,
     )
+
+
+def upsert_feishu_essays(conn: sqlite3.Connection, rows: list):
+    """批量插入/更新飞书小作文（按 date+essay_id 复合主键 UPSERT）。"""
+    if not rows:
+        return
+    conn.executemany(
+        """
+        INSERT INTO feishu_essays (
+            date, essay_id, source, content, raw_text, created_at
+        ) VALUES (
+            :date, :essay_id, :source, :content, :raw_text, :created_at
+        )
+        ON CONFLICT(date, essay_id) DO UPDATE SET
+            source=excluded.source,
+            content=excluded.content,
+            raw_text=excluded.raw_text,
+            created_at=excluded.created_at
+        """,
+        rows,
+    )
+
+
+def upsert_agent_memory(conn: sqlite3.Connection, row: dict):
+    """插入/更新 Agent 每日记忆（按 date 主键 UPSERT）。"""
+    conn.execute(
+        """
+        INSERT INTO agent_memory (
+            date, generated_at, narratives, big_v_views, divergences,
+            overall_judgment, confidence, consensus_opportunities,
+            divergence_risks, watch_tomorrow, conclusion,
+            verified_yesterday, raw_analysis
+        ) VALUES (
+            :date, :generated_at, :narratives, :big_v_views, :divergences,
+            :overall_judgment, :confidence, :consensus_opportunities,
+            :divergence_risks, :watch_tomorrow, :conclusion,
+            :verified_yesterday, :raw_analysis
+        )
+        ON CONFLICT(date) DO UPDATE SET
+            generated_at=excluded.generated_at,
+            narratives=excluded.narratives,
+            big_v_views=excluded.big_v_views,
+            divergences=excluded.divergences,
+            overall_judgment=excluded.overall_judgment,
+            confidence=excluded.confidence,
+            consensus_opportunities=excluded.consensus_opportunities,
+            divergence_risks=excluded.divergence_risks,
+            watch_tomorrow=excluded.watch_tomorrow,
+            conclusion=excluded.conclusion,
+            verified_yesterday=excluded.verified_yesterday,
+            raw_analysis=excluded.raw_analysis
+        """,
+        row,
+    )
+
+
+def get_agent_memory(conn: sqlite3.Connection, date: str) -> dict | None:
+    """读取指定日期的 Agent 记忆。"""
+    row = conn.execute(
+        "SELECT * FROM agent_memory WHERE date = ?",
+        (date,),
+    ).fetchone()
+    if row is None:
+        return None
+    cols = [d[1] for d in conn.execute("PRAGMA table_info(agent_memory)").fetchall()]
+    return dict(zip(cols, row))
+
+
+def get_agent_memory_range(conn: sqlite3.Connection, start_date: str, end_date: str) -> list:
+    """读取日期范围内的 Agent 记忆。"""
+    rows = conn.execute(
+        "SELECT * FROM agent_memory WHERE date BETWEEN ? AND ? ORDER BY date DESC",
+        (start_date, end_date),
+    ).fetchall()
+    if not rows:
+        return []
+    cols = [d[1] for d in conn.execute("PRAGMA table_info(agent_memory)").fetchall()]
+    return [dict(zip(cols, row)) for row in rows]
+
+
+def delete_agent_memory_before(conn: sqlite3.Connection, before_date: str) -> int:
+    """删除指定日期之前的 Agent 记忆，返回删除行数。"""
+    result = conn.execute(
+        "DELETE FROM agent_memory WHERE date < ?",
+        (before_date,),
+    )
+    return result.rowcount
 
 
 # ── 快速验证 ────────────────────────────────────────────────────────────────────

@@ -427,6 +427,26 @@
 </section>
 </div>
 
+<!-- Tab 5：盘后分析 — Daily Briefing Agent                     -->
+<div id="tab-盘后分析" class="tab-panel">
+<section id="layer-agent-analysis" class="space-y-3 sm:space-y-4">
+    <div class="flex items-center justify-between flex-wrap gap-2">
+        <div class="flex items-center gap-1">
+            <h2 class="text-sm sm:text-base font-bold text-slate-200">🤖 盘后分析 · Daily Briefing Agent</h2>
+            <span id="agentAnalysisDate" class="text-xs text-slate-500 font-mono">--</span>
+        </div>
+    </div>
+    <div id="agentAnalysisCard" class="glass-card rounded-xl p-3 sm:p-4 section-body">
+        <div id="agentAnalysisEmpty" class="p-6 text-center text-slate-500 text-sm">
+            暂无盘后分析
+        </div>
+        <div id="agentAnalysisContent" class="text-sm sm:text-base text-slate-300 leading-relaxed whitespace-pre-wrap">
+            <!-- JS 动态渲染 -->
+        </div>
+    </div>
+</section>
+</div>
+
 </main>
 
 <!-- ═══════════════════════════════════════════════════════════ -->
@@ -448,6 +468,10 @@
     <button class="nav-tab" data-tab="大V" onclick="switchMainTab('大V')">
         <span class="nav-icon">🐦</span>
         <span>大V</span>
+    </button>
+    <button class="nav-tab" data-tab="盘后分析" onclick="switchMainTab('盘后分析')">
+        <span class="nav-icon">🤖</span>
+        <span>盘后分析</span>
     </button>
 </nav>
 
@@ -898,7 +922,7 @@ function escapeHtml(text) {
 }
 
 async function fetchSupabaseData(date) {
-    const [macroRes, indexRes, breadthRes, aiRes, signalPoolRes, signalsRes, amountRes] = await Promise.all([
+    const [macroRes, indexRes, breadthRes, aiRes, signalPoolRes, signalsRes, amountRes, agentRes] = await Promise.all([
         sbClient.from('market_macro_daily').select('*').eq('date', date).single(),
         sbClient.from('index_summary').select('*').eq('date', date)
             .in('ts_code', ['000001.SH','399006.SZ','399001.SZ','000688.SH','000985.CSI','931643.CSI','399303.SZ']),
@@ -907,6 +931,7 @@ async function fetchSupabaseData(date) {
         sbClient.from('signal_pool_summaries').select('summary').eq('date', date).maybeSingle(),
         sbClient.from('signals').select('*').eq('date', date).eq('is_hidden', false).order('amount', { ascending: false }),
         sbClient.from('market_macro_daily').select('date,total_amount').order('date', { ascending: false }).limit(120),
+        sbClient.from('agent_memory').select('*').eq('date', date).maybeSingle(),
     ]);
 
     const macro = macroRes.data;
@@ -917,6 +942,7 @@ async function fetchSupabaseData(date) {
     const signalPoolData = signalPoolRes.data;
     const signalsRows = signalsRes.data || [];
     const hasSignals = signalsRows.length > 0;
+    const agentData = agentRes.data;
 
     // 找风格相关指数 & 中证全指
     const cy50 = indices.find(i => i.ts_code === '931643.CSI');
@@ -926,6 +952,13 @@ async function fetchSupabaseData(date) {
     return {
         _hasMacro: hasMacro,
         _hasSignals: hasSignals,
+        agent: agentData ? {
+            date: agentData.date,
+            generated_at: agentData.generated_at,
+            raw_analysis: agentData.raw_analysis || '',
+            overall_judgment: agentData.overall_judgment || '',
+            confidence: agentData.confidence || 0,
+        } : null,
         pipeline: { run_time: date + ' 18:30:00', status: 'ok' },
         indices: (indexRes.data || []).map(i => ({
             ts_code: i.ts_code || '', name: i.name, close: i.close, pct_chg: i.pct_chg
@@ -1025,6 +1058,7 @@ function renderAll(data) {
     renderWarRoom(data.theme_clusters);
     renderSignalPoolSummary(data.signal_pool_summary);
     renderSignalPool(data.signals);
+    renderAgentAnalysis(data.agent);
 }
 
 // ── 底部 Tab 切换 ──────────────────────────────────────
@@ -1061,7 +1095,7 @@ function switchMainTab(name) {
 
 // ── 滑动切换 Tab ──────────────────────────────────────
 (() => {
-    const tabs = ['大盘', '主线', '选股', '大V'];
+    const tabs = ['大盘', '主线', '选股', '大V', '盘后分析'];
     let startX = 0, startY = 0;
     let swipeBlocked = false;
 
@@ -1534,6 +1568,33 @@ function renderSignalPoolSummary(summary) {
             adviceEl.style.display = 'none';
         }
     }
+}
+
+// ── 5. 盘后分析：Daily Briefing Agent 输出 ───────────────────
+function renderAgentAnalysis(agent) {
+    const container = document.getElementById('agentAnalysisContent');
+    const dateEl = document.getElementById('agentAnalysisDate');
+    const emptyEl = document.getElementById('agentAnalysisEmpty');
+    if (!container) return;
+
+    if (!agent || !agent.raw_analysis) {
+        container.innerHTML = '';
+        emptyEl.style.display = 'block';
+        if (dateEl) dateEl.textContent = '--';
+        return;
+    }
+
+    emptyEl.style.display = 'none';
+    if (dateEl) {
+        const dt = agent.generated_at ? `生成于 ${agent.generated_at}` : `日期 ${agent.date}`;
+        const judgment = agent.overall_judgment ? ` | 判断: ${agent.overall_judgment}` : '';
+        const conf = agent.confidence ? ` | 置信度: ${(agent.confidence * 100).toFixed(0)}%` : '';
+        dateEl.textContent = `${dt}${judgment}${conf}`;
+    }
+
+    // 纯文本展示，保留换行
+    const text = escapeHtml(agent.raw_analysis).replace(/\n/g, '<br>');
+    container.innerHTML = text;
 }
 
 // ── 2. 中腰部战情室：主线雷达卡片流 ───────────────────

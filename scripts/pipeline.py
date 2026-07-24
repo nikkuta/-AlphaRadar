@@ -161,6 +161,10 @@ if _SRC_DIR not in sys.path:
 from settings import TUSHARE_TOKEN, LOCAL_DATA_START_DATE  # noqa: E402
 from core.notify import send_pipeline_report, send_pipeline_start  # noqa: E402
 
+# ── Daily Briefing Agent 开关 ────────────────────────────────────────────────
+# Slice 1 测试期默认关闭，确认输出质量后改为 True
+ENABLE_DAILY_BRIEFING = os.getenv("ENABLE_DAILY_BRIEFING", "false").lower() in ("true", "1", "yes")
+
 # ── Pending 回填策略 ──────────────────────────────────────────────────────────
 # 默认只处理最近 N 个交易日的 pending，避免历史僵尸 pending 无限拖累管线速度
 MAX_BACKFILL_AGE_DAYS = int(os.getenv("MAX_BACKFILL_AGE_DAYS", "3"))
@@ -1032,6 +1036,25 @@ def run_pipeline(
         if results["sync"]["success"]:
             signals_sync_cmd = [sys.executable, "-u", "scripts/sync_to_supabase.py", "--table", "signals"]
             results["sync_signals"] = _run_step("Step 5b/5: Supabase signals 全量同步", signals_sync_cmd, timeout=300)
+
+    # ── Step 5c: Daily Briefing Agent ────────────────────────────────────────
+    if not ENABLE_DAILY_BRIEFING:
+        print(f"\n[SKIP] Step 5c/5: Daily Briefing Agent (ENABLE_DAILY_BRIEFING=false)")
+        results["agent"] = {"success": True, "duration": 0, "message": "Skipped (disabled)"}
+    else:
+        agent_script = str(PROJECT_ROOT / "src" / "ai" / "daily_briefing_agent.py")
+        agent_cmd = [sys.executable, "-u", agent_script, date]
+        results["agent"] = _run_step("Step 5c/5: Daily Briefing Agent", agent_cmd, timeout=600)
+        if not results["agent"]["success"]:
+            # Agent 失败不阻塞 pipeline，但发送通知
+            from core.notify import send_feishu_message
+            webhook = os.getenv("FEISHU_WEBHOOK_URL", "").strip()
+            if webhook:
+                send_feishu_message(
+                    webhook,
+                    f"[WARN] Daily Briefing Agent failed - {date}\n"
+                    f"Message: {results['agent']['message']}"
+                )
 
     # ── Step 6: 对话代理服务（默认跳过，ECS 已接管；--start-chat 启用本地服务）──
     if skip_chat:
