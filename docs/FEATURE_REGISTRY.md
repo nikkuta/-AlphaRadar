@@ -477,6 +477,9 @@ python src/crawlers/feishu_adapter.py --clear-cache    # 清除当日缓存后�
 | ai_radar_reports | AI聚类报告 | date, theme_clusters (JSON) |
 | daily_indicators | 全市场每日指标 | date, ts_code, open, high, low, close, vol, vol_ma5, ma5, ma10, ma20 |
 | rs_daily | 全市场每日相对强度 | date, ts_code, rs |
+| feishu_essays | 全量小作文（仅本地，不同步云端） | date, essay_id, content, published_at（V2.0 新增：消息真实发布时间）, created_at（抓取时间） |
+| essay_daily_digest | 小作文每日结构化摘要 🆕 V2.0 | date, total_essays, digest_json |
+| agent_memory | Daily Briefing Agent 记忆 | date, narratives, big_v_views, conclusion, raw_analysis |
 
 **V3.0 新增表**: `daily_indicators`, `rs_daily`（全市场逐日时序数据，前端图表数据源）
 
@@ -567,6 +570,8 @@ python scripts/scan_market.py 20260610
 4c. `concept_only.py` — 🆕 V3.13 AI 个股概念聚类（默认启用）
 5. `sync_to_supabase.py` — Supabase 数据同步
 5b. `sync_to_supabase.py --table signals` — signals 表全量同步兜底
+5b-essay. `essay_summarizer.py` — 🆕 V2.0 小作文分析 Agent（降噪器，受 ENABLE_DAILY_BRIEFING 开关控制）
+5c. `daily_briefing_agent.py` — 🆕 V2.0 Daily Briefing Agent（受 ENABLE_DAILY_BRIEFING 开关控制）
 6. `app.py` — 后台启动对话代理服务（FastAPI + SSE）
 
 **V3.12 Pending 回填优化**:
@@ -618,6 +623,31 @@ python scripts/backfill_historical_indicators.py 0      # 全部历史（~1072 �
 ```
 
 **性能**: 250 天 ≈ 5.5 分钟 | 1072 天全量 ≈ 60 分钟（纯本地 IO，无需联网）
+
+---
+
+## 十五、Daily Briefing Agent（盘后分析）🆕 V2.0
+
+**设计文档**: `docs/Daily_Briefing_Agent_V2_改造设计_20260725.md`
+
+**核心定位**: 每日盘后把系统确定性数据与舆情数据汇总，由大模型生成人类可读的盘后综合分析。
+总原则：**大模型只干语义活（归纳、比对），所有数字由代码算（计数、公式）**。
+
+**模块结构**:
+| 文件 | 职责 |
+|------|------|
+| `src/ai/essay_summarizer.py` | 小作文分析 Agent（降噪器）：按真实发布时间过滤当日小作文，LLM 归类主题，代码复核提及条数，产出 `essay_daily_digest` |
+| `src/ai/concept_strength.py` | 板块强度（概念指数公式：涨幅/趋势/量能/信号加权）与消息热度（来源计数）确定性计算 |
+| `src/ai/agent_tools.py` | 输入层：大盘（含成交额 MA10/指数 MA10 现算）、完整聚类+市场总结、分组选股、信号池总结、大V 摘要、小作文摘要 |
+| `src/ai/agent_prompts.py` | 全部 prompt 模板 |
+| `src/ai/daily_briefing_agent.py` | 主流程编排：叙事归纳 → 代码算强度 → LLM 观点提取（替代关键词匹配）→ 观点验证（板块类强制概念指数二次验证）→ 分歧检测 → 昨日验证+综合生成 |
+| `src/ai/agent_memory.py` | agent_memory 表读写与 30 天清理 |
+
+**关键机制**:
+- 小作文发布时间：`feishu_essays.published_at`（飞书 create_time），历史数据由 `scripts/backfill_essay_published_at.py` 从 JSON 缓存回填
+- 大V 观点方向：LLM 语义判断（看多/看空/中性），V1 的关键词匹配已删除
+- 强度口径：板块强度可复算（概念指数涨幅/MA10 偏离/量比/信号家数），消息热度 = 独立来源数 ÷ 总来源数
+- 开关：`.env` 中 `ENABLE_DAILY_BRIEFING=true` 启用
 
 ---
 

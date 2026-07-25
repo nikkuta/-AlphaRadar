@@ -118,7 +118,13 @@ Supabase PostgreSQL
 │   └── ai/                         # LLM 降噪/摘要（不打分）
 │       ├── concept_tagger.py
 │       ├── sentiment_summarizer.py
-│       └── xueqiu_summarizer.py
+│       ├── xueqiu_summarizer.py
+│       ├── essay_summarizer.py     # V2.0 小作文分析 Agent（降噪器）
+│       ├── concept_strength.py     # V2.0 板块强度/消息热度确定性公式
+│       ├── daily_briefing_agent.py # V2.0 盘后分析主 Agent
+│       ├── agent_tools.py          # V2.0 Agent 输入层数据读取
+│       ├── agent_prompts.py        # V2.0 Agent prompt 模板
+│       └── agent_memory.py         # V2.0 agent_memory 表读写
 │
 ├── scripts/                        # CLI 入口与运维脚本
 │   ├── pipeline.py                 # 每日盘后主流程编排

@@ -25,7 +25,10 @@ from core.db import get_connection
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def get_market_context(date: str) -> dict:
-    """读取大盘上下文：闸门、宽度、指数。"""
+    """读取大盘上下文：闸门、宽度、成交额、指数。
+
+    V2.0 增补：两市成交额及其 MA10、中证全指收盘/涨跌幅/MA10。
+    """
     conn = get_connection()
     try:
         macro_cols = [d[1] for d in conn.execute("PRAGMA table_info(market_macro_daily)").fetchall()]
@@ -39,47 +42,96 @@ def get_market_context(date: str) -> dict:
             "SELECT * FROM market_breadth WHERE date = ?",
             (date,),
         ).fetchone()
+
+        # 两市成交额 MA10：用 market_macro_daily 历史 total_amount 现算
+        amount_rows = conn.execute(
+            "SELECT total_amount FROM market_macro_daily "
+            "WHERE date <= ? AND total_amount IS NOT NULL "
+            "ORDER BY date DESC LIMIT 10",
+            (date,),
+        ).fetchall()
+        # 中证全指收盘/涨跌幅（index_summary 000985.CSI）
+        csi = conn.execute(
+            "SELECT close, pct_chg FROM index_summary WHERE date = ? AND ts_code = '000985.CSI'",
+            (date,),
+        ).fetchone()
     finally:
         conn.close()
 
     result = {"macro": None, "breadth": None}
     if macro:
-        result["macro"] = dict(zip(macro_cols, macro))
+        m = dict(zip(macro_cols, macro))
+        amounts = [r[0] for r in amount_rows if r[0]]
+        m["total_amount_ma10"] = round(sum(amounts) / len(amounts), 2) if amounts else None
+        if csi:
+            m["index_close"] = csi[0]
+            m["index_pct_chg"] = csi[1]
+        m["index_ma10"] = _compute_index_ma10(date)
+        result["macro"] = m
     if breadth:
         result["breadth"] = dict(zip(breadth_cols, breadth))
     return result
 
 
+def _compute_index_ma10(date: str) -> float | None:
+    """用指数日线缓存计算中证全指 MA10（收盘价的 10 日均值）。"""
+    csv_path = _PROJECT_ROOT / "cache" / "index_daily" / "000985.CSI.csv"
+    if not csv_path.exists():
+        return None
+    try:
+        import pandas as pd
+        df = pd.read_csv(csv_path, dtype={"trade_date": str})
+        df = df[df["trade_date"] <= date].sort_values("trade_date")
+        closes = df["close"].tail(10)
+        if closes.empty:
+            return None
+        return round(float(closes.mean()), 2)
+    except Exception as e:
+        print(f"[AGENT-TOOLS] [WARN] 指数 MA10 计算失败: {e}")
+        return None
+
+
 def get_top_100_and_themes(date: str) -> dict:
-    """读取主线数据：TOP100 和 AI 聚类。"""
+    """读取主线数据：完整聚类结果 + AI 市场总结。
+
+    V2.0：与前端战情室展示一致，包含每个簇的名称、类型、核心逻辑、
+    簇内股票名单及涨幅；不再提供成交额股票列表。
+    """
     conn = get_connection()
     try:
-        top100 = conn.execute(
-            "SELECT ts_code, name, amount, pct_chg FROM top_100_history WHERE date = ? ORDER BY amount DESC LIMIT 50",
-            (date,),
-        ).fetchall()
-        themes = conn.execute(
-            "SELECT theme_clusters FROM ai_radar_reports WHERE date = ?",
+        row = conn.execute(
+            "SELECT theme_clusters, market_summary FROM ai_radar_reports WHERE date = ?",
             (date,),
         ).fetchone()
     finally:
         conn.close()
 
     clusters = []
-    if themes and themes[0]:
-        try:
-            clusters = json.loads(themes[0])
-        except Exception:
-            clusters = []
+    market_summary = ""
+    if row:
+        if row[0]:
+            try:
+                clusters = json.loads(row[0])
+            except Exception:
+                clusters = []
+        market_summary = row[1] or ""
 
     return {
-        "top100": [{"ts_code": r[0], "name": r[1], "amount": r[2], "pct_chg": r[3]} for r in top100],
         "theme_clusters": clusters,
+        "market_summary": market_summary,
     }
 
 
-def get_breakout_signals(date: str) -> list:
-    """读取选股信号：突破信号 + MA10 黄金坑信号。"""
+def get_breakout_signals(date: str) -> dict:
+    """读取选股信号，按策略分两组。
+
+    返回:
+        {
+          "breakout": [突破信号（MomentumCoarseFilter）：代码/名称/涨幅/行业/概念],
+          "golden_pit": [MA10 黄金坑信号：代码/名称/涨幅/MA10比值/旗杆涨幅/量比],
+          "all": [全部信号（供概念验证等内部使用）],
+        }
+    """
     conn = get_connection()
     try:
         rows = conn.execute(
@@ -93,11 +145,24 @@ def get_breakout_signals(date: str) -> list:
             """,
             (date,),
         ).fetchall()
+
+        # 突破组关联概念标签（stock_concept_tags 为快照表，无日期列）
+        tag_rows = conn.execute(
+            "SELECT ts_code, tag FROM stock_concept_tags"
+        ).fetchall()
     finally:
         conn.close()
 
-    return [
-        {
+    tag_map = {}
+    for ts_code, tag in tag_rows:
+        if ts_code and tag:
+            tag_map.setdefault(ts_code, []).append(tag)
+
+    breakout = []
+    golden_pit = []
+    all_signals = []
+    for r in rows:
+        item = {
             "ts_code": r[0],
             "name": r[1],
             "industry": r[2],
@@ -110,8 +175,47 @@ def get_breakout_signals(date: str) -> list:
             "ma10_ratio": r[9],
             "vol_ratio_to_ma5": r[10],
         }
-        for r in rows
-    ]
+        all_signals.append(item)
+        if r[5] == "MomentumCoarseFilter":
+            item["concepts"] = tag_map.get(r[0], [])
+            breakout.append(item)
+        elif r[5] == "ma10_golden_pit":
+            golden_pit.append(item)
+
+    return {"breakout": breakout, "golden_pit": golden_pit, "all": all_signals}
+
+
+def get_signal_pool_summary(date: str) -> str:
+    """读取信号池 AI 总结文本。"""
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT summary FROM signal_pool_summaries WHERE date = ?",
+            (date,),
+        ).fetchone()
+    finally:
+        conn.close()
+    return row[0] if row and row[0] else ""
+
+
+def get_essay_digest(date: str) -> dict | None:
+    """读取小作文分析 Agent 的结构化摘要。"""
+    conn = get_connection()
+    try:
+        row = conn.execute(
+            "SELECT total_essays, digest_json FROM essay_daily_digest WHERE date = ?",
+            (date,),
+        ).fetchone()
+    finally:
+        conn.close()
+    if not row or not row[1]:
+        return None
+    try:
+        digest = json.loads(row[1])
+        digest["total_essays"] = row[0]
+        return digest
+    except Exception:
+        return None
 
 
 def get_xueqiu_summaries(date: str) -> list:
@@ -197,6 +301,7 @@ def get_all_essays(date: str) -> list:
 # ═══════════════════════════════════════════════════════════════════════════════
 
 _tushare_pro = None
+_ths_index_cache = None  # 同花顺概念指数列表进程内缓存（列表极少变动，避免重复 API 调用）
 
 
 def _get_tushare_pro():
@@ -220,12 +325,15 @@ def lookup_concept(name: str) -> dict | None:
 
     返回: {"ts_code": str, "name": str} 或 None
     """
+    global _ths_index_cache
     pro = _get_tushare_pro()
     if pro is None:
         return None
 
     try:
-        df = pro.ths_index(type="N")
+        if _ths_index_cache is None:
+            _ths_index_cache = pro.ths_index(type="N")
+        df = _ths_index_cache
         # 先精确包含匹配
         matched = df[df["name"].str.contains(name, na=False, regex=False)]
         if len(matched) > 0:

@@ -1,17 +1,20 @@
 """
-AlphaRadar Daily Briefing Agent — 主入口
-==========================================
+AlphaRadar Daily Briefing Agent — 主入口（V2.0）
+================================================
 每日 17:00 由 pipeline.py 自动调用。
+设计文档：docs/Daily_Briefing_Agent_V2_改造设计_20260725.md
 
 流程：
   1. 读取昨日记忆
-  2. 读取今日系统数据（大盘、主线、选股、大V、小作文）
-  3. 提取市场叙事
-  4. 提取并验证大 V 观点（metalslime + 花匠秀重点）
-  5. 按需调用概念数据补充验证
-  6. 检测分歧
-  7. 验证昨日
-  8. 综合生成结论并保存记忆
+  2. 读取今日输入层（大盘/主线聚类/选股分组/信号池总结/大V摘要/小作文摘要）
+  3. 叙事归纳（LLM，不输出强度）
+  4. 强度/热度计算（纯代码：板块走概念指数公式，消息走出来源计数）
+  5. 大V 观点提取（LLM 语义判断方向，替代关键词匹配）
+  6. 观点验证（LLM；板块类观点强制概念指数二次验证）
+  7. 分歧检测（LLM）
+  8. 昨日验证 + 综合生成（LLM）
+  9. 保存记忆
+ 10. 清理超期记忆
 """
 
 import sys
@@ -30,7 +33,7 @@ for _p in [_SRC_DIR, _CONFIG_DIR, str(_PROJECT_ROOT)]:
         sys.path.insert(0, _p)
 
 from config.settings import DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, DEEPSEEK_MODEL
-from ai import agent_memory, agent_tools, agent_prompts
+from ai import agent_memory, agent_tools, agent_prompts, concept_strength
 
 # ── 常量 ──────────────────────────────────────────────────────────────────────
 API_TIMEOUT = 120
@@ -137,71 +140,121 @@ def _extract_json_from_text(text: str) -> dict:
     return {}
 
 
-def _extract_views_from_summaries(xueqiu_summaries: list) -> list:
-    """从大 V 摘要中提取观点。
+# ═══════════════════════════════════════════════════════════════════════════════
+#  Step 4 强度/热度计算（纯代码）
+# ═══════════════════════════════════════════════════════════════════════════════
 
-    基于 xueqiu_summarizer 输出的结构化字段（mentions_sectors, mentions_stocks, action_signals）。
-    不额外调用 LLM。
+def _calc_news_heat(theme: str, essay_digest: dict | None, xueqiu: list) -> dict:
+    """消息热度 = (提及大V人数 + 提及小作文条数) / (当日大V人数 + 当日小作文总条数)。
+
+    - 小作文条数：匹配 essay_digest 中同名/包含关系主题的 mention_count（代码复核值）
+    - 大V人数：摘要文本/板块/个股标注中确定性包含主题字符串的大V数量
     """
-    views = []
-    for summary in xueqiu_summaries:
-        big_v = summary.get("user_name", "")
-        sectors = summary.get("mentions_sectors", [])
-        stocks = summary.get("mentions_stocks", [])
-        actions = summary.get("action_signals", [])
-        summary_text = summary.get("summary", "")
+    mention_essays = 0
+    if essay_digest:
+        for t in essay_digest.get("themes", []):
+            digest_theme = t.get("theme", "")
+            # 双向包含视为同一主题（如「存储芯片」匹配「存储芯片与长鑫存储」）
+            if theme and (theme in digest_theme or digest_theme in theme):
+                mention_essays += t.get("mention_count", 0)
 
-        # 构造观点：结合 sectors + stocks + actions
-        targets = sectors + stocks
-        if not targets:
+    mention_bigvs = 0
+    for x in xueqiu:
+        haystack = (
+            (x.get("summary") or "")
+            + json.dumps(x.get("mentions_sectors", []), ensure_ascii=False)
+            + json.dumps(x.get("mentions_stocks", []), ensure_ascii=False)
+        )
+        if theme and theme in haystack:
+            mention_bigvs += 1
+
+    total_essays = (essay_digest or {}).get("total_essays", 0)
+    total_bigvs = len(xueqiu)
+
+    heat = concept_strength.compute_news_heat(
+        mention_essays, mention_bigvs, total_essays, total_bigvs
+    )
+    return {
+        "heat": heat,
+        "detail": f"{total_essays} 条小作文中提及 {mention_essays} 条 + {total_bigvs} 位大V中 {mention_bigvs} 位提及",
+    }
+
+
+def _attach_strength(narratives: list, date: str, signals: dict,
+                     essay_digest: dict | None, xueqiu: list) -> list:
+    """为每条叙事计算强度/热度（纯代码），结果写回叙事 dict。"""
+    # 当日选股信号股票代码（去后缀，用于概念成分股匹配）
+    breakout_codes = {
+        s["ts_code"].split(".")[0] for s in signals.get("all", []) if s.get("ts_code")
+    }
+
+    for n in narratives:
+        theme = n.get("theme", "")
+        if not theme:
             continue
 
-        # 根据 action_signals 判断方向
-        direction = "neutral"
-        if any(k in str(actions) for k in ["买入", "看好", "加仓", "积极"]):
-            direction = "bullish"
-        elif any(k in str(actions) for k in ["卖出", "看空", "减仓", "观望", "回避"]):
-            direction = "bearish"
+        if n.get("type") == "板块":
+            result = concept_strength.compute_sector_strength(theme, date, breakout_codes)
+            if result:
+                n["strength"] = result
+                n["strength_type"] = "板块强度"
+            else:
+                # 概念未匹配，降级为消息热度并标注
+                n["strength"] = _calc_news_heat(theme, essay_digest, xueqiu)
+                n["strength_type"] = "消息热度"
+                n["strength"]["detail"] += "（概念未匹配，降级）"
+        else:
+            n["strength"] = _calc_news_heat(theme, essay_digest, xueqiu)
+            n["strength_type"] = "消息热度"
 
-        for target in targets[:3]:  # 最多取3个目标
-            views.append({
-                "big_v": big_v,
-                "view": f"{direction} {target}",
-                "target": target,
-                "direction": direction,
-                "reason": summary_text[:150],
-            })
+    return narratives
 
+
+# ═══════════════════════════════════════════════════════════════════════════════
+#  Step 5/6 大V 观点提取与验证
+# ═══════════════════════════════════════════════════════════════════════════════
+
+def _extract_views_with_llm(date: str, xueqiu: list) -> list:
+    """用 LLM 从大V 摘要中提取观点（V2.0：语义判断方向，替代关键词匹配）。"""
+    if not xueqiu:
+        return []
+    prompt = agent_prompts.build_view_extraction_prompt(date, xueqiu)
+    result = _call_deepseek(prompt, json_mode=True, max_tokens=1500)
+    if not result or not isinstance(result, list):
+        return []
+    # 只保留结构完整的条目
+    views = []
+    for v in result:
+        if isinstance(v, dict) and v.get("big_v") and v.get("target"):
+            views.append(v)
     return views
 
 
-def _verify_view_with_system_data(date: str, view: dict, market: dict, top100: dict, breakouts: list, essays: list) -> dict:
+def _verify_view_with_system_data(date: str, view: dict, market: dict, top100: dict, signals: dict) -> dict:
     """用系统数据验证单个观点。"""
-    prompt = agent_prompts.build_view_verification_prompt(date, view, market, top100, breakouts, essays)
+    prompt = agent_prompts.build_view_verification_prompt(date, view, market, top100, signals)
     result = _call_deepseek(prompt, json_mode=True, max_tokens=800)
     if result is None:
-        return {"verification": "unverifiable", "evidence": [], "needs_concept_data": False}
+        return {"verification": "unverifiable", "evidence": []}
     return result
 
 
-def _verify_with_concept_data(view: dict, concept_info: dict, breakouts: list) -> dict:
+def _verify_with_concept_data(view: dict, concept_info: dict, signals: dict, date: str) -> dict:
     """用概念数据补充验证。"""
-    if not concept_info:
-        return {"concept_support": "none", "member_overlap": "不确定", "summary": "未找到对应概念"}
-
-    recent_dates = agent_tools.get_recent_dates(datetime.now().strftime("%Y%m%d"), 5)
-    start_date = recent_dates[0]
-    end_date = recent_dates[-1]
-
-    concept_daily = agent_tools.get_concept_daily(concept_info["ts_code"], start_date, end_date)
+    recent_dates = agent_tools.get_recent_dates(date, 10)
+    concept_daily = agent_tools.get_concept_daily(concept_info["ts_code"], recent_dates[0], date)
     concept_members = agent_tools.get_concept_members(concept_info["ts_code"])
 
-    prompt = agent_prompts.build_concept_verification_prompt(view, concept_daily, concept_members, breakouts)
+    prompt = agent_prompts.build_concept_verification_prompt(view, concept_daily, concept_members, signals)
     result = _call_deepseek(prompt, json_mode=True, max_tokens=800)
     if result is None:
         return {"concept_support": "none", "member_overlap": "不确定", "summary": "概念数据验证失败"}
     return result
 
+
+# ═══════════════════════════════════════════════════════════════════════════════
+#  主流程
+# ═══════════════════════════════════════════════════════════════════════════════
 
 def run_daily_briefing(date: str) -> dict:
     """运行每日盘后分析。
@@ -210,7 +263,7 @@ def run_daily_briefing(date: str) -> dict:
     返回: 分析结果 dict
     """
     print(f"\n{'='*60}")
-    print(f"[AGENT] Daily Briefing Agent - {date}")
+    print(f"[AGENT] Daily Briefing Agent V2 - {date}")
     print(f"{'='*60}")
 
     # 1. 读取昨日记忆
@@ -220,64 +273,77 @@ def run_daily_briefing(date: str) -> dict:
     else:
         print("[AGENT] 无昨日记忆，今日为首日分析")
 
-    # 2. 读取今日系统数据
+    # 2. 读取今日输入层
     market = agent_tools.get_market_context(date)
     top100 = agent_tools.get_top_100_and_themes(date)
-    breakouts = agent_tools.get_breakout_signals(date)
+    signals = agent_tools.get_breakout_signals(date)
+    signal_pool_summary = agent_tools.get_signal_pool_summary(date)
     xueqiu = agent_tools.get_xueqiu_summaries(date)
-    essays = agent_tools.get_all_essays(date)
+    essay_digest = agent_tools.get_essay_digest(date)
 
-    print(f"[AGENT] 系统数据: 大V={len(xueqiu)} 小作文={len(essays)} 选股信号={len(breakouts)}")
+    print(f"[AGENT] 输入层: 大V={len(xueqiu)} 突破={len(signals['breakout'])} "
+          f"黄金坑={len(signals['golden_pit'])} 小作文摘要={'有' if essay_digest else '无'}")
 
-    # 3. 提取叙事
-    narrative_prompt = agent_prompts.build_narrative_prompt(date, market, top100, breakouts, xueqiu, essays)
+    # 3. 叙事归纳（LLM，不输出强度）
+    narrative_prompt = agent_prompts.build_narrative_prompt(
+        date, market, top100, signals, signal_pool_summary, xueqiu, essay_digest
+    )
     narratives = _call_deepseek(narrative_prompt, json_mode=True, max_tokens=1500)
-    if narratives is None:
+    if not narratives or not isinstance(narratives, list):
         narratives = []
-    print(f"[AGENT] 叙事提取: {len(narratives)} 个主题")
+    print(f"[AGENT] 叙事归纳: {len(narratives)} 条")
 
-    # 4. 提取大 V 观点
-    all_views = _extract_views_from_summaries(xueqiu)
+    # 4. 强度/热度计算（纯代码）
+    narratives = _attach_strength(narratives, date, signals, essay_digest, xueqiu)
+    for n in narratives:
+        s = n.get("strength") or {}
+        val = s.get("strength", s.get("heat", 0))
+        print(f"[AGENT] 强度: {n.get('theme')} → {n.get('strength_type')} {val:.2f}")
+
+    # 5. 大V 观点提取（LLM 语义判断）
+    all_views = _extract_views_with_llm(date, xueqiu)
     print(f"[AGENT] 观点提取: {len(all_views)} 条")
 
-    # 5. 验证观点（重点验证核心大 V）
+    # 6. 观点验证（板块类观点强制概念指数二次验证）
     verified_views = []
     for view in all_views:
-        big_v = view["big_v"]
-        is_core = big_v in CORE_BIG_VS
-        print(f"[AGENT] 验证观点: {big_v} - {view['view']} (核心={is_core})")
+        big_v = view.get("big_v", "")
+        is_core = any(core in big_v for core in CORE_BIG_VS)
+        print(f"[AGENT] 验证观点: {big_v} - {view.get('view', '')} (核心={is_core})")
 
-        # 用系统数据验证
-        evidence = _verify_view_with_system_data(date, view, market, top100, breakouts, essays)
+        evidence = _verify_view_with_system_data(date, view, market, top100, signals)
 
-        # 如果需要概念数据，补充验证
-        if evidence.get("needs_concept_data") and evidence.get("target_concept"):
-            concept_info = agent_tools.lookup_concept(evidence["target_concept"])
+        # 板块类观点：目标能匹配到概念指数 → 强制概念数据二次验证
+        target = view.get("target", "")
+        if target:
+            concept_info = agent_tools.lookup_concept(target)
             if concept_info:
-                concept_result = _verify_with_concept_data(view, concept_info, breakouts)
+                concept_result = _verify_with_concept_data(view, concept_info, signals, date)
                 evidence.update(concept_result)
+                evidence["concept_name"] = concept_info["name"]
 
         verified_views.append({**view, **evidence, "is_core": is_core})
 
-    # 6. 检测分歧
-    divergence_prompt = agent_prompts.build_divergence_prompt(date, narratives, verified_views, market, top100, breakouts)
+    # 7. 分歧检测
+    divergence_prompt = agent_prompts.build_divergence_prompt(
+        date, narratives, verified_views, market, top100, signals
+    )
     divergences = _call_deepseek(divergence_prompt, json_mode=True, max_tokens=1000)
-    if divergences is None:
+    if not divergences or not isinstance(divergences, list):
         divergences = []
     print(f"[AGENT] 分歧检测: {len(divergences)} 个")
 
-    # 7. 验证昨日
+    # 8. 昨日验证 + 综合生成
     verified_yesterday = []
     if yesterday:
-        verify_prompt = agent_prompts.build_verify_yesterday_prompt(date, yesterday, market, top100, breakouts)
+        verify_prompt = agent_prompts.build_verify_yesterday_prompt(date, yesterday, market, top100, signals)
         verified_yesterday = _call_deepseek(verify_prompt, json_mode=True, max_tokens=800)
-        if verified_yesterday is None:
+        if not verified_yesterday or not isinstance(verified_yesterday, list):
             verified_yesterday = []
         print(f"[AGENT] 昨日验证: {len(verified_yesterday)} 项")
 
-    # 8. 综合生成
     synthesis_prompt = agent_prompts.build_synthesis_prompt(
-        date, yesterday, narratives, verified_views, divergences, market, top100, breakouts
+        date, yesterday, narratives, verified_views, divergences, market, top100, signals
     )
     synthesis_text = _call_deepseek(synthesis_prompt, json_mode=False, max_tokens=4000)
     if synthesis_text is None:
@@ -287,7 +353,26 @@ def run_daily_briefing(date: str) -> dict:
     raw_analysis = synthesis_text
     json_part = _extract_json_from_text(synthesis_text)
     if not json_part:
-        print("[AGENT] [WARN] 未能从综合生成结果中提取 JSON")
+        # 兜底：正文已生成但缺 JSON 段时，单独补一次结构化提取调用
+        print("[AGENT] [WARN] 综合生成缺 JSON 段，启动兜底提取")
+        fallback_prompt = f"""请将以下盘后分析文本提取为结构化 JSON。
+
+【分析文本】
+{synthesis_text[:3500]}
+
+要求：输出严格 JSON，包含字段：
+overall_judgment（总体判断，如 谨慎/乐观/观望/警惕）,
+confidence（把握度 0~1 的小数）,
+consensus_opportunities（共识机会，数组）,
+divergence_risks（分歧风险，数组）,
+watch_tomorrow（明日观察清单，字符串数组）,
+conclusion（一句话结论）,
+verified_yesterday（昨日验证，无则 null）
+只输出 JSON，不要任何其他内容。"""
+        json_part = _call_deepseek(fallback_prompt, json_mode=True, max_tokens=1200)
+        if not json_part or not isinstance(json_part, dict):
+            json_part = {}
+            print("[AGENT] [WARN] 兜底提取仍失败，结构化字段将为空")
 
     # 9. 保存记忆
     memory_row = {

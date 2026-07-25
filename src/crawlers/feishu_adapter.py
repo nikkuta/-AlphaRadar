@@ -390,6 +390,8 @@ def _persist_to_sqlite(target_date: str, adapted: list) -> None:
             "content": item.get("content", ""),
             "raw_text": item.get("content", ""),
             "created_at": now_str,
+            # 消息真实发布时间（飞书 create_time 格式化的北京时间），抓取时间见 created_at
+            "published_at": datetime_str or None,
         })
 
     try:

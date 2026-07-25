@@ -303,10 +303,22 @@ CREATE TABLE IF NOT EXISTS feishu_essays (
     content         TEXT,
     raw_text        TEXT,
     created_at      TEXT,
+    published_at    TEXT,
     PRIMARY KEY (date, essay_id)
 );
 CREATE INDEX IF NOT EXISTS idx_fe_essays_date ON feishu_essays(date);
 CREATE INDEX IF NOT EXISTS idx_fe_essays_created ON feishu_essays(created_at);
+"""
+
+# V2.0 Daily Briefing Agent — 小作文每日结构化摘要（降噪器产出）
+_SQL_ESSAY_DAILY_DIGEST = """
+CREATE TABLE IF NOT EXISTS essay_daily_digest (
+    date            TEXT PRIMARY KEY,
+    total_essays    INTEGER,
+    digest_json     TEXT,
+    model           TEXT,
+    generated_at    TEXT
+);
 """
 
 # V1.0 Daily Briefing Agent — 记忆表
@@ -376,6 +388,7 @@ def init_db():
             + _SQL_STOCK_INDUSTRIES
             + _SQL_FEISHU_ESSAYS
             + _SQL_AGENT_MEMORY
+            + _SQL_ESSAY_DAILY_DIGEST
             + _SQL_INDEXES
         )
         # ── 迁移: 为已存在的表添加新字段 ──
@@ -384,6 +397,13 @@ def init_db():
             conn.execute("ALTER TABLE market_breadth ADD COLUMN width_50 REAL DEFAULT 0")
         if "count_250y" not in cols_breadth:
             conn.execute("ALTER TABLE market_breadth ADD COLUMN count_250y INTEGER DEFAULT 0")
+
+        # ── 迁移: feishu_essays V2.0 真实发布时间 ──
+        cols_essays = [r[1] for r in conn.execute("PRAGMA table_info(feishu_essays)").fetchall()]
+        if "published_at" not in cols_essays:
+            conn.execute("ALTER TABLE feishu_essays ADD COLUMN published_at TEXT")
+        # 新列索引放在迁移之后创建，避免老表无列时建索引报错
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_fe_essays_published ON feishu_essays(published_at)")
 
         # ── 迁移: market_macro_daily V3.15 宽度闸门字段 ──
         cols_macro = [r[1] for r in conn.execute("PRAGMA table_info(market_macro_daily)").fetchall()]
@@ -784,24 +804,57 @@ def upsert_xueqiu_summaries(conn: sqlite3.Connection, rows: list):
 
 
 def upsert_feishu_essays(conn: sqlite3.Connection, rows: list):
-    """批量插入/更新飞书小作文（按 date+essay_id 复合主键 UPSERT）。"""
+    """批量插入/更新飞书小作文（按 date+essay_id 复合主键 UPSERT）。
+
+    rows 字段：date, essay_id, source, content, raw_text, created_at, published_at
+    published_at 为消息真实发布时间（北京时间），created_at 为抓取入库时间。
+    """
     if not rows:
         return
     conn.executemany(
         """
         INSERT INTO feishu_essays (
-            date, essay_id, source, content, raw_text, created_at
+            date, essay_id, source, content, raw_text, created_at, published_at
         ) VALUES (
-            :date, :essay_id, :source, :content, :raw_text, :created_at
+            :date, :essay_id, :source, :content, :raw_text, :created_at, :published_at
         )
         ON CONFLICT(date, essay_id) DO UPDATE SET
             source=excluded.source,
             content=excluded.content,
             raw_text=excluded.raw_text,
-            created_at=excluded.created_at
+            created_at=excluded.created_at,
+            published_at=excluded.published_at
         """,
         rows,
     )
+
+
+def upsert_essay_digest(conn: sqlite3.Connection, row: dict):
+    """插入/更新小作文每日结构化摘要（按 date 主键 UPSERT）。"""
+    conn.execute(
+        """
+        INSERT INTO essay_daily_digest (
+            date, total_essays, digest_json, model, generated_at
+        ) VALUES (
+            :date, :total_essays, :digest_json, :model, :generated_at
+        )
+        ON CONFLICT(date) DO UPDATE SET
+            total_essays=excluded.total_essays,
+            digest_json=excluded.digest_json,
+            model=excluded.model,
+            generated_at=excluded.generated_at
+        """,
+        row,
+    )
+
+
+def get_essay_digest(conn: sqlite3.Connection, date: str):
+    """读取指定日期的小作文结构化摘要，不存在返回 None。"""
+    return conn.execute(
+        "SELECT date, total_essays, digest_json, model, generated_at "
+        "FROM essay_daily_digest WHERE date = ?",
+        (date,),
+    ).fetchone()
 
 
 def upsert_agent_memory(conn: sqlite3.Connection, row: dict):

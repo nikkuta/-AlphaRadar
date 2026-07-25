@@ -364,3 +364,16 @@ ALTER TABLE agent_memory ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "Public read agent_memory" ON agent_memory;
 CREATE POLICY "Public read agent_memory" ON agent_memory
     FOR SELECT USING (true);
+
+-- ── 14. essay_daily_digest 小作文每日结构化摘要（V2.0）─────────────────
+CREATE TABLE IF NOT EXISTS essay_daily_digest (
+    date            TEXT PRIMARY KEY,
+    total_essays    INTEGER,
+    digest_json     TEXT,
+    model           TEXT,
+    generated_at    TEXT
+);
+ALTER TABLE essay_daily_digest ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS "Public read essay_daily_digest" ON essay_daily_digest;
+CREATE POLICY "Public read essay_daily_digest" ON essay_daily_digest
+    FOR SELECT USING (true);

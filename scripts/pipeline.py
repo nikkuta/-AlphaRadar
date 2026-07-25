@@ -1037,6 +1037,18 @@ def run_pipeline(
             signals_sync_cmd = [sys.executable, "-u", "scripts/sync_to_supabase.py", "--table", "signals"]
             results["sync_signals"] = _run_step("Step 5b/5: Supabase signals 全量同步", signals_sync_cmd, timeout=300)
 
+    # ── Step 5b-essay: 小作文分析 Agent（降噪器）───────────────────────────────
+    if not ENABLE_DAILY_BRIEFING:
+        print(f"\n[SKIP] Step 5b-essay/5: 小作文分析 Agent (ENABLE_DAILY_BRIEFING=false)")
+        results["essay_digest"] = {"success": True, "duration": 0, "message": "Skipped (disabled)"}
+    else:
+        essay_script = str(PROJECT_ROOT / "src" / "ai" / "essay_summarizer.py")
+        essay_cmd = [sys.executable, "-u", essay_script, date]
+        results["essay_digest"] = _run_step("Step 5b-essay/5: 小作文分析 Agent", essay_cmd, timeout=600)
+        if not results["essay_digest"]["success"]:
+            # 降噪器失败不阻塞 pipeline，主 Agent 会以"摘要未生成"降级运行
+            print("[WARN] 小作文分析 Agent 失败，主 Agent 将缺少小作文摘要输入")
+
     # ── Step 5c: Daily Briefing Agent ────────────────────────────────────────
     if not ENABLE_DAILY_BRIEFING:
         print(f"\n[SKIP] Step 5c/5: Daily Briefing Agent (ENABLE_DAILY_BRIEFING=false)")
