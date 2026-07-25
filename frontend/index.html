@@ -1600,15 +1600,18 @@ function renderAgentAnalysis(agent) {
         textPart = textPart.substring(0, jsonIdx).trim();
     }
 
-    // 将简单 Markdown 转换为 HTML：# 标题、## 标题、**加粗**
+    // 将简单 Markdown 转换为 HTML：# / ## / ### 标题、**加粗**
     let html = escapeHtml(textPart);
-    // 先处理标题（从大到小，避免 h1 被 h2 规则覆盖）
-    html = html.replace(/^# (.+)$/gm, '<h3 class="text-base font-bold text-slate-200 mt-3 mb-1.5">$1</h3>');
-    html = html.replace(/^## (.+)$/gm, '<h4 class="text-sm font-semibold text-slate-300 mt-2.5 mb-1">$1</h4>');
+    // 标题按 ### → ## → # 顺序替换，避免 # 规则吃掉 ### 的前缀
+    html = html.replace(/^### (.+)$/gm, '<h5 class="text-sm font-semibold text-slate-300 mt-2 mb-0.5">$1</h5>');
+    html = html.replace(/^## (.+)$/gm, '<h4 class="text-sm font-semibold text-slate-200 mt-3 mb-0.5">$1</h4>');
+    html = html.replace(/^# (.+)$/gm, '<h3 class="text-base font-bold text-slate-200 mt-1 mb-1">$1</h3>');
     // 加粗
     html = html.replace(/\*\*(.+?)\*\*/g, '<strong class="text-slate-200">$1</strong>');
-    // 换行
+    // 换行：连续空行压成单个，再统一转 <br>，最后去掉块级标题后多余的 <br>
+    html = html.replace(/\n{2,}/g, '\n');
     html = html.replace(/\n/g, '<br>');
+    html = html.replace(/<\/(h3|h4|h5)><br>/g, '</$1>');
     container.innerHTML = html;
 }
 
