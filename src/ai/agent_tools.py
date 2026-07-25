@@ -451,6 +451,71 @@ def get_concept_members(ts_code: str) -> list:
         return []
 
 
+def _calc_breadth_stats(rows: list) -> dict:
+    """由成分股日线窗口数据计算板块广度（纯函数，便于测试）。
+
+    rows: [{ts_code, today_close, prev_close, high_20_prev}]，每只成分股一行
+    返回: {"member_count", "up_ratio"(0~1 上涨家数占比), "new_high_20"(创20日新高家数)}
+    """
+    member_count = len(rows)
+    if member_count == 0:
+        return {"member_count": 0, "up_ratio": 0.0, "new_high_20": 0}
+    up = sum(1 for r in rows
+             if r.get("today_close") is not None and r.get("prev_close") is not None
+             and r["today_close"] > r["prev_close"])
+    new_high = sum(1 for r in rows
+                   if r.get("today_close") is not None and r.get("high_20_prev") is not None
+                   and r["today_close"] >= r["high_20_prev"])
+    return {
+        "member_count": member_count,
+        "up_ratio": round(up / member_count, 4),
+        "new_high_20": new_high,
+    }
+
+
+def get_concept_breadth(member_codes: list, date: str, max_members: int = 60) -> dict:
+    """计算概念成分股的板块广度（确定性数据，供观点验证）。
+
+    member_codes: 成分股代码列表（任意后缀格式，函数内统一处理）
+    date: 交易日 YYYYMMDD
+    返回: {"member_count": 成分股数, "up_ratio": 当日上涨家数占比(0~1),
+           "new_high_20": 当日收盘创近20日新高的家数}
+    """
+    codes = [str(c).split(".")[0] for c in member_codes if c][:max_members]
+    if not codes:
+        return {"member_count": 0, "up_ratio": 0.0, "new_high_20": 0}
+
+    placeholders = ",".join("?" for _ in codes)
+    conn = get_connection()
+    try:
+        rows = conn.execute(
+            f"""
+            WITH ranked AS (
+                SELECT ts_code, date, close, high,
+                       ROW_NUMBER() OVER (PARTITION BY ts_code ORDER BY date DESC) AS rn
+                FROM daily_indicators
+                WHERE date <= ? AND substr(ts_code, 1, 6) IN ({placeholders})
+            )
+            SELECT ts_code,
+                   MAX(CASE WHEN rn = 1 THEN close END) AS today_close,
+                   MAX(CASE WHEN rn = 2 THEN close END) AS prev_close,
+                   MAX(CASE WHEN rn BETWEEN 2 AND 20 THEN high END) AS high_20_prev
+            FROM ranked
+            WHERE rn <= 20
+            GROUP BY ts_code
+            """,
+            [date, *codes],
+        ).fetchall()
+    finally:
+        conn.close()
+
+    stats = _calc_breadth_stats([
+        {"ts_code": r[0], "today_close": r[1], "prev_close": r[2], "high_20_prev": r[3]}
+        for r in rows
+    ])
+    return stats
+
+
 def get_recent_dates(date: str, days: int = 5) -> list:
     """获取 date 之前 days 个自然日的日期字符串列表（YYYYMMDD）。"""
     d = datetime.strptime(date, "%Y%m%d")

@@ -214,6 +214,8 @@ def build_view_extraction_prompt(date: str, xueqiu: list) -> str:
    - big_v：大V名
    - target：观点针对的板块或个股
    - direction：看多 / 看空 / 中性
+   - view_type：「基本面」或「技术面」。涉及供需、业绩、产能、产业趋势、政策等中长期逻辑的为「基本面」；
+     涉及短线涨跌、买卖点、回踩、突破等短期走势判断的为「技术面」
    - view：一句话概括观点
    - reason：摘要中的依据（不超过 80 字）
 2. direction 由你根据摘要语义判断：
@@ -224,7 +226,7 @@ def build_view_extraction_prompt(date: str, xueqiu: list) -> str:
 3. 只提取摘要中真实存在的观点，一位大V 可拆多条，无明确观点的大V 跳过；
 4. 输出严格 JSON 数组：
 [
-  {{"big_v": "metalslime", "target": "锂矿", "direction": "看多", "view": "看好锂矿逻辑", "reason": "..."}}
+  {{"big_v": "metalslime", "target": "锂矿", "direction": "看多", "view_type": "基本面", "view": "看好锂矿逻辑", "reason": "..."}}
 ]
 """
 
@@ -235,13 +237,17 @@ def build_view_extraction_prompt(date: str, xueqiu: list) -> str:
 
 def build_view_verification_prompt(date: str, view: dict, market: dict, top100: dict,
                                    signals: dict) -> str:
-    """构建单个大 V 观点验证 Prompt。"""
-    return f"""你是 AlphaRadar 数据验证员。当前分析日期是 {date}，请基于 {date} 的系统数据验证以下大 V 观点。禁止编造其他日期或年份。
+    """构建单个大 V 观点验证 Prompt（V2.1 定价阶段框架）。
+
+    基本面观点只判断定价阶段，不评判对错；技术面观点才做方向验证。
+    """
+    return f"""你是 AlphaRadar 数据验证员。当前分析日期是 {date}，请基于 {date} 的系统数据评估以下大 V 观点。禁止编造其他日期或年份。
 
 【大 V 观点】
 大 V: {view['big_v']}
 观点: {view['view']}
 方向/标的: {view.get('target', '')}（{view.get('direction', '中性')}）
+观点类型: {view.get('view_type', '基本面')}
 理由: {view.get('reason', '')}
 
 【系统数据】
@@ -253,52 +259,84 @@ def build_view_verification_prompt(date: str, view: dict, market: dict, top100: 
 选股信号:
 {_render_signals(signals)}
 
-要求：
-1. 判断该观点被系统数据「支持 / 部分支持 / 不支持 / 无法验证」；
-2. 给出具体依据（最多 3 条）；
-3. 输出严格 JSON：
+评估要求：
+1. 判断该观点目前被系统数据**定价**到什么程度：
+   - 未被定价：主线聚类无相关板块、选股信号无相关标的、大盘环境无呼应
+   - 初步定价：有相关板块进入主线、或有相关个股入选信号、或大盘环境开始呼应
+   - 充分定价：相关板块是绝对主线且信号密集，可能已充分反映（此时反而要提示拥挤风险）
+2. 观点类型为「基本面」时：只判断定价阶段，direction_check 填「不适用」。
+   注意：指数短期下跌不等于基本面观点错误，只说明市场尚未为该逻辑定价。
+3. 观点类型为「技术面」时：除定价阶段外，另判断方向是否被数据支持（支持/不支持/中性）。
+4. 给出具体依据（最多 3 条）。
+5. 输出严格 JSON：
 {{
-  "verification": "supported | partially_supported | not_supported | unverifiable",
+  "pricing_stage": "未被定价 | 初步定价 | 充分定价",
+  "direction_check": "支持 | 不支持 | 中性 | 不适用",
   "evidence": ["依据1", "依据2", "依据3"]
 }}
 """
 
 
 def build_concept_verification_prompt(view: dict, concept_daily: list,
-                                      concept_members: list, signals: dict) -> str:
-    """构建概念数据补充验证 Prompt。"""
+                                      concept_members: list, signals: dict,
+                                      concept_meta: dict = None) -> str:
+    """构建概念数据补充验证 Prompt（V2.1 定价阶段框架 + 板块广度）。
+
+    concept_meta: {"ma20": float, "ma60": float, "breadth": {member_count, up_ratio, new_high_20}}
+    """
     daily_text = "\n".join([
         f"{d['trade_date']}: 收盘{d['close']:.2f} 涨幅{d.get('pct_change', 0):.2f}%"
-        for d in concept_daily[-5:]
+        for d in concept_daily[-10:]
     ]) if concept_daily else "无日线数据"
 
-    members_text = "\n".join([
-        f"- {m['con_name']}({m['con_code']})"
-        for m in concept_members[:30]
-    ]) if concept_members else "无成分股数据"
+    meta = concept_meta or {}
+    ma_text = ""
+    if concept_daily:
+        close = concept_daily[-1].get("close", 0)
+        ma20, ma60 = meta.get("ma20"), meta.get("ma60")
+        if ma20 and ma60:
+            pos20 = "上方" if close >= ma20 else "下方"
+            pos60 = "上方" if close >= ma60 else "下方"
+            ma_text = f"指数收盘 {close:.2f}，位于 MA20（{ma20:.2f}）{pos20}、MA60（{ma60:.2f}）{pos60}"
 
-    return f"""请基于概念指数数据验证大 V 观点。
+    breadth = meta.get("breadth") or {}
+    breadth_text = (
+        f"成分股 {breadth.get('member_count', 0)} 只：当日上涨家数占比 "
+        f"{breadth.get('up_ratio', 0) * 100:.0f}%，收盘创近20日新高 {breadth.get('new_high_20', 0)} 家"
+        if breadth else "无成分股广度数据"
+    )
+
+    return f"""请基于概念/行业指数数据评估大 V 观点（定价阶段框架）。
 
 【大 V 观点】
-{view['view']}（方向: {view.get('direction', '中性')}，标的: {view.get('target', '')}）
+{view['view']}（方向: {view.get('direction', '中性')}，类型: {view.get('view_type', '基本面')}，标的: {view.get('target', '')}）
 
-【概念指数近5日走势】
+【指数近10日走势】
 {daily_text}
 
-【概念成分股（前30）】
-{members_text}
+【指数中期趋势位置】
+{ma_text or "无均线数据"}
+
+【成分股当日广度】
+{breadth_text}
 
 【当日选股信号】
 {_render_signals(signals)}
 
-要求：
-1. 判断观点与概念数据是否一致（概念指数走势是否支持该观点方向）；
-2. 判断概念成分股和当日选股信号是否有重合；
-3. 输出严格 JSON：
+评估要求：
+1. 判断该观点被概念数据**定价**到什么程度：
+   - 未被定价：指数无异动、成分股广度低（上涨占比低、无新高个股）、与选股信号无重合
+   - 初步定价：指数放量或站上 MA20、成分股广度回升、有个股开始创 20 日新高、与选股信号有少量重合
+   - 充分定价：指数远离 MA20 大幅上涨、成分股普涨、新高家数多、与选股信号大量重合（提示拥挤风险）
+2. 观点类型为「基本面」时：只判断定价阶段，direction_check 填「不适用」。
+   指数短期下跌不等于基本面逻辑错误，只说明市场尚未定价。
+3. 观点类型为「技术面」时：结合近 5 日走势与广度，判断方向是否被数据支持。
+4. 输出严格 JSON：
 {{
-  "concept_support": "strong | moderate | weak | none",
+  "pricing_stage": "未被定价 | 初步定价 | 充分定价",
+  "direction_check": "支持 | 不支持 | 中性 | 不适用",
   "member_overlap": "有重合 | 无重合 | 不确定",
-  "summary": "一句话总结概念数据验证结果"
+  "summary": "一句话总结概念数据评估结果"
 }}
 """
 
@@ -429,14 +467,19 @@ def build_synthesis_prompt(date: str, yesterday: dict | None, narratives: list,
    - 昨日验证（如有昨日记忆）
    - 明日观察
    - 结论（一句话总结，谨慎/乐观/观望/警惕）
-2. 完整文本格式要求：
+2. 大 V 观点验证部分的写法：
+   - 按「定价阶段」描述：未被定价（盘面无反映，不代表观点错）/ 初步定价（开始反映）/ 充分定价（已充分反映，注意拥挤风险）
+   - 基本面观点不评判对错，只描述定价阶段和依据
+   - 技术面观点可以结合数据说明方向是否被支持
+   - 引用验证结果中的 pricing_stage、direction_check、summary、evidence 字段
+3. 完整文本格式要求：
    - 标题统一用「# {date} 盘后综合分析」，不要写其他日期
    - 使用 Markdown 标题（# / ##）组织段落，不要使用 "══" 等装饰线
    - 仅在需要强调的关键词两侧使用 **加粗**，不要把整段文字都加粗
    - 使用简洁的中文列表，段落之间留一行空行
    - 引用强度数字时必须保留口径（板块强度来自概念指数公式，消息热度来自来源计数）
-3. 不要给出具体买卖建议，只给出观察级判断
-4. 输出必须包含两部分，禁止省略任何一部分：
+4. 不要给出具体买卖建议，只给出观察级判断
+5. 输出必须包含两部分，禁止省略任何一部分：
    A. 完整文本（供人阅读）
    B. 结构化 JSON（供记忆保存），包含:
       overall_judgment, confidence, consensus_opportunities, divergence_risks,

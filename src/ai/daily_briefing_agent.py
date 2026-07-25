@@ -144,20 +144,43 @@ def _extract_json_from_text(text: str) -> dict:
 #  Step 4 强度/热度计算（纯代码）
 # ═══════════════════════════════════════════════════════════════════════════════
 
+def _theme_match_tokens(theme: str) -> list:
+    """生成用于文本匹配的主题词列表（去状态词 + 拆组合名），过滤单字词。
+
+    例如「长鑫存储上市」→ ['长鑫存储上市', '长鑫存储']，
+    使其能匹配摘要主题「存储芯片与长鑫存储」和大V摘要中的「长鑫」表述。
+    """
+    from ai.agent_tools import _theme_name_candidates
+    return [c for c in _theme_name_candidates(theme) if len(c) >= 2]
+
+
+def _themes_related(theme_a: str, theme_b: str) -> bool:
+    """判断两个主题名是否指向同一事物：任一主题的匹配词出现在另一主题名中。"""
+    if not theme_a or not theme_b:
+        return False
+    for c in _theme_match_tokens(theme_a):
+        if c in theme_b:
+            return True
+    for c in _theme_match_tokens(theme_b):
+        if c in theme_a:
+            return True
+    return False
+
+
 def _calc_news_heat(theme: str, essay_digest: dict | None, xueqiu: list) -> dict:
     """消息热度 = (提及大V人数 + 提及小作文条数) / (当日大V人数 + 当日小作文总条数)。
 
-    - 小作文条数：匹配 essay_digest 中同名/包含关系主题的 mention_count（代码复核值）
-    - 大V人数：摘要文本/板块/个股标注中确定性包含主题字符串的大V数量
+    - 小作文条数：匹配 essay_digest 中相关主题的 mention_count（代码复核值），
+      主题相关性由 _themes_related 判断（去状态词后双向匹配）
+    - 大V人数：摘要文本/板块/个股标注中包含任一主题匹配词的大V数量
     """
     mention_essays = 0
     if essay_digest:
         for t in essay_digest.get("themes", []):
-            digest_theme = t.get("theme", "")
-            # 双向包含视为同一主题（如「存储芯片」匹配「存储芯片与长鑫存储」）
-            if theme and (theme in digest_theme or digest_theme in theme):
+            if _themes_related(theme, t.get("theme", "")):
                 mention_essays += t.get("mention_count", 0)
 
+    tokens = _theme_match_tokens(theme)
     mention_bigvs = 0
     for x in xueqiu:
         haystack = (
@@ -165,7 +188,7 @@ def _calc_news_heat(theme: str, essay_digest: dict | None, xueqiu: list) -> dict
             + json.dumps(x.get("mentions_sectors", []), ensure_ascii=False)
             + json.dumps(x.get("mentions_stocks", []), ensure_ascii=False)
         )
-        if theme and theme in haystack:
+        if any(tok in haystack for tok in tokens):
             mention_bigvs += 1
 
     total_essays = (essay_digest or {}).get("total_essays", 0)
@@ -242,20 +265,38 @@ def _verify_view_with_system_data(date: str, view: dict, market: dict, top100: d
     prompt = agent_prompts.build_view_verification_prompt(date, view, market, top100, signals)
     result = _call_deepseek(prompt, json_mode=True, max_tokens=800)
     if result is None:
-        return {"verification": "unverifiable", "evidence": []}
+        return {"pricing_stage": "未被定价", "direction_check": "不适用", "evidence": []}
     return result
 
 
 def _verify_with_concept_data(view: dict, concept_info: dict, signals: dict, date: str) -> dict:
-    """用概念数据补充验证。"""
-    recent_dates = agent_tools.get_recent_dates(date, 10)
-    concept_daily = agent_tools.get_concept_daily(concept_info["ts_code"], recent_dates[0], date)
-    concept_members = agent_tools.get_concept_members(concept_info["ts_code"])
+    """用概念/行业指数数据补充验证（V2.1：MA20/60 + 成分股广度）。"""
+    from datetime import datetime as _dt, timedelta as _td
+    end = _dt.strptime(date, "%Y%m%d")
+    start = (end - _td(days=90)).strftime("%Y%m%d")
+    concept_daily = agent_tools.get_concept_daily(concept_info["ts_code"], start, date)
+    concept_daily = sorted(concept_daily, key=lambda r: r.get("trade_date", ""))
 
-    prompt = agent_prompts.build_concept_verification_prompt(view, concept_daily, concept_members, signals)
+    # 指数中期均线位置
+    closes = [d.get("close") for d in concept_daily if d.get("close")]
+    concept_meta = {}
+    if len(closes) >= 20:
+        concept_meta["ma20"] = round(sum(closes[-20:]) / 20, 2)
+    if len(closes) >= 60:
+        concept_meta["ma60"] = round(sum(closes[-60:]) / 60, 2)
+
+    # 成分股广度（上涨家数占比 + 20日新高家数）
+    concept_members = agent_tools.get_concept_members(concept_info["ts_code"])
+    member_codes = [m.get("con_code", "") for m in concept_members]
+    concept_meta["breadth"] = agent_tools.get_concept_breadth(member_codes, date)
+
+    prompt = agent_prompts.build_concept_verification_prompt(
+        view, concept_daily, concept_members, signals, concept_meta=concept_meta
+    )
     result = _call_deepseek(prompt, json_mode=True, max_tokens=800)
     if result is None:
-        return {"concept_support": "none", "member_overlap": "不确定", "summary": "概念数据验证失败"}
+        return {"pricing_stage": "未被定价", "direction_check": "不适用",
+                "member_overlap": "不确定", "summary": "概念数据验证失败"}
     return result
 
 

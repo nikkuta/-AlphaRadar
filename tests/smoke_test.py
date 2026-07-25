@@ -39,6 +39,7 @@ from ai.concept_strength import (
     _theme_name_candidates,
 )
 from ai.concept_matcher import validate_matches
+from ai.agent_tools import _calc_breadth_stats
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -312,6 +313,31 @@ class TestConceptMatcherValidation(unittest.TestCase):
         self.assertEqual(validate_matches({"x": "A"}, set()), {})
 
 
+class TestConceptBreadth(unittest.TestCase):
+    """覆盖 V2.1: 成分股广度统计（上涨占比、20日新高家数）"""
+
+    def test_breadth_basic(self):
+        """3 只成分股：2 涨 1 跌，1 只创 20 日新高"""
+        rows = [
+            {"ts_code": "A", "today_close": 11.0, "prev_close": 10.0, "high_20_prev": 10.5},  # 涨 + 新高
+            {"ts_code": "B", "today_close": 10.5, "prev_close": 10.0, "high_20_prev": 11.0},  # 涨但未新高
+            {"ts_code": "C", "today_close": 9.0, "prev_close": 10.0, "high_20_prev": 12.0},   # 跌
+        ]
+        stats = _calc_breadth_stats(rows)
+        self.assertEqual(stats["member_count"], 3)
+        self.assertAlmostEqual(stats["up_ratio"], 2 / 3, delta=0.001)
+        self.assertEqual(stats["new_high_20"], 1)
+
+    def test_breadth_empty_and_none(self):
+        """空列表与缺失值保护"""
+        self.assertEqual(_calc_breadth_stats([]),
+                         {"member_count": 0, "up_ratio": 0.0, "new_high_20": 0})
+        rows = [{"ts_code": "A", "today_close": None, "prev_close": 10.0, "high_20_prev": 10.5}]
+        stats = _calc_breadth_stats(rows)
+        self.assertEqual(stats["up_ratio"], 0.0)
+        self.assertEqual(stats["new_high_20"], 0)
+
+
 # ═══════════════════════════════════════════════════════════════════════
 #  快速模式筛选
 # ═══════════════════════════════════════════════════════════════════════
@@ -341,6 +367,7 @@ def main():
             TestRSFormula, TestVolRatio, TestBreadthGate,
             TestOHLCStaleDetection, TestFeatureExtractorInvariants,
             TestConceptStrength, TestConceptMatcherValidation,
+            TestConceptBreadth,
         ])
         print("[SMOKE] 完整模式：运行全部 6 项测试\n")
 
