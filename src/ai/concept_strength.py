@@ -137,47 +137,13 @@ def compute_sector_strength_from_daily(daily_rows: list, member_signal_count: in
 
 
 def _theme_name_candidates(theme_name: str) -> list:
-    """为主题名生成概念匹配候选（按优先级排序）。
-
-    LLM 归纳的主题名常带状态词或组合词（如「AI算力硬件退潮」「PCB与mSAP扩产」），
-    直接全名匹配同花顺概念指数会失败。依次尝试：
-      1. 原始全名
-      2. 去掉状态词后的名称
-      3. 按分隔符（与 / 、 / 和 / 空格 / 斜杠）拆分后的各部分（去状态词）
-    """
-    stop_words = [
-        "退潮", "回调", "异军突起", "持续发酵", "发酵", "新出现", "走强", "走弱",
-        "崛起", "爆发", "扩产", "上市", "传闻", "动态", "集体", "持续", "板块",
-        "概念", "主题", "方向", "异动", "升温", "降温", "回落", "反弹", "股",
-    ]
-    candidates = [theme_name]
-
-    cleaned = theme_name
-    for w in stop_words:
-        cleaned = cleaned.replace(w, "")
-    cleaned = cleaned.strip()
-    if cleaned and cleaned != theme_name:
-        candidates.append(cleaned)
-
-    import re
-    parts = re.split(r"[与和、/／\s]+", cleaned)
-    for p in parts:
-        p = p.strip()
-        if p and p not in candidates:
-            candidates.append(p)
-
-    # 长的优先（更具体），去重
-    seen = set()
-    result = []
-    for c in sorted(candidates, key=len, reverse=True):
-        if c and c not in seen:
-            seen.add(c)
-            result.append(c)
-    return result
+    """兼容入口：实际实现已移至 agent_tools，此处转发保持测试与旧调用可用。"""
+    from ai.agent_tools import _theme_name_candidates as _impl
+    return _impl(theme_name)
 
 
 def compute_sector_strength(theme_name: str, date: str, breakout_codes: set = None) -> dict | None:
-    """完整流程：主题名 → 概念指数 → 板块强度（含 Tushare 调用）。
+    """完整流程：主题名 → 概念/行业指数 → 板块强度（含 Tushare 调用）。
 
     theme_name: LLM 归纳的板块主题名
     date: 交易日 YYYYMMDD
@@ -188,11 +154,7 @@ def compute_sector_strength(theme_name: str, date: str, breakout_codes: set = No
     """
     from ai import agent_tools  # 延迟导入避免循环依赖
 
-    concept = None
-    for candidate in _theme_name_candidates(theme_name):
-        concept = agent_tools.lookup_concept(candidate)
-        if concept:
-            break
+    concept = agent_tools.fuzzy_lookup_concept(theme_name)
     if not concept:
         return None
 

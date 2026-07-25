@@ -313,11 +313,12 @@ def run_daily_briefing(date: str) -> dict:
 
         evidence = _verify_view_with_system_data(date, view, market, top100, signals)
 
-        # 板块类观点：目标能匹配到概念指数 → 强制概念数据二次验证
+        # 板块类观点：目标能匹配到概念/行业指数 → 强制概念数据二次验证
         target = view.get("target", "")
         if target:
-            concept_info = agent_tools.lookup_concept(target)
+            concept_info = agent_tools.fuzzy_lookup_concept(target)
             if concept_info:
+                print(f"[AGENT] 概念验证: {target} → {concept_info['name']} ({concept_info['ts_code']})")
                 concept_result = _verify_with_concept_data(view, concept_info, signals, date)
                 evidence.update(concept_result)
                 evidence["concept_name"] = concept_info["name"]

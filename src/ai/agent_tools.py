@@ -301,7 +301,8 @@ def get_all_essays(date: str) -> list:
 # ═══════════════════════════════════════════════════════════════════════════════
 
 _tushare_pro = None
-_ths_index_cache = None  # 同花顺概念指数列表进程内缓存（列表极少变动，避免重复 API 调用）
+_ths_concept_cache = None   # 同花顺概念指数列表缓存（type='N'）
+_ths_industry_cache = None  # 同花顺行业指数列表缓存（type='I'）
 
 
 def _get_tushare_pro():
@@ -320,30 +321,106 @@ def _get_tushare_pro():
         return None
 
 
-def lookup_concept(name: str) -> dict | None:
-    """根据概念名称模糊匹配同花顺概念指数代码。
-
-    返回: {"ts_code": str, "name": str} 或 None
-    """
-    global _ths_index_cache
+def _get_ths_index(index_type: str):
+    """获取同花顺指数列表（带进程内缓存）。index_type: 'N'=概念, 'I'=行业。"""
+    global _ths_concept_cache, _ths_industry_cache
     pro = _get_tushare_pro()
     if pro is None:
         return None
-
     try:
-        if _ths_index_cache is None:
-            _ths_index_cache = pro.ths_index(type="N")
-        df = _ths_index_cache
-        # 先精确包含匹配
+        if index_type == "N":
+            if _ths_concept_cache is None:
+                _ths_concept_cache = pro.ths_index(type="N")
+            return _ths_concept_cache
+        if _ths_industry_cache is None:
+            _ths_industry_cache = pro.ths_index(type="I")
+        return _ths_industry_cache
+    except Exception as e:
+        print(f"[AGENT-TOOLS] [WARN] 同花顺指数列表获取失败({index_type}): {e}")
+        return None
+
+
+def lookup_concept(name: str) -> dict | None:
+    """直接匹配：名称包含 name 的同花顺指数（先概念后行业，取名称最短者）。
+
+    返回: {"ts_code": str, "name": str, "index_type": "concept"|"industry"} 或 None
+    """
+    for index_type, label in (("N", "concept"), ("I", "industry")):
+        df = _get_ths_index(index_type)
+        if df is None:
+            continue
         matched = df[df["name"].str.contains(name, na=False, regex=False)]
         if len(matched) > 0:
-            # 优先选包含且名称最短的（最贴近）
             best = matched.iloc[matched["name"].str.len().argmin()]
-            return {"ts_code": best["ts_code"], "name": best["name"]}
-        return None
-    except Exception as e:
-        print(f"[AGENT-TOOLS] [WARN] 概念查询失败({name}): {e}")
-        return None
+            return {"ts_code": best["ts_code"], "name": best["name"], "index_type": label}
+    return None
+
+
+def _theme_name_candidates(theme_name: str) -> list:
+    """为主题名生成概念匹配候选（按优先级排序）。
+
+    LLM 归纳的主题名常带状态词或组合词（如「AI算力硬件退潮」「PCB与mSAP扩产」），
+    直接全名匹配同花顺概念指数会失败。依次尝试：
+      1. 原始全名
+      2. 去掉状态词后的名称
+      3. 按分隔符（与 / 、 / 和 / 空格 / 斜杠）拆分后的各部分（去状态词）
+    """
+    stop_words = [
+        "退潮", "回调", "异军突起", "持续发酵", "发酵", "新出现", "走强", "走弱",
+        "崛起", "爆发", "扩产", "上市", "传闻", "动态", "集体", "持续", "板块",
+        "概念", "主题", "方向", "异动", "升温", "降温", "回落", "反弹", "股",
+    ]
+    candidates = [theme_name]
+
+    cleaned = theme_name
+    for w in stop_words:
+        cleaned = cleaned.replace(w, "")
+    cleaned = cleaned.strip()
+    if cleaned and cleaned != theme_name:
+        candidates.append(cleaned)
+
+    import re
+    parts = re.split(r"[与和、/／\s]+", cleaned)
+    for p in parts:
+        p = p.strip()
+        if p and p not in candidates:
+            candidates.append(p)
+
+    # 长的优先（更具体），去重
+    seen = set()
+    result = []
+    for c in sorted(candidates, key=len, reverse=True):
+        if c and c not in seen:
+            seen.add(c)
+            result.append(c)
+    return result
+
+
+def fuzzy_lookup_concept(name: str) -> dict | None:
+    """增强版概念/行业指数匹配（大V观点验证与板块强度共用）。
+
+    匹配顺序：
+      1. 主题名清洗候选逐个直接匹配（先概念指数，后行业指数）
+      2. 兜底：候选名 ≤4 字时，单字行业指数反向匹配（如「锂矿」→ 行业「锂」）
+    """
+    for candidate in _theme_name_candidates(name):
+        hit = lookup_concept(candidate)
+        if hit:
+            return hit
+
+    # 单字行业反向兜底
+    df = _get_ths_index("I")
+    if df is not None:
+        for candidate in _theme_name_candidates(name):
+            if len(candidate) > 4:
+                continue
+            matched = df[df["name"].apply(
+                lambda n: isinstance(n, str) and len(n) == 1 and n in candidate
+            )]
+            if len(matched) > 0:
+                best = matched.iloc[0]
+                return {"ts_code": best["ts_code"], "name": best["name"], "index_type": "industry"}
+    return None
 
 
 def get_concept_daily(ts_code: str, start_date: str, end_date: str) -> list:
