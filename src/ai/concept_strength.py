@@ -142,19 +142,22 @@ def _theme_name_candidates(theme_name: str) -> list:
     return _impl(theme_name)
 
 
-def compute_sector_strength(theme_name: str, date: str, breakout_codes: set = None) -> dict | None:
+def compute_sector_strength(theme_name: str, date: str, breakout_codes: set = None,
+                            concept: dict = None) -> dict | None:
     """完整流程：主题名 → 概念/行业指数 → 板块强度（含 Tushare 调用）。
 
     theme_name: LLM 归纳的板块主题名
     date: 交易日 YYYYMMDD
     breakout_codes: 当日入选选股信号的股票代码集合（用于信号分）
+    concept: 预先解析好的指数记录（语义匹配结果），传入则跳过模糊匹配
 
     返回: {"strength", "gain", "trend", "volume", "signal",
            "concept_ts_code", "concept_name"} 或 None（概念未匹配，降级按消息处理）
     """
     from ai import agent_tools  # 延迟导入避免循环依赖
 
-    concept = agent_tools.fuzzy_lookup_concept(theme_name)
+    if concept is None:
+        concept = agent_tools.fuzzy_lookup_concept(theme_name)
     if not concept:
         return None
 

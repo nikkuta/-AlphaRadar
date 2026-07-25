@@ -33,7 +33,7 @@ for _p in [_SRC_DIR, _CONFIG_DIR, str(_PROJECT_ROOT)]:
         sys.path.insert(0, _p)
 
 from config.settings import DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, DEEPSEEK_MODEL
-from ai import agent_memory, agent_tools, agent_prompts, concept_strength
+from ai import agent_memory, agent_tools, agent_prompts, concept_strength, concept_matcher
 
 # ── 常量 ──────────────────────────────────────────────────────────────────────
 API_TIMEOUT = 120
@@ -181,8 +181,13 @@ def _calc_news_heat(theme: str, essay_digest: dict | None, xueqiu: list) -> dict
 
 
 def _attach_strength(narratives: list, date: str, signals: dict,
-                     essay_digest: dict | None, xueqiu: list) -> list:
-    """为每条叙事计算强度/热度（纯代码），结果写回叙事 dict。"""
+                     essay_digest: dict | None, xueqiu: list,
+                     concept_map: dict = None) -> list:
+    """为每条叙事计算强度/热度（纯代码），结果写回叙事 dict。
+
+    concept_map: 语义匹配结果 {主题名: 指数记录}，优先于字符串模糊匹配。
+    """
+    concept_map = concept_map or {}
     # 当日选股信号股票代码（去后缀，用于概念成分股匹配）
     breakout_codes = {
         s["ts_code"].split(".")[0] for s in signals.get("all", []) if s.get("ts_code")
@@ -194,7 +199,9 @@ def _attach_strength(narratives: list, date: str, signals: dict,
             continue
 
         if n.get("type") == "板块":
-            result = concept_strength.compute_sector_strength(theme, date, breakout_codes)
+            result = concept_strength.compute_sector_strength(
+                theme, date, breakout_codes, concept=concept_map.get(theme)
+            )
             if result:
                 n["strength"] = result
                 n["strength_type"] = "板块强度"
@@ -293,18 +300,25 @@ def run_daily_briefing(date: str) -> dict:
         narratives = []
     print(f"[AGENT] 叙事归纳: {len(narratives)} 条")
 
-    # 4. 强度/热度计算（纯代码）
-    narratives = _attach_strength(narratives, date, signals, essay_digest, xueqiu)
+    # 4. 大V 观点提取（LLM 语义判断）
+    all_views = _extract_views_with_llm(date, xueqiu)
+    print(f"[AGENT] 观点提取: {len(all_views)} 条")
+
+    # 5. 概念/行业指数语义匹配（批量一次调用：叙事主题 + 观点标的）
+    # 三级流水：语义匹配(LLM) → 字符串模糊匹配(代码兜底) → 无匹配按消息处理
+    match_targets = {n.get("theme") for n in narratives if n.get("type") == "板块" and n.get("theme")}
+    match_targets |= {v.get("target") for v in all_views if v.get("target")}
+    semantic_map = concept_matcher.semantic_match_concepts(sorted(match_targets)) if match_targets else {}
+
+    # 6. 强度/热度计算（纯代码）
+    narratives = _attach_strength(narratives, date, signals, essay_digest, xueqiu,
+                                  concept_map=semantic_map)
     for n in narratives:
         s = n.get("strength") or {}
         val = s.get("strength", s.get("heat", 0))
         print(f"[AGENT] 强度: {n.get('theme')} → {n.get('strength_type')} {val:.2f}")
 
-    # 5. 大V 观点提取（LLM 语义判断）
-    all_views = _extract_views_with_llm(date, xueqiu)
-    print(f"[AGENT] 观点提取: {len(all_views)} 条")
-
-    # 6. 观点验证（板块类观点强制概念指数二次验证）
+    # 7. 观点验证（板块类观点强制概念指数二次验证）
     verified_views = []
     for view in all_views:
         big_v = view.get("big_v", "")
@@ -316,7 +330,7 @@ def run_daily_briefing(date: str) -> dict:
         # 板块类观点：目标能匹配到概念/行业指数 → 强制概念数据二次验证
         target = view.get("target", "")
         if target:
-            concept_info = agent_tools.fuzzy_lookup_concept(target)
+            concept_info = semantic_map.get(target) or agent_tools.fuzzy_lookup_concept(target)
             if concept_info:
                 print(f"[AGENT] 概念验证: {target} → {concept_info['name']} ({concept_info['ts_code']})")
                 concept_result = _verify_with_concept_data(view, concept_info, signals, date)

@@ -638,6 +638,7 @@ python scripts/backfill_historical_indicators.py 0      # 全部历史（~1072 �
 |------|------|
 | `src/ai/essay_summarizer.py` | 小作文分析 Agent（降噪器）：按真实发布时间过滤当日小作文，LLM 归类主题，代码复核提及条数，产出 `essay_daily_digest` |
 | `src/ai/concept_strength.py` | 板块强度（概念指数公式：涨幅/趋势/量能/信号加权）与消息热度（来源计数）确定性计算 |
+| `src/ai/concept_matcher.py` | 指数语义匹配器：LLM 批量把主题/观点标的映射到同花顺指数标准名（解决同义词），代码校验返回名必须真实存在，字符串模糊匹配兜底 |
 | `src/ai/agent_tools.py` | 输入层：大盘（含成交额 MA10/指数 MA10 现算）、完整聚类+市场总结、分组选股、信号池总结、大V 摘要、小作文摘要 |
 | `src/ai/agent_prompts.py` | 全部 prompt 模板 |
 | `src/ai/daily_briefing_agent.py` | 主流程编排：叙事归纳 → 代码算强度 → LLM 观点提取（替代关键词匹配）→ 观点验证（板块类强制概念指数二次验证）→ 分歧检测 → 昨日验证+综合生成 |

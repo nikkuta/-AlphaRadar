@@ -38,6 +38,7 @@ from ai.concept_strength import (
     compute_sector_strength_from_daily,
     _theme_name_candidates,
 )
+from ai.concept_matcher import validate_matches
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -288,6 +289,29 @@ class TestConceptStrength(unittest.TestCase):
         self.assertIn("AI算力硬件退潮", _theme_name_candidates("AI算力硬件退潮"))
 
 
+class TestConceptMatcherValidation(unittest.TestCase):
+    """覆盖 V2.0: 语义匹配结果的代码校验（计数权在代码）"""
+
+    def test_validate_matches_filters_invalid(self):
+        """LLM 返回的指数名必须真实存在于名单，否则丢弃"""
+        valid = {"盐湖提锂", "先进封装", "PCB概念"}
+        mapping = {
+            "锂矿": "盐湖提锂",        # 合法
+            "封装": "先进封装",        # 合法
+            "光模块": "CPO指数",       # 不在名单中，丢弃
+            "某个股": None,            # null，丢弃
+            "编造": "不存在的指数",     # 丢弃
+        }
+        result = validate_matches(mapping, valid)
+        self.assertEqual(result, {"锂矿": "盐湖提锂", "封装": "先进封装"})
+
+    def test_validate_matches_empty(self):
+        """空映射与空名单的边界"""
+        self.assertEqual(validate_matches({}, {"A"}), {})
+        self.assertEqual(validate_matches(None, {"A"}), {})
+        self.assertEqual(validate_matches({"x": "A"}, set()), {})
+
+
 # ═══════════════════════════════════════════════════════════════════════
 #  快速模式筛选
 # ═══════════════════════════════════════════════════════════════════════
@@ -316,7 +340,7 @@ def main():
         suite.addTests(loader.loadTestsFromTestCase(cls) for cls in [
             TestRSFormula, TestVolRatio, TestBreadthGate,
             TestOHLCStaleDetection, TestFeatureExtractorInvariants,
-            TestConceptStrength,
+            TestConceptStrength, TestConceptMatcherValidation,
         ])
         print("[SMOKE] 完整模式：运行全部 6 项测试\n")
 
