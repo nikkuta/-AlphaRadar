@@ -115,17 +115,26 @@ def get_breakout_signals(date: str) -> list:
 
 
 def get_xueqiu_summaries(date: str) -> list:
-    """读取 6 位大 V 当日摘要。"""
+    """读取 6 位大 V 当日摘要。
+
+    兼容两种日期格式：xueqiu_summaries 表实际存储为 '2026-07-24'，
+    但调用方传入可能为 '20260724'，需要同时尝试两种格式。
+    """
     conn = get_connection()
+    # 标准化为 YYYY-MM-DD
+    if len(date) == 8 and date.isdigit():
+        date_alt = f"{date[:4]}-{date[4:6]}-{date[6:]}"
+    else:
+        date_alt = date.replace("-", "")
     try:
         rows = conn.execute(
             """
             SELECT user_id, user_name, summary, key_points, mentions_stocks,
                    mentions_sectors, action_signals, post_count
             FROM xueqiu_summaries
-            WHERE date = ?
+            WHERE date IN (?, ?)
             """,
-            (date,),
+            (date, date_alt),
         ).fetchall()
     finally:
         conn.close()

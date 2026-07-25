@@ -21,7 +21,7 @@ def _normalize_clusters(theme_clusters):
     return []
 
 
-def build_narrative_prompt(market: dict, top100: dict, breakouts: list,
+def build_narrative_prompt(date: str, market: dict, top100: dict, breakouts: list,
                            xueqiu: list, essays: list) -> str:
     """构建叙事提取 Prompt。
 
@@ -48,7 +48,7 @@ def build_narrative_prompt(market: dict, top100: dict, breakouts: list,
         for i, e in enumerate(essays[:30], 1)
     ])
 
-    return f"""你是 AlphaRadar 盘后分析师。请从以下数据中提取今天市场的**主要叙事**。
+    return f"""你是 AlphaRadar 盘后分析师。当前分析日期是 {date}（{date[:4]} 年 {date[4:6]} 月 {date[6:]} 日）。请从以下数据中提取 {date} 当天市场的**主要叙事**。所有日期、年份必须与 {date} 一致，禁止编造 2025 年或其他日期。
 
 【大盘背景】
 闸门: {market.get('macro', {}).get('breadth_gate', '?')} |
@@ -83,7 +83,7 @@ width_50: {market.get('macro', {}).get('width_50', '?')}% / MA10: {market.get('m
 """
 
 
-def build_view_verification_prompt(view: dict, market: dict, top100: dict,
+def build_view_verification_prompt(date: str, view: dict, market: dict, top100: dict,
                                   breakouts: list, essays: list) -> str:
     """构建单个大 V 观点验证 Prompt。
 
@@ -94,7 +94,7 @@ def build_view_verification_prompt(view: dict, market: dict, top100: dict,
         for s in breakouts[:20]
     ])
 
-    return f"""你是 AlphaRadar 数据验证员。请验证以下大 V 观点是否被系统数据支持。
+    return f"""你是 AlphaRadar 数据验证员。当前分析日期是 {date}，请基于 {date} 的系统数据验证以下大 V 观点。禁止编造其他日期或年份。
 
 【大 V 观点】
 大 V: {view['big_v']}
@@ -170,7 +170,7 @@ def build_concept_verification_prompt(view: dict, concept_daily: list,
 """
 
 
-def build_divergence_prompt(narratives: list, big_v_views: list,
+def build_divergence_prompt(date: str, narratives: list, big_v_views: list,
                             market: dict, top100: dict, breakouts: list) -> str:
     """构建分歧检测 Prompt。"""
     narratives_text = json.dumps(narratives, ensure_ascii=False, indent=2)
@@ -181,7 +181,7 @@ def build_divergence_prompt(narratives: list, big_v_views: list,
     ], ensure_ascii=False)
     signals_text = json.dumps([f"{s['name']}({s['industry']})" for s in breakouts[:15]], ensure_ascii=False)
 
-    return f"""请基于以下信息检测市场叙事与系统数据之间的分歧。
+    return f"""当前分析日期是 {date}。请基于 {date} 的市场叙事与系统数据检测分歧。禁止编造其他日期或年份。
 
 【市场叙事】
 {narratives_text}
@@ -213,7 +213,7 @@ def build_divergence_prompt(narratives: list, big_v_views: list,
 """
 
 
-def build_synthesis_prompt(yesterday: dict | None, narratives: list,
+def build_synthesis_prompt(date: str, yesterday: dict | None, narratives: list,
                            big_v_views: list, divergences: list,
                            market: dict, top100: dict, breakouts: list) -> str:
     """构建综合生成 Prompt。"""
@@ -235,7 +235,7 @@ def build_synthesis_prompt(yesterday: dict | None, narratives: list,
     ], ensure_ascii=False)
     signals_text = json.dumps([f"{s['name']}({s['industry']}) 涨幅{s['pct_chg']:.1f}%" for s in breakouts[:15]], ensure_ascii=False)
 
-    return f"""你是 AlphaRadar 盘后综合分析师。请基于以下所有信息生成今日盘后分析。
+    return f"""你是 AlphaRadar 盘后综合分析师。当前分析日期是 {date}（{date[:4]} 年 {date[4:6]} 月 {date[6:]} 日）。请基于以下所有信息生成 {date} 的盘后分析。所有日期、年份必须与 {date} 一致，禁止编造 2025 年或其他日期。
 
 {yesterday_text}
 【今日市场叙事】
@@ -260,25 +260,32 @@ def build_synthesis_prompt(yesterday: dict | None, narratives: list,
    - 昨日验证（如有昨日记忆）
    - 明日观察
    - 结论（一句话总结，谨慎/乐观/观望/警惕）
-2. 不要给出具体买卖建议，只给出观察级判断
-3. 输出两部分：
+2. 完整文本格式要求：
+   - 标题统一用「# {date} 盘后综合分析」，不要写 "2025-01-XX"、"2025-01-16" 等错误日期
+   - 使用 Markdown 标题（# / ##）组织段落，不要使用 "══" 等装饰线
+   - 仅在需要强调的关键词两侧使用 **加粗**，不要把整段文字都加粗
+   - 使用简洁的中文列表，段落之间留一行空行
+3. 不要给出具体买卖建议，只给出观察级判断
+4. 输出必须包含两部分，禁止省略任何一部分：
    A. 完整文本（供人阅读）
    B. 结构化 JSON（供记忆保存），包含:
       overall_judgment, confidence, consensus_opportunities, divergence_risks,
       watch_tomorrow, conclusion, verified_yesterday
 
-格式：
+格式示例（必须严格遵守，JSON 部分不能省略）：
 ```
-══ 完整文本 ══
+# {date} 盘后综合分析
 ...（完整分析文本）...
 
 ══ JSON ══
-{{"overall_judgment": "...", ...}}
+{{"overall_judgment": "...", "confidence": 0.7, "consensus_opportunities": [...], "divergence_risks": [...], "watch_tomorrow": [...], "conclusion": "...", "verified_yesterday": null}}
 ```
+
+重要：无论分析文本多长，最后必须输出 `══ JSON ══` 和合法 JSON 对象，这是记忆保存的必要部分，缺失将导致系统无法运行。
 """
 
 
-def build_verify_yesterday_prompt(yesterday: dict, market: dict, top100: dict,
+def build_verify_yesterday_prompt(date: str, yesterday: dict, market: dict, top100: dict,
                                   breakouts: list) -> str:
     """构建昨日验证 Prompt。"""
     watch_text = json.dumps(yesterday.get("watch_tomorrow", []), ensure_ascii=False)
@@ -290,7 +297,7 @@ def build_verify_yesterday_prompt(yesterday: dict, market: dict, top100: dict,
     ], ensure_ascii=False)
     signals_text = json.dumps([f"{s['name']}({s['industry']}) 涨幅{s['pct_chg']:.1f}%" for s in breakouts[:10]], ensure_ascii=False)
 
-    return f"""请验证昨日 AlphaRadar 分析在今天是否被验证。
+    return f"""当前分析日期是 {date}。请验证昨日 AlphaRadar 分析在 {date} 是否被验证。禁止编造其他日期或年份。
 
 【昨日分析】
 昨日结论: {conclusion}

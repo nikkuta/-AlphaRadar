@@ -89,6 +89,54 @@ def _call_deepseek(prompt: str, system: str = "", json_mode: bool = False, max_t
     return None
 
 
+def _extract_json_from_text(text: str) -> dict:
+    """从模型输出中提取 JSON 对象，支持多种格式：
+    1. ══ JSON ══ 分隔符之后的内容
+    2. 最后的 ```json ... ``` 代码块
+    3. 文本末尾的裸 JSON 对象
+    """
+    # 1. 尝试 ══ JSON ══ 分隔符
+    if "══ JSON ══" in text:
+        candidate = text.split("══ JSON ══", 1)[1].strip()
+        # 去掉可能的 markdown 围栏
+        if candidate.startswith("```json"):
+            candidate = candidate[len("```json"):].strip()
+        elif candidate.startswith("```"):
+            candidate = candidate[len("```"):].strip()
+        if candidate.endswith("```"):
+            candidate = candidate[:-len("```")].strip()
+        try:
+            return json.loads(candidate)
+        except Exception:
+            pass
+
+    # 2. 尝试找最后一个 ```json ... ``` 代码块
+    import re
+    code_blocks = re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", text, re.DOTALL)
+    if code_blocks:
+        try:
+            return json.loads(code_blocks[-1])
+        except Exception:
+            pass
+
+    # 3. 尝试找文本末尾的裸 JSON 对象（从最后一个 { 到匹配 }）
+    last_brace = text.rfind("{")
+    if last_brace >= 0:
+        depth = 0
+        for i in range(last_brace, len(text)):
+            if text[i] == "{":
+                depth += 1
+            elif text[i] == "}":
+                depth -= 1
+                if depth == 0:
+                    try:
+                        return json.loads(text[last_brace:i + 1])
+                    except Exception:
+                        break
+
+    return {}
+
+
 def _extract_views_from_summaries(xueqiu_summaries: list) -> list:
     """从大 V 摘要中提取观点。
 
@@ -127,9 +175,9 @@ def _extract_views_from_summaries(xueqiu_summaries: list) -> list:
     return views
 
 
-def _verify_view_with_system_data(view: dict, market: dict, top100: dict, breakouts: list, essays: list) -> dict:
+def _verify_view_with_system_data(date: str, view: dict, market: dict, top100: dict, breakouts: list, essays: list) -> dict:
     """用系统数据验证单个观点。"""
-    prompt = agent_prompts.build_view_verification_prompt(view, market, top100, breakouts, essays)
+    prompt = agent_prompts.build_view_verification_prompt(date, view, market, top100, breakouts, essays)
     result = _call_deepseek(prompt, json_mode=True, max_tokens=800)
     if result is None:
         return {"verification": "unverifiable", "evidence": [], "needs_concept_data": False}
@@ -182,7 +230,7 @@ def run_daily_briefing(date: str) -> dict:
     print(f"[AGENT] 系统数据: 大V={len(xueqiu)} 小作文={len(essays)} 选股信号={len(breakouts)}")
 
     # 3. 提取叙事
-    narrative_prompt = agent_prompts.build_narrative_prompt(market, top100, breakouts, xueqiu, essays)
+    narrative_prompt = agent_prompts.build_narrative_prompt(date, market, top100, breakouts, xueqiu, essays)
     narratives = _call_deepseek(narrative_prompt, json_mode=True, max_tokens=1500)
     if narratives is None:
         narratives = []
@@ -200,7 +248,7 @@ def run_daily_briefing(date: str) -> dict:
         print(f"[AGENT] 验证观点: {big_v} - {view['view']} (核心={is_core})")
 
         # 用系统数据验证
-        evidence = _verify_view_with_system_data(view, market, top100, breakouts, essays)
+        evidence = _verify_view_with_system_data(date, view, market, top100, breakouts, essays)
 
         # 如果需要概念数据，补充验证
         if evidence.get("needs_concept_data") and evidence.get("target_concept"):
@@ -212,7 +260,7 @@ def run_daily_briefing(date: str) -> dict:
         verified_views.append({**view, **evidence, "is_core": is_core})
 
     # 6. 检测分歧
-    divergence_prompt = agent_prompts.build_divergence_prompt(narratives, verified_views, market, top100, breakouts)
+    divergence_prompt = agent_prompts.build_divergence_prompt(date, narratives, verified_views, market, top100, breakouts)
     divergences = _call_deepseek(divergence_prompt, json_mode=True, max_tokens=1000)
     if divergences is None:
         divergences = []
@@ -221,7 +269,7 @@ def run_daily_briefing(date: str) -> dict:
     # 7. 验证昨日
     verified_yesterday = []
     if yesterday:
-        verify_prompt = agent_prompts.build_verify_yesterday_prompt(yesterday, market, top100, breakouts)
+        verify_prompt = agent_prompts.build_verify_yesterday_prompt(date, yesterday, market, top100, breakouts)
         verified_yesterday = _call_deepseek(verify_prompt, json_mode=True, max_tokens=800)
         if verified_yesterday is None:
             verified_yesterday = []
@@ -229,31 +277,17 @@ def run_daily_briefing(date: str) -> dict:
 
     # 8. 综合生成
     synthesis_prompt = agent_prompts.build_synthesis_prompt(
-        yesterday, narratives, verified_views, divergences, market, top100, breakouts
+        date, yesterday, narratives, verified_views, divergences, market, top100, breakouts
     )
-    synthesis_text = _call_deepseek(synthesis_prompt, json_mode=False, max_tokens=3000)
+    synthesis_text = _call_deepseek(synthesis_prompt, json_mode=False, max_tokens=4000)
     if synthesis_text is None:
         synthesis_text = "[AGENT] 综合生成失败"
 
     # 解析综合生成的文本（提取 JSON 部分）
     raw_analysis = synthesis_text
-    json_part = {}
-    if "══ JSON ══" in synthesis_text:
-        try:
-            json_start = synthesis_text.index("══ JSON ══") + len("══ JSON ══")
-            json_str = synthesis_text[json_start:].strip()
-
-            # 清理可能的 markdown 代码块标记
-            if json_str.startswith("```json"):
-                json_str = json_str[len("```json"):].strip()
-            elif json_str.startswith("```"):
-                json_str = json_str[len("```"):].strip()
-            if json_str.endswith("```"):
-                json_str = json_str[:-len("```")].strip()
-
-            json_part = json.loads(json_str)
-        except Exception as e:
-            print(f"[AGENT] [WARN] 解析综合生成 JSON 失败: {e}")
+    json_part = _extract_json_from_text(synthesis_text)
+    if not json_part:
+        print("[AGENT] [WARN] 未能从综合生成结果中提取 JSON")
 
     # 9. 保存记忆
     memory_row = {

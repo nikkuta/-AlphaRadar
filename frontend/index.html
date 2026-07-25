@@ -1592,9 +1592,24 @@ function renderAgentAnalysis(agent) {
         dateEl.textContent = `${dt}${judgment}${conf}`;
     }
 
-    // 纯文本展示，保留换行
-    const text = escapeHtml(agent.raw_analysis).replace(/\n/g, '<br>');
-    container.innerHTML = text;
+    // 只展示完整文本部分，剥离 JSON 区块
+    let textPart = agent.raw_analysis;
+    const jsonSep = '══ JSON ══';
+    const jsonIdx = textPart.indexOf(jsonSep);
+    if (jsonIdx >= 0) {
+        textPart = textPart.substring(0, jsonIdx).trim();
+    }
+
+    // 将简单 Markdown 转换为 HTML：# 标题、## 标题、**加粗**
+    let html = escapeHtml(textPart);
+    // 先处理标题（从大到小，避免 h1 被 h2 规则覆盖）
+    html = html.replace(/^# (.+)$/gm, '<h3 class="text-base font-bold text-slate-200 mt-3 mb-1.5">$1</h3>');
+    html = html.replace(/^## (.+)$/gm, '<h4 class="text-sm font-semibold text-slate-300 mt-2.5 mb-1">$1</h4>');
+    // 加粗
+    html = html.replace(/\*\*(.+?)\*\*/g, '<strong class="text-slate-200">$1</strong>');
+    // 换行
+    html = html.replace(/\n/g, '<br>');
+    container.innerHTML = html;
 }
 
 // ── 2. 中腰部战情室：主线雷达卡片流 ───────────────────
