@@ -242,6 +242,15 @@ def run_daily_briefing(date: str) -> dict:
         try:
             json_start = synthesis_text.index("══ JSON ══") + len("══ JSON ══")
             json_str = synthesis_text[json_start:].strip()
+
+            # 清理可能的 markdown 代码块标记
+            if json_str.startswith("```json"):
+                json_str = json_str[len("```json"):].strip()
+            elif json_str.startswith("```"):
+                json_str = json_str[len("```"):].strip()
+            if json_str.endswith("```"):
+                json_str = json_str[:-len("```")].strip()
+
             json_part = json.loads(json_str)
         except Exception as e:
             print(f"[AGENT] [WARN] 解析综合生成 JSON 失败: {e}")

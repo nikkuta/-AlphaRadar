@@ -27,11 +27,15 @@ for _p in [_CONFIG_DIR, _SRC_DIR, str(_PROJECT_ROOT)]:
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from config.settings import DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL  # noqa: E402
+from config.settings import (
+    DEEPSEEK_API_KEY,
+    DEEPSEEK_BASE_URL,
+    DEEPSEEK_MODEL,
+)  # noqa: E402
 from core.db import get_connection  # noqa: E402
 
-# 信号池总结使用 deepseek-chat，稳定支持 JSON 输出
-_DEFAULT_MODEL = "deepseek-chat"
+# 信号池总结模型跟随统一配置，避免与 .env 中 DEEPSEEK_MODEL 不一致导致 400
+_DEFAULT_MODEL = DEEPSEEK_MODEL
 _API_TIMEOUT = 90
 _MAX_RETRIES = 2
 

@@ -7,6 +7,20 @@ AlphaRadar Daily Briefing Agent — Prompt 模板
 import json
 
 
+def _normalize_clusters(theme_clusters):
+    """标准化 theme_clusters 字段。
+
+    ai_radar_reports.theme_clusters 实际存储的是
+    {"market_summary": str, "clusters": [...]} 的 dict，
+    而不是直接的 list。本函数兼容两种形态，返回 clusters list。
+    """
+    if isinstance(theme_clusters, dict):
+        return theme_clusters.get("clusters", []) or []
+    if isinstance(theme_clusters, list):
+        return theme_clusters
+    return []
+
+
 def build_narrative_prompt(market: dict, top100: dict, breakouts: list,
                            xueqiu: list, essays: list) -> str:
     """构建叙事提取 Prompt。
@@ -19,8 +33,10 @@ def build_narrative_prompt(market: dict, top100: dict, breakouts: list,
     ])
 
     themes_text = ""
-    for cluster in top100.get("theme_clusters", []):
-        themes_text += f"- {cluster.get('cluster_name', '未命名')}: {cluster.get('description', '')}\n"
+    for cluster in _normalize_clusters(top100.get("theme_clusters")):
+        cluster_name = cluster.get('cluster_name', '') if isinstance(cluster, dict) else str(cluster)
+        description = cluster.get('core_logic', '') if isinstance(cluster, dict) else ''
+        themes_text += f"- {cluster_name}: {description}\n"
 
     xueqiu_text = "\n".join([
         f"@{x['user_name']}: {x['summary']}"
@@ -89,7 +105,7 @@ def build_view_verification_prompt(view: dict, market: dict, top100: dict,
 【系统数据】
 大盘: 闸门={market.get('macro', {}).get('breadth_gate', '?')} count_250y={market.get('macro', {}).get('count_250y', '?')} width_50={market.get('macro', {}).get('width_50', '?')}%
 
-主线 TOP100 主题: {json.dumps([c.get('cluster_name') for c in top100.get('theme_clusters', [])], ensure_ascii=False)}
+主线 TOP100 主题: {json.dumps([c.get('cluster_name', '') if isinstance(c, dict) else str(c) for c in _normalize_clusters(top100.get('theme_clusters'))], ensure_ascii=False)}
 
 选股信号（前20）:
 {signals_text if signals_text else "无"}
@@ -159,7 +175,10 @@ def build_divergence_prompt(narratives: list, big_v_views: list,
     """构建分歧检测 Prompt。"""
     narratives_text = json.dumps(narratives, ensure_ascii=False, indent=2)
     views_text = json.dumps(big_v_views, ensure_ascii=False, indent=2)
-    themes_text = json.dumps([c.get('cluster_name') for c in top100.get('theme_clusters', [])], ensure_ascii=False)
+    themes_text = json.dumps([
+        c.get('cluster_name', '') if isinstance(c, dict) else str(c)
+        for c in _normalize_clusters(top100.get('theme_clusters'))
+    ], ensure_ascii=False)
     signals_text = json.dumps([f"{s['name']}({s['industry']})" for s in breakouts[:15]], ensure_ascii=False)
 
     return f"""请基于以下信息检测市场叙事与系统数据之间的分歧。
@@ -210,7 +229,10 @@ def build_synthesis_prompt(yesterday: dict | None, narratives: list,
     narratives_text = json.dumps(narratives, ensure_ascii=False, indent=2)
     views_text = json.dumps(big_v_views, ensure_ascii=False, indent=2)
     divergences_text = json.dumps(divergences, ensure_ascii=False, indent=2)
-    themes_text = json.dumps([c.get('cluster_name') for c in top100.get('theme_clusters', [])], ensure_ascii=False)
+    themes_text = json.dumps([
+        c.get('cluster_name', '') if isinstance(c, dict) else str(c)
+        for c in _normalize_clusters(top100.get('theme_clusters'))
+    ], ensure_ascii=False)
     signals_text = json.dumps([f"{s['name']}({s['industry']}) 涨幅{s['pct_chg']:.1f}%" for s in breakouts[:15]], ensure_ascii=False)
 
     return f"""你是 AlphaRadar 盘后综合分析师。请基于以下所有信息生成今日盘后分析。
@@ -262,7 +284,10 @@ def build_verify_yesterday_prompt(yesterday: dict, market: dict, top100: dict,
     watch_text = json.dumps(yesterday.get("watch_tomorrow", []), ensure_ascii=False)
     conclusion = yesterday.get("conclusion", "")
 
-    themes_text = json.dumps([c.get('cluster_name') for c in top100.get('theme_clusters', [])], ensure_ascii=False)
+    themes_text = json.dumps([
+        c.get('cluster_name', '') if isinstance(c, dict) else str(c)
+        for c in _normalize_clusters(top100.get('theme_clusters'))
+    ], ensure_ascii=False)
     signals_text = json.dumps([f"{s['name']}({s['industry']}) 涨幅{s['pct_chg']:.1f}%" for s in breakouts[:10]], ensure_ascii=False)
 
     return f"""请验证昨日 AlphaRadar 分析在今天是否被验证。
