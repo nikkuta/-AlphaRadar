@@ -15,7 +15,9 @@ AlphaRadar V1 — 全自动管线 (Pipeline)
   Step 4d/5: signal_pool_summary.py  (V3.13 信号池 AI 总结)
   Step 5/5: sync_to_supabase.py      (Supabase 数据同步)
   Step 5b/5: sync_to_supabase.py --table signals  (signals 全量同步兜底)
-
+  Step 5b-essay/5: essay_summarizer.py     (小作文分析 Agent — 降噪器)
+  Step 5c/5: daily_briefing_agent.py       (Daily Briefing Agent)
+  Step 5d/5: sync_to_supabase.py --table essay_daily_digest/agent_memory  (补同步 Agent 产出表)
 用法:
     python pipeline.py                          # 盘后全面板
     python pipeline.py --skip-feishu            # 跳过私域情绪拉取
@@ -1067,6 +1069,30 @@ def run_pipeline(
                     f"[WARN] Daily Briefing Agent failed - {date}\n"
                     f"Message: {results['agent']['message']}"
                 )
+
+    # ── Step 5d: 补同步 essay_daily_digest / agent_memory ─────────────────────
+    # 这两张表由 Step 5b-essay / 5c 在 Step 5 全量同步之后才写入 SQLite，
+    # 必须在此定向补同步，否则前端"盘后分析"tab 当日为空
+    if skip_sync or not ENABLE_DAILY_BRIEFING:
+        print(f"\n[SKIP] Step 5d/5: 补同步 essay_daily_digest / agent_memory")
+        results["sync_agent_tables"] = {"success": True, "duration": 0, "message": "Skipped"}
+    elif results["essay_digest"]["success"] or results["agent"]["success"]:
+        _sync_fail = []
+        for tbl in ("essay_daily_digest", "agent_memory"):
+            tbl_cmd = [sys.executable, "-u", "scripts/sync_to_supabase.py", date, "--table", tbl]
+            r = _run_step(f"Step 5d/5: 补同步 {tbl}", tbl_cmd, timeout=120)
+            if not r["success"]:
+                _sync_fail.append(tbl)
+        if _sync_fail:
+            results["sync_agent_tables"] = {
+                "success": False, "duration": 0,
+                "message": f"补同步失败: {', '.join(_sync_fail)}",
+            }
+        else:
+            results["sync_agent_tables"] = {"success": True, "duration": 0, "message": "OK"}
+    else:
+        print(f"\n[SKIP] Step 5d/5: essay/agent 均未成功，无需补同步")
+        results["sync_agent_tables"] = {"success": True, "duration": 0, "message": "Skipped"}
 
     # ── Step 6: 对话代理服务（默认跳过，ECS 已接管；--start-chat 启用本地服务）──
     if skip_chat:
