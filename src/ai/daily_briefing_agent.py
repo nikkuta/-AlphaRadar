@@ -37,7 +37,7 @@ from ai import agent_memory, agent_tools, agent_prompts, concept_strength, conce
 
 # ── 常量 ──────────────────────────────────────────────────────────────────────
 API_TIMEOUT = 120
-MAX_RETRIES = 1
+MAX_RETRIES = 3
 CORE_BIG_VS = ["metalslime", "花匠秀"]  # 重点验证对象（配置化）
 
 
@@ -72,10 +72,9 @@ def _call_deepseek(prompt: str, system: str = "", json_mode: bool = False, max_t
     if json_mode:
         payload["response_format"] = {"type": "json_object"}
 
-    payload_bytes = json.dumps(payload).encode("utf-8")
-
     for attempt in range(1, MAX_RETRIES + 1):
         try:
+            payload_bytes = json.dumps(payload).encode("utf-8")
             req = urllib.request.Request(url, data=payload_bytes, headers=headers, method="POST")
             with urllib.request.urlopen(req, timeout=API_TIMEOUT) as resp:
                 body = json.loads(resp.read().decode("utf-8"))
@@ -83,6 +82,14 @@ def _call_deepseek(prompt: str, system: str = "", json_mode: bool = False, max_t
             if json_mode:
                 return json.loads(content)
             return content
+        except json.JSONDecodeError as e:
+            # JSON 被 max_tokens 截断的典型表现，下一次尝试翻倍 token 预算
+            print(f"[AGENT] [WARN] DeepSeek JSON 截断 (attempt {attempt}): {e}")
+            if attempt < MAX_RETRIES and payload["max_tokens"] < 8000:
+                payload["max_tokens"] = min(payload["max_tokens"] * 2, 8000)
+                print(f"[AGENT] [WARN] max_tokens 提升至 {payload['max_tokens']} 后重试")
+                continue
+            return None
         except Exception as e:
             print(f"[AGENT] [WARN] DeepSeek 调用失败 (attempt {attempt}): {e}")
             if attempt < MAX_RETRIES:

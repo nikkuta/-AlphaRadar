@@ -480,9 +480,12 @@ if __name__ == "__main__":
 
     print(f"\n共 {len(posts)} 条动态，覆盖 {len(actual_ids)}/{len(expected_ids)} 位大V")
 
-    if missing_ids:
-        names = _user_id_to_name(missing_ids)
-        print(f"[EXIT] 缺失大V: {names}，退出码 1")
+    if not actual_ids:
+        print(f"[EXIT] 全部大V缺失，疑似 Cookie 失效或爬虫故障，退出码 1")
         sys.exit(1)
+    if missing_ids:
+        # 部分大V在 ±7 天窗口内无动态属正常（停更），仅告警不阻断后续摘要
+        names = _user_id_to_name(missing_ids)
+        print(f"[WARN] 窗口内无动态的大V: {names}（不阻断，退出码 0）")
 
     sys.exit(0)
