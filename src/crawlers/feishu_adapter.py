@@ -353,7 +353,7 @@ def fetch_feishu_essays(target_date: str = None) -> list:
     # ⑤ 合并到全量存储
     _merge_to_all(adapted)
 
-    # ⑤b 持久化到 SQLite feishu_essays 表（供 Daily Briefing Agent 消费）
+    # ⑤b 持久化到 SQLite feishu_essays 表（供 sentiment_only 轻量情绪匹配消费）
     _persist_to_sqlite(target_date, adapted)
 
     # ⑥ 清理超期缓存（日缓存文件 + 全量库历史条目）
@@ -366,7 +366,7 @@ def _persist_to_sqlite(target_date: str, adapted: list) -> None:
     """将适配后的小作文写入 SQLite feishu_essays 表。
 
     设计意图：
-        Daily Briefing Agent 需要稳定的全量小作文来源，
+        sentiment_only 轻量情绪匹配需要稳定的全量小作文来源，
         JSON 缓存文件不适合结构化查询，故同时写入 SQLite。
     """
     if not adapted:

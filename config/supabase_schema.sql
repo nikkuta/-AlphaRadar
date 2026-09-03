@@ -344,36 +344,4 @@ DROP POLICY IF EXISTS "Public read signal_pool_summaries" ON signal_pool_summari
 CREATE POLICY "Public read signal_pool_summaries" ON signal_pool_summaries
     FOR SELECT USING (true);
 
--- ── 13. agent_memory Daily Briefing Agent 记忆 ─────────────────
-CREATE TABLE IF NOT EXISTS agent_memory (
-    date                TEXT PRIMARY KEY,
-    generated_at        TEXT,
-    narratives          TEXT,
-    big_v_views         TEXT,
-    divergences         TEXT,
-    overall_judgment    TEXT,
-    confidence          REAL,
-    consensus_opportunities TEXT,
-    divergence_risks    TEXT,
-    watch_tomorrow      TEXT,
-    conclusion          TEXT,
-    verified_yesterday  TEXT,
-    raw_analysis        TEXT
-);
-ALTER TABLE agent_memory ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Public read agent_memory" ON agent_memory;
-CREATE POLICY "Public read agent_memory" ON agent_memory
-    FOR SELECT USING (true);
 
--- ── 14. essay_daily_digest 小作文每日结构化摘要（V2.0）─────────────────
-CREATE TABLE IF NOT EXISTS essay_daily_digest (
-    date            TEXT PRIMARY KEY,
-    total_essays    INTEGER,
-    digest_json     TEXT,
-    model           TEXT,
-    generated_at    TEXT
-);
-ALTER TABLE essay_daily_digest ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "Public read essay_daily_digest" ON essay_daily_digest;
-CREATE POLICY "Public read essay_daily_digest" ON essay_daily_digest
-    FOR SELECT USING (true);
