@@ -294,22 +294,6 @@ CREATE INDEX IF NOT EXISTS idx_si_l2 ON stock_industries(industry_l2);
 CREATE INDEX IF NOT EXISTS idx_si_l3 ON stock_industries(industry_l3);
 """
 
-# 飞书私域小作文全量存储（供 sentiment_only 轻量情绪匹配消费）
-_SQL_FEISHU_ESSAYS = """
-CREATE TABLE IF NOT EXISTS feishu_essays (
-    date            TEXT NOT NULL,
-    essay_id        TEXT NOT NULL,
-    source          TEXT,
-    content         TEXT,
-    raw_text        TEXT,
-    created_at      TEXT,
-    published_at    TEXT,
-    PRIMARY KEY (date, essay_id)
-);
-CREATE INDEX IF NOT EXISTS idx_fe_essays_date ON feishu_essays(date);
-CREATE INDEX IF NOT EXISTS idx_fe_essays_created ON feishu_essays(created_at);
-"""
-
 _SQL_INDEXES = """
 CREATE INDEX IF NOT EXISTS idx_signals_date ON signals(date);
 CREATE INDEX IF NOT EXISTS idx_signals_code ON signals(ts_code);
@@ -355,7 +339,6 @@ def init_db():
             + _SQL_XUEQIU_SUMMARIES
             + _SQL_STOCK_CONCEPT_TAGS
             + _SQL_STOCK_INDUSTRIES
-            + _SQL_FEISHU_ESSAYS
             + _SQL_INDEXES
         )
         # ── 迁移: 为已存在的表添加新字段 ──
@@ -364,13 +347,6 @@ def init_db():
             conn.execute("ALTER TABLE market_breadth ADD COLUMN width_50 REAL DEFAULT 0")
         if "count_250y" not in cols_breadth:
             conn.execute("ALTER TABLE market_breadth ADD COLUMN count_250y INTEGER DEFAULT 0")
-
-        # ── 迁移: feishu_essays V2.0 真实发布时间 ──
-        cols_essays = [r[1] for r in conn.execute("PRAGMA table_info(feishu_essays)").fetchall()]
-        if "published_at" not in cols_essays:
-            conn.execute("ALTER TABLE feishu_essays ADD COLUMN published_at TEXT")
-        # 新列索引放在迁移之后创建，避免老表无列时建索引报错
-        conn.execute("CREATE INDEX IF NOT EXISTS idx_fe_essays_published ON feishu_essays(published_at)")
 
         # ── 迁移: market_macro_daily V3.15 宽度闸门字段 ──
         cols_macro = [r[1] for r in conn.execute("PRAGMA table_info(market_macro_daily)").fetchall()]
@@ -765,32 +741,6 @@ def upsert_xueqiu_summaries(conn: sqlite3.Connection, rows: list):
             posts_hash=excluded.posts_hash,
             model=excluded.model,
             generated_at=excluded.generated_at
-        """,
-        rows,
-    )
-
-
-def upsert_feishu_essays(conn: sqlite3.Connection, rows: list):
-    """批量插入/更新飞书小作文（按 date+essay_id 复合主键 UPSERT）。
-
-    rows 字段：date, essay_id, source, content, raw_text, created_at, published_at
-    published_at 为消息真实发布时间（北京时间），created_at 为抓取入库时间。
-    """
-    if not rows:
-        return
-    conn.executemany(
-        """
-        INSERT INTO feishu_essays (
-            date, essay_id, source, content, raw_text, created_at, published_at
-        ) VALUES (
-            :date, :essay_id, :source, :content, :raw_text, :created_at, :published_at
-        )
-        ON CONFLICT(date, essay_id) DO UPDATE SET
-            source=excluded.source,
-            content=excluded.content,
-            raw_text=excluded.raw_text,
-            created_at=excluded.created_at,
-            published_at=excluded.published_at
         """,
         rows,
     )

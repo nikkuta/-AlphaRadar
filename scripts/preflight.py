@@ -38,12 +38,11 @@ for _p in [_CONFIG_DIR, _SRC_DIR, str(_PROJECT_ROOT)]:
 def check_l0_env() -> tuple[bool, str]:
     """L0: 检查 .env 中必填环境变量是否存在。"""
     try:
-        from settings import TUSHARE_TOKEN, SUPABASE_URL
+        from settings import TUSHARE_TOKEN
         missing = []
         if not TUSHARE_TOKEN or TUSHARE_TOKEN.startswith("你的"):
             missing.append("TUSHARE_TOKEN")
-        if not SUPABASE_URL:
-            missing.append("SUPABASE_URL")
+        # V3.16: Supabase 已废弃，不再检查
         if missing:
             return False, f"L0 环境变量缺失: {', '.join(missing)}"
         return True, "L0 [OK] 环境变量已配置"

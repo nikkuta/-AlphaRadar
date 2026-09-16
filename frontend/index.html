@@ -576,7 +576,14 @@ let useSupabase = false;
 
 // ── Supabase 客户端初始化 ──────────────────────────────────
 let sbClient = null;
+let isOfflineMode = false;
 function initSupabase() {
+    // V3.16: 离线模式检测 — 如果存在 window.__OFFLINE_DATA__，跳过 Supabase 初始化
+    if (typeof window.__OFFLINE_DATA__ !== 'undefined' && window.__OFFLINE_DATA__) {
+        isOfflineMode = true;
+        console.log('[AlphaRadar] 离线模式已激活，数据来自本地快照');
+        return false;
+    }
     if (SUPABASE_URL.includes('your-project') || SUPABASE_KEY.includes('...')) {
         console.log('[AlphaRadar] Supabase 未配置，请检查 .env 配置');
         return false;
@@ -634,6 +641,18 @@ function getNearestDate(target, dates) {
 
 // ── 数据加载 ─────────────────────────────────────────────
 async function loadData(date) {
+    // V3.16: 离线模式 — 直接使用内嵌数据
+    if (isOfflineMode && window.__OFFLINE_DATA__) {
+        const data = await fetchSupabaseData(date);
+        if (data) {
+            data._nearestDate = date;
+            data._isExact = true;
+            return data;
+        }
+        showError('离线数据为空');
+        return null;
+    }
+
     if (!useSupabase || !sbClient) {
         showError('Supabase 未连接');
         return null;
@@ -690,6 +709,27 @@ async function loadXueqiuSummaries() {
     const loadingEl = document.getElementById('xueqiuLoading');
     const emptyEl = document.getElementById('xueqiuEmpty');
     const dateEl = document.getElementById('xueqiuDate');
+
+    // V3.16: 离线模式 — 直接读取内嵌的大V摘要数据（仅当天）
+    if (isOfflineMode && window.__OFFLINE_DATA__) {
+        const rows = window.__OFFLINE_DATA__.xueqiu_summaries || [];
+        loadingEl.classList.add('hidden');
+        if (rows.length === 0) {
+            emptyEl.textContent = '暂无大V摘要';
+            emptyEl.classList.remove('hidden');
+            return;
+        }
+        // 离线模式只有当天数据，构造单日期分组
+        _xueqiuDates = [{
+            date: window.__OFFLINE_DATA__.date,
+            users: rows,
+            selectedIdx: 0,
+        }];
+        renderXueqiuDateCards();
+        _xueqiuLoaded = true;
+        dateEl.textContent = formatXueqiuDateLabel(window.__OFFLINE_DATA__.date);
+        return;
+    }
 
     if (!listEl || !useSupabase || !sbClient) return;
 
@@ -898,6 +938,32 @@ function escapeHtml(text) {
 }
 
 async function fetchSupabaseData(date) {
+    // V3.16: 离线模式 — 直接返回内嵌数据，不请求 Supabase
+    if (isOfflineMode && window.__OFFLINE_DATA__) {
+        const data = window.__OFFLINE_DATA__;
+        // 合并两类信号，保持与在线模式一致（renderSignalPool 内部会 filter）
+        const allSignals = [...(data.signals || []), ...(data.ma10_signals || [])];
+        return {
+            _hasMacro: !!data.traffic,
+            _hasSignals: allSignals.length > 0,
+            _nearestDate: data.date,
+            _isExact: true,
+            pipeline: { run_time: data.generated_at || data.date + ' 18:30:00', status: 'ok' },
+            indices: data.indices || [],
+            traffic: data.traffic || {},
+            breadth: data.breadth || [],
+            amountHistory: data.amountHistory || [],
+            style: data.style || {},
+            market_summary: data.market_summary || 'AI 总结暂未生成',
+            theme_clusters: data.theme_clusters || null,
+            signal_pool_summary: data.signal_pool_summary || '信号池 AI 总结暂未生成',
+            signals: allSignals,
+            xueqiu_summaries: data.xueqiu_summaries || [],
+            kline_data: data.kline_data || {},
+            rs_data: data.rs_data || {},
+        };
+    }
+
     const [macroRes, indexRes, breadthRes, aiRes, signalPoolRes, signalsRes, amountRes] = await Promise.all([
         sbClient.from('market_macro_daily').select('*').eq('date', date).single(),
         sbClient.from('index_summary').select('*').eq('date', date)
@@ -1815,8 +1881,36 @@ function toggleSignalDetail(detailId, rowId) {
 }
 
 // ── K 线数据已废弃 Mock，全部从 Supabase daily_indicators 获取 ──
+// V3.16: 离线模式从 window.__OFFLINE_DATA__ 读取
 
 async function fetchKlineFromSupabase(tsCode) {
+    // V3.16: 离线模式 — 从内嵌数据读取 K 线
+    if (isOfflineMode && window.__OFFLINE_DATA__) {
+        const klineData = window.__OFFLINE_DATA__.kline_data?.[tsCode];
+        const rsData = window.__OFFLINE_DATA__.rs_data?.[tsCode];
+        if (!klineData || klineData.length === 0) {
+            console.warn('[AlphaRadar] 离线数据无 ' + tsCode + ' K线数据');
+            return null;
+        }
+
+        const dates = klineData.map(r => r.date);
+        const klines = klineData.map(r => [r.open, r.close, r.low, r.high]);
+        const volumes = klineData.map(r => r.vol);
+        const ma5 = klineData.map(r => r.ma5 || null);
+        const ma10 = klineData.map(r => r.ma10 || null);
+        const ma20 = klineData.map(r => r.ma20 || null);
+        const volMa5 = klineData.map(r => r.vol_ma5 || null);
+
+        const rsMap = {};
+        if (rsData) {
+            rsData.forEach(r => { rsMap[r.date] = r.rs; });
+        }
+        const rsValues = dates.map(d => rsMap[d] ?? null);
+
+        console.log('[AlphaRadar] 离线 K线: ' + tsCode + ' ' + klineData.length + ' 天');
+        return { dates, klines, volumes, rsValues, ma5, ma10, ma20, volMa5, fromSupabase: false };
+    }
+
     if (!useSupabase || !sbClient) return null;
 
     // 分别查询 daily_indicators（必须）和 rs_daily（可选），避免 rs_daily 失败拖累 K 线
@@ -2428,6 +2522,36 @@ document.getElementById('datePicker').addEventListener('change', async function(
 async function init() {
     useSupabase = initSupabase();
     setupFilterEvents();
+
+    // V3.16: 离线模式 — 直接使用内嵌数据的日期，跳过 Supabase 日期查询
+    if (isOfflineMode && window.__OFFLINE_DATA__) {
+        const offlineDate = window.__OFFLINE_DATA__.date;
+        if (!offlineDate) {
+            showError('离线数据缺少日期字段');
+            return;
+        }
+        currentDate = offlineDate;
+        const isoDate = offlineDate.slice(0,4) + '-' + offlineDate.slice(4,6) + '-' + offlineDate.slice(6,8);
+        const picker = document.getElementById('datePicker');
+        picker.value = isoDate;
+        picker.disabled = true;  // 离线模式下禁用日期切换
+        document.getElementById('dateLabel').textContent = formatDateLabel(isoDate);
+        document.getElementById('statusText').textContent = '离线快照';
+        document.getElementById('statusDot').className = 'w-1.5 h-1.5 rounded-full bg-sky-500';
+
+        const data = await loadData(currentDate);
+        if (data) {
+            renderAll(data);
+            if (_currentMainTab === '大V') loadXueqiuSummaries();
+            const hashMatch = window.location.hash.match(/^#kline=([^&]+)(?:&date=([^&]+))?$/);
+            if (hashMatch) {
+                const hashTsCode = decodeURIComponent(hashMatch[1]);
+                const hashDate = hashMatch[2] ? decodeURIComponent(hashMatch[2]) : null;
+                setTimeout(() => openKlineModal(hashTsCode, null, hashDate), 200);
+            }
+        }
+        return;
+    }
 
     // 从 Supabase 获取最新完整管线日期（以 market_breadth 为准，避免无信号日回退）
     let latest = null;

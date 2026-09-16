@@ -1,16 +1,18 @@
 """
 AlphaRadar pipeline notification module.
-Supports Feishu custom bot webhook push.
+Supports Feishu custom bot webhook push (text + interactive card).
 
 Usage:
-    from core.notify import send_pipeline_report
+    from core.notify import send_pipeline_report, send_daily_report
     send_pipeline_report(date, total_duration, results)
+    send_daily_report(date, report_data)
 
 Environment:
     FEISHU_WEBHOOK_URL -- Feishu custom bot webhook URL
 """
 
 import os
+import time
 import requests
 
 
@@ -42,6 +44,97 @@ def send_feishu_message(webhook_url: str, content: str) -> bool:
     except Exception as e:
         print(f"[NOTIFY] Failed to send Feishu message: {e}")
         return False
+
+
+def send_feishu_card(webhook_url: str, title: str, content: str, template: str = "blue") -> bool:
+    """Send interactive card message via Feishu custom bot.
+
+    Args:
+        webhook_url: Feishu custom bot webhook URL
+        title: card header title
+        content: markdown content in card body
+        template: card header color template (blue/green/red/orange/grey)
+    """
+    if not webhook_url:
+        return False
+
+    payload = {
+        "msg_type": "interactive",
+        "card": {
+            "config": {"wide_screen_mode": True},
+            "header": {
+                "title": {"tag": "plain_text", "content": title},
+                "template": template,
+            },
+            "elements": [
+                {
+                    "tag": "div",
+                    "text": {"tag": "lark_md", "content": content},
+                }
+            ],
+        },
+    }
+
+    try:
+        resp = requests.post(
+            webhook_url,
+            json=payload,
+            timeout=15,
+            headers={"Content-Type": "application/json; charset=utf-8"},
+        )
+        if resp.status_code != 200:
+            print(f"[NOTIFY] Feishu card returned non-200: {resp.status_code} {resp.text}")
+            return False
+        data = resp.json()
+        if data.get("code") != 0:
+            print(f"[NOTIFY] Feishu card returned error: {data}")
+            return False
+        return True
+    except Exception as e:
+        print(f"[NOTIFY] Failed to send Feishu card: {e}")
+        return False
+
+
+def send_daily_report(date: str, report_data: dict) -> bool:
+    """Send daily review report as 4 Feishu card messages.
+
+    Args:
+        date: trade date in YYYYMMDD
+        report_data: dict with keys:
+            - market: markdown string for market overview
+            - theme: markdown string for theme radar
+            - signals: markdown string for stock signals
+            - xueqiu: markdown string for big-V summaries
+
+    Returns:
+        True if all 4 messages sent successfully, False otherwise.
+    """
+    webhook_url = os.getenv("FEISHU_WEBHOOK_URL", "").strip()
+    if not webhook_url:
+        print("[NOTIFY] FEISHU_WEBHOOK_URL not configured, skipping daily report")
+        return False
+
+    sections = [
+        ("market",   f"[AlphaRadar] {date} 大盘",  "blue"),
+        ("theme",    f"[AlphaRadar] {date} 主线",  "purple"),
+        ("signals",  f"[AlphaRadar] {date} 选股",  "green"),
+        ("xueqiu",   f"[AlphaRadar] {date} 大V动态", "orange"),
+    ]
+
+    all_ok = True
+    for key, title, template in sections:
+        content = report_data.get(key, "").strip()
+        if not content:
+            print(f"[NOTIFY] {key} section empty, skipping")
+            continue
+
+        ok = send_feishu_card(webhook_url, title, content, template)
+        if not ok:
+            print(f"[NOTIFY] Failed to send {key} section")
+            all_ok = False
+        time.sleep(1.5)  # 避免触发飞书频率限制
+
+    return all_ok
 
 
 def send_pipeline_start(date: str, options: dict | None = None) -> bool:

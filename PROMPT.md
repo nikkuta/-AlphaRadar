@@ -1,4 +1,4 @@
-# AlphaRadar V3.13 — 新会话启动提示词
+# AlphaRadar V3.16 — 新会话启动提示词
 
 > 复制以下内容，新开对话时粘贴发送。
 
@@ -6,7 +6,7 @@
 
 ## 0. 必读文档（请先读完再回复"已就绪"）
 
-你面前是一个量化交易项目 AlphaRadar V3.13。在动手之前，请务必完整阅读以下三份 **Source of Truth**，所有操作必须以它们为准：
+你面前是一个量化交易项目 AlphaRadar V3.16（🆕 架构瘦身：已删除前端公网部署/飞书小作文爬虫/情绪匹配/AI 对话，新增本地离线 HTML 报告 + 飞书机器人分条推送 + 本地历史查询，详见 `docs/变更说明_V3.16_架构瘦身_20260728.md`）。在动手之前，请务必完整阅读以下三份 **Source of Truth**，所有操作必须以它们为准：
 
 1. `docs/核心金融业务逻辑与量化算子白皮书.md` — 公式、参数、业务逻辑
 2. `docs/FEATURE_REGISTRY.md` — 模块地图、文件路径、表结构
@@ -23,10 +23,11 @@
 - 不存在其他权威文档。不要引用已删除的 `indicators_spec.md`、`system_parameters_spec.md` 等过时文档。
 
 ### 1.2 开发阶段
-- 当前阶段：前端 Phase 3 已完成（单文件 index.html，三层架构 + Modal K 线 + 对话面板 V3.7 + 三Tab底部导航 V3.9）
-- 后端管线：全市场扫描（scan_market）、大盘雷达（market_radar）、主线雷达（theme_radar）、情绪标签（sentiment_only）、概念标签（concept_only）、同步云端（sync_to_supabase）
-- V3.13 已删除：三维打分、三维诊断、AI 看图 / Visual Scorer；`scoring_json` 字段由 sentiment_only 与 concept_only 复用，存储 AI 概念标签与情绪数据
-- 股票 AI 深度对话 V3.7 已上线（app.py FastAPI SSE 代理 + 前端浮动对话面板）
+- 🆕 V3.16 架构瘦身：前端公网部署（Vercel/Supabase/ECS）已删除，`frontend/index.html` 仅作为离线报告模板保留（由 `generate_report_html.py` 注入数据生成 `reports/YYYYMMDD.html`）
+- 后端管线：全市场扫描（scan_market）、大盘雷达（market_radar）、主线雷达（theme_radar）、概念标签（concept_only）、信号池总结（signal_pool_summary）、离线报告（generate_report_html）、飞书推送（send_report）
+- ~~情绪标签（sentiment_only）、同步云端（sync_to_supabase）~~：V3.16 已删除
+- V3.13 已删除：三维打分、三维诊断、AI 看图 / Visual Scorer；`scoring_json` 字段由 concept_only 复用，存储 AI 概念标签
+- ~~股票 AI 深度对话 V3.7（app.py FastAPI SSE 代理 + 前端浮动对话面板）~~：V3.16 已删除
 
 ### 1.3 RS 指标纯正性
 - 严格按通达信原始公式翻译：`RS1=CLOSE/INDEXC; RSS=SMA(RS1,20); RS=((RS1/RSS)-1)*10`
@@ -36,10 +37,11 @@
 ### 1.4 已废弃/已删除模块（禁止引用）
 - ~~`src/ai/master_agent.py`~~ — V3.13 前由 `scoring_engine.py` 替代；`scoring_engine.py` 已于 V3.13 删除
 - ~~`src/engine/scoring_engine.py`~~、~~`src/engine/tech_scorer.py`~~、~~`src/engine/macro_scorer.py`~~、~~`src/engine/sentiment_scorer.py`~~、~~`scripts/scoring_engine.py`~~、~~`scripts/visual_scorer.py`~~ — V3.13 已删除
-- ~~`src/crawlers/star_scraper.py`~~ — 知识星球已下线，由 `feishu_spider/` 替代
+- ~~`src/crawlers/star_scraper.py`~~ — 知识星球已下线，由 `feishu_spider/` 替代（`feishu_spider/` 已于 V3.16 删除）
 - ~~`scripts/init_star_login.py`~~ — 同上
 - ~~白皮书 模块九~~ — 由模块十替代
 - ~~`rs_rating` 字段~~ — 已替换为 `rs_strength`
+- 🆕 **V3.16 已删除**：~~`app.py`~~（AI 对话代理）、~~`scripts/sync_to_supabase.py`~~、~~`config/supabase_schema.sql`~~、~~`frontend/vercel.json`~~、~~`feishu_spider/`~~、~~`src/crawlers/feishu_adapter.py`~~、~~`scripts/sentiment_only.py`~~、~~`src/ai/sentiment_summarizer.py`~~、~~`scripts/audit_doc_drift.py`~~、~~`scripts/deploy_ecs.sh`~~
 
 ### 1.5 Embedding 语义匹配（V3.6 新接入）
 - 主线匹配主路径：SiliconFlow `BAAI/bge-large-zh-v1.5` / 1024 维余弦 ≥0.75 → 30 分
@@ -71,14 +73,17 @@
 | OS | Windows 11 (25H2) |
 | Shell | PowerShell（语句分隔用 `;`，**禁用** `&&`）|
 | Python | 3.12.10 |
-| 已安装包 | `python-dotenv`、`pandas`、`tushare`、`supabase`、`DrissionPage` |
+| 已安装包 | `python-dotenv`、`pandas`、`tushare`、`psutil`、`requests`、`DrissionPage`（🆕 V3.16 已移除 ~~`supabase`~~ / ~~`fastapi`~~ / ~~`uvicorn`~~ / ~~`httpx`~~） |
 | Git | `C:\Program Files\Git\bin\git.exe` |
 | 项目根 | `d:\AlphaRadar_V1` |
-| 对话代理 | `python app.py` → `http://localhost:8000`（`POST /api/chat` SSE 流式 + `GET /api/health`）|
+| 离线报告 | `python scripts/generate_report_html.py <date>` → `reports/YYYYMMDD.html` 🆕 V3.16 |
+| 飞书推送 | `python scripts/send_report.py <date>`（4 条卡片：大盘/主线/选股/大V）🆕 V3.16 |
+| 历史查询 | `python scripts/query_history.py <date> [--html]` 🆕 V3.16 |
+| ~~对话代理~~ | ~~`python app.py`~~ ❌ V3.16 已删除 |
 
 ---
 
-## 3. 数据与管线架构
+## 3. 数据与管线架构（🆕 V3.16）
 
 ```
 Tushare API → CSV 缓存 (cache/daily/*.csv)
@@ -92,13 +97,17 @@ Tushare API → CSV 缓存 (cache/daily/*.csv)
                ├── market_breadth    (市场宽度)
                └── index_summary     (指数摘要)
                     ↓
-           market_radar.py   (红绿灯)
+           market_radar.py   (红绿灯/宽度闸门)
            theme_radar.py    (主线雷达)
-           sentiment_only.py (情绪标签)
            concept_only.py   (概念标签)
+           signal_pool_summary.py (信号池 AI 总结)
                     ↓
-           sync_to_supabase.py → Supabase → 前端
+           generate_report_html.py → reports/YYYYMMDD.html (本地离线报告)
+           send_report.py          → 飞书机器人 4 条卡片推送 (大盘/主线/选股/大V)
+           query_history.py        → 本地历史查询 (控制台 / 临时 HTML)
 ```
+
+~~`sentiment_only.py`（情绪标签）与 `sync_to_supabase.py → Supabase → 前端` 已于 V3.16 删除。~~
 
 ---
 
@@ -121,22 +130,24 @@ Tushare API → CSV 缓存 (cache/daily/*.csv)
 - 非连续运行：Tushare 会自动补拉缺失交易日，SQLite 表缺口是诚实的
 - **不写 README**，等项目稳定后再补
 - **~~V3.1 技术面打分改进~~**：已于 V3.13 删除（三维打分模块整体移除）
-- **~~V3.2 结构化打分输出~~**：已于 V3.13 删除；`scoring_json` 字段现由 sentiment_only 与 concept_only 复用，存储 AI 概念标签与情绪数据
-- **V3.3 K线时间范围扩展至 250 天（约 1 年）**：前端 fetchKlineFromSupabase() 查询上限从 100 提升到 250；K线弹窗升级为全屏三Tab页
-- **V3.4 飞书爬虫修复与统一**：`feishu_spider/main.py` 重构为走 `feishu_adapter` 链路
+- **~~V3.2 结构化打分输出~~**：已于 V3.13 删除；`scoring_json` 字段现由 concept_only 复用，存储 AI 概念标签
+- **V3.3 K线时间范围扩展至 250 天（约 1 年）**：离线报告模板 K线查询上限从 100 提升到 250；K线弹窗升级为全屏三Tab页
+- **~~V3.4 飞书爬虫修复与统一~~**：`feishu_spider/main.py` 已于 V3.16 随飞书小作文爬虫整体删除
 - **~~AI 总评~~**：原基于结构化打分生成投研评价；V3.13 随三维打分删除而移除
-- **V3.7 AI 深度对话**：股票对话面板（FastAPI SSE 代理，app.py），Prompt 分层注入（身份锚点→决策摘要→技术细节→参考），temperature=0.6，知识边界声明+内化反思+反模式禁止，多轮对话 localStorage 持久化
+- **~~V3.7 AI 深度对话~~**：股票对话面板（FastAPI SSE 代理，app.py）已于 V3.16 删除
+- **🆕 V3.16 架构瘦身**：删除前端公网部署（Vercel/Supabase/ECS）、飞书小作文爬虫（`feishu_spider/`、`feishu_adapter.py`）、情绪匹配（`sentiment_only.py`、`sentiment_summarizer.py`）、AI 对话（`app.py`）；新增本地离线 HTML 报告（`reports/YYYYMMDD.html`）、飞书机器人分条推送（4 条卡片：大盘/主线/选股/大V）、本地历史查询（`scripts/query_history.py`）；大V（雪球）功能保留
 
 ---
 
-## 6. V3.4 → V3.13 关键变化
+## 6. V3.4 → V3.16 关键变化
 
-| 维度 | V3.4 | V3.6 | V3.9 | V3.10 | V3.13 |
-|------|------|------|------|------|------|
-| 主线匹配 | 纯关键词 Jaccard | Embedding 1024维余弦 → 关键词降级 | 不变 | 不变 | 不变 |
-| Embedding | 无 | SiliconFlow BAAI/bge-large-zh-v1.5 | 不变 | 不变 | 由 theme_radar 等模块使用 |
-| 审计覆盖 | 无 | 全系统科学审计，4.6→5.0/10 | 不变 | 不变 | 历史归档，不再作为编码依据 |
-| 技术面打分 | V3.1 Z_ext_20 | 不变 | 不变 | 不变 | **已删除** |
-| AI 文本输出 | 无 | 无 | 删除 LLM 翻译器，双通道交叉校验 | 三维诊断（确定性公式）+ AI看图盲区补漏 | **三维诊断与 AI 看图已删除** |
-| 数据管道 | 不变 | 不变 | 不变 | 不变 | 移除 scoring_engine，新增 sentiment_only / concept_only |
-| AI 对话 | 无 | 无 | FastAPI SSE 代理 + 前端浮动面板 | 不变 | 不变 |
+| 维度 | V3.4 | V3.6 | V3.9 | V3.10 | V3.13 | V3.16 🆕 |
+|------|------|------|------|------|------|------|
+| 主线匹配 | 纯关键词 Jaccard | Embedding 1024维余弦 → 关键词降级 | 不变 | 不变 | 不变 | 不变 |
+| Embedding | 无 | SiliconFlow BAAI/bge-large-zh-v1.5 | 不变 | 不变 | 由 theme_radar 等模块使用 | 不变 |
+| 审计覆盖 | 无 | 全系统科学审计，4.6→5.0/10 | 不变 | 不变 | 历史归档，不再作为编码依据 | 不变 |
+| 技术面打分 | V3.1 Z_ext_20 | 不变 | 不变 | 不变 | **已删除** | 不变 |
+| AI 文本输出 | 无 | 无 | 删除 LLM 翻译器，双通道交叉校验 | 三维诊断（确定性公式）+ AI看图盲区补漏 | **三维诊断与 AI 看图已删除** | 不变 |
+| 数据管道 | 不变 | 不变 | 不变 | 不变 | 移除 scoring_engine，新增 sentiment_only / concept_only | **删除 sentiment_only / sync_to_supabase**，保留 concept_only / signal_pool_summary |
+| AI 对话 | 无 | 无 | FastAPI SSE 代理 + 前端浮动面板 | 不变 | 不变 | **已删除（app.py）** |
+| 复盘出口 | Supabase + 前端 | 不变 | 不变 | 不变 | 不变 | **本地离线 HTML 报告 + 飞书 4 条卡片推送 + 本地历史查询** |

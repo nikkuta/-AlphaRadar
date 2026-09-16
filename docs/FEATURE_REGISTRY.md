@@ -1,7 +1,7 @@
-# AlphaRadar V3.13 — 功能清单与模块地图
+# AlphaRadar V3.16 — 功能清单与模块地图
 
 > **用途**：AI 修改代码前必须先查阅此文档，确认功能已存在及对应文件位置，避免重复开发或误改。
-> **版本**: V3.13 | **更新**: 2026-07-04 — 已删除三维打分与 AI 看图模块；sentiment_only 轻量情绪匹配与 concept_only AI 概念聚类成为默认；前端表格简化为 代码/名称/涨幅/行业/概念，AI 市场总结移至主线 Tab
+> **版本**: V3.16 | **更新**: 2026-07-28 — 🆕 架构瘦身：删除前端公网部署（Vercel/Supabase/ECS）、飞书小作文爬虫、情绪匹配（`sentiment_only.py`）与 AI 对话（`app.py`）；新增本地离线 HTML 报告（`reports/YYYYMMDD.html`）、飞书机器人分条推送（4 条卡片）、本地历史查询（`scripts/query_history.py`）；大V（雪球）功能保留
 
 ---
 
@@ -53,10 +53,10 @@
 **关键逻辑**：
 - 该策略是**盘后候选版**，收盘后筛选符合洗盘特征的龙头，第二天 14:45-14:55 人工看盘口决定是否低吸
 - 与 `MomentumCoarseFilter` 完全独立，命中后 `signals.strategy = 'ma10_golden_pit'`
-- 前端拆分为两个表：上方「信号池 · 选股成果」（breakout），下方「MA10 黄金坑候选」（低吸）
+- 报告拆分为两个表：上方「信号池 · 选股成果」（breakout），下方「MA10 黄金坑候选」（低吸）
 - K 线弹窗头部新增 MA10 策略信息条：`旗杆 X% | 回踩MA10 X.XXX | 缩量至X.XX倍`
 - `signals` 表新增 `flagpole_gain` / `ma10_ratio` / `vol_ratio_to_ma5` 三列
-- AI 总结 / 概念标签 / 情绪匹配仅处理 `MomentumCoarseFilter` 信号，MA10 信号不参与
+- AI 总结 / 概念标签仅处理 `MomentumCoarseFilter` 信号，MA10 信号不参与（~~情绪匹配~~ V3.16 已删除）
 
 ### 1.2 技术指标计算
 **文件**: `src/engine/indicators.py` → `compute_indicators()`
@@ -91,83 +91,11 @@
 
 ---
 
-## 二、股票 AI 深度对话 🆕 V3.7
-**文件**: `app.py`（FastAPI SSE 代理） + `frontend/index.html`（对话 UI）
+## 二、股票 AI 深度对话 ❌ 已删除（V3.16）
 
-**功能**: 从信号池点击 💬 按钮，开启基于管线数据的多轮 AI 对话分析。
+> ~~`app.py`（FastAPI SSE 代理）+ 前端对话面板 + ECS/Caddy 部署 + Vercel Rewrite 代理~~ — V3.16 架构瘦身已全部删除。复盘结论改由 `scripts/send_report.py` 飞书卡片推送与 `reports/YYYYMMDD.html` 离线报告承载。
 
-**数据流**:
-```
-信号表 💬 点击 → 前端提取 signal 原始字段
-     → POST /api/chat { signal_data, messages, chat_token }
-     → [生产] Vercel Rewrite 同源代理 → ECS Caddy → 127.0.0.1:8000
-     → [本地] 直连 http://localhost:8000
-     → app.py: Prompt 构造（分层注入 + 语义翻译 + 约束管理）
-     → DeepSeek API (stream=true, temperature=0.6)
-     → SSE 逐 token 返回 → 前端流式渲染
-```
-
-**请求链路（生产环境）**:
-```
-手机/浏览器
-  ↓ fetch('/api/chat')  ← 同源请求，无 CORS preflight！
-https://fanyucai.top (Vercel)
-  ↓ vercel.json rewrite: /api/chat → https://chat.fanyucai.top/api/chat
-Chat API (Vercel 服务器解析 DNS → ECS)
-  ↓ Caddy 反代
-127.0.0.1:8000 (app.py)
-  ↓ httpx async stream
-DeepSeek API
-```
-
-> 设计要点：前端使用相对路径 `/api/chat` 发起同源请求，Vercel 通过 `vercel.json` 配置 Rewrite 代理到 ECS。
-> 这彻底消除了跨域（CORS preflight）和手机运营商 DNS 不解析子域名的双重问题。
-
-**后端 `app.py` 核心设计**:
-- 复用 `config/settings.py` 的 DeepSeek 配置
-- `POST /api/chat` 端点接收 `{signal_data, messages}`，构造分层 System Prompt + 数据注入模板
-- 语义翻译函数（MA偏离→盘面语言、VCP→结构解读、追高风险等级）内置于 `app.py`，不依赖外部打分模块
-- System Prompt 含知识边界声明、内化反思机制、反模式禁止列表、分析/讨论双模式切换
-- 多轮对话超过 15 条时自动追加防遗忘提醒
-- **安全**: Token 校验（Header `X-Chat-Token` 或 Body `chat_token`）+ 每 IP 每分钟 10 次速率限制
-- CORS 兜底中间件：手动处理 OPTIONS 预检返回 204 + 正则域名白名单
-- 前端三级降级策略：normal → no-header → text-plain（自动适配 CORS 受限环境）
-- 本地启动: `python app.py` → `http://localhost:8000`
-- **生产部署**: 阿里云 ECS（2C2G Ubuntu 24.04）+ Caddy 反向代理（`chat.fanyucai.top` → `127.0.0.1:8000`）+ 自动 Let's Encrypt HTTPS + systemd 保活
-
-**前端设计**:
-- 浮动对话面板：桌面端 420px 右侧滑入，移动端全屏覆盖
-- 信号表行 💬 按钮独立于 K 线点击（`event.stopPropagation()`）
-- 对话历史按 `ar_chat_{ts_code}_{trade_date}` 存 localStorage
-- 日期标签显示当前数据日期，可切换历史
-
-**启动方式**:
-
-**本地开发**:
-```powershell
-# 终端1: 前端
-cd frontend; python -m http.server 8080
-
-# 终端2: 对话后端
-python app.py
-```
-
-**生产部署（ECS + Caddy + Vercel Rewrite）**:
-```
-ECS: 47.95.194.238 (阿里云 2C2G Ubuntu 24.04)
-├── app.py → 127.0.0.1:8000 (uvicorn, systemd 保活)
-├── Caddy → 80/443, 自动 Let's Encrypt, 反代 chat.fanyucai.top → 127.0.0.1:8000
-└── 一键部署: bash scripts/deploy_ecs.sh
-
-Vercel: fanyucai.top
-├── 静态前端 (index.html)
-├── vercel.json: rewrite /api/* → https://chat.fanyucai.top/api/*
-└── 收益: 同源无 CORS + 免子域名 DNS 依赖
-
-DNS:
-├── fanyucai.top → Vercel
-└── chat.fanyucai.top → 47.95.194.238 (仅 Vercel 服务器使用，用户终端无需解析)
-```
+---
 
 ## 三、雪球大V动态抓取 🆕 V2.5
 
@@ -175,18 +103,17 @@ DNS:
 
 ### 核心定位
 - 雪球大V动态作为**独立信息源展示**，**不参与信号打分**
-- 与飞书私域完全平行、互不依赖
-- 原始内容存本地 SQLite，AI 摘要同步 Supabase
+- 🆕 V3.16：与飞书私域已无关（飞书小作文爬虫已删除）；原始内容与 AI 摘要均存本地 SQLite，随离线 HTML 报告与飞书推送分发展示
 
 ### 版本变更
 
 | 版本 | 变更 |
 |------|------|
-| V2.1 | 端到端实现：爬虫 → 适配器 → AI摘要 → Supabase → 前端 |
+| V2.1 | 端到端实现：爬虫 → 适配器 → AI摘要 → ~~Supabase → 前端~~（V3.16 后改为 → 本地报告/飞书推送） |
 | V2.2 | `date` 字段修复为动态实际发布日期；摘要改为交易日汇总模式 |
 | V2.3 | 配置迁移到 `config/xueqiu_users.json`；`lookback_days` 差异化配置 |
 | V2.4 | 新增 ±7 天窗口过滤置顶帖；`XUEQIU_FAST_TEST` 快速测试模式 |
-| V2.5 | `datetime_exact` 二次校验防跨天污染；抓取/摘要日志增强；`preflight.py` 新增 L5 大V摘要缺口检查；前端改为日期瀑布流 + 横向用户标签 |
+| V2.5 | `datetime_exact` 二次校验防跨天污染；抓取/摘要日志增强；`preflight.py` 新增 L5 大V摘要缺口检查；~~前端改为日期瀑布流 + 横向用户标签~~（V3.16 起前端已删除，报告模板沿用日期瀑布流展示） |
 
 ### 文件结构
 
@@ -201,10 +128,10 @@ DNS:
 
 ### 数据表
 
-| 表 | 存储位置 | 同步 Supabase | 内容 |
-|----|---------|--------------|------|
-| `xueqiu_posts` | SQLite 本地 | ❌ | 大V原始动态 |
-| `xueqiu_summaries` | SQLite 本地 + Supabase | ✅ | AI 结构化摘要（含 `posts_hash` 幂等缓存） |
+| 表 | 存储位置 | 分发方式 | 内容 |
+|----|---------|---------|------|
+| `xueqiu_posts` | SQLite 本地 | 不分发 | 大V原始动态 |
+| `xueqiu_summaries` | SQLite 本地 | 🆕 V3.16：离线 HTML 报告 + 飞书「大V动态」卡片推送（~~Supabase 同步~~已删除） | AI 结构化摘要（含 `posts_hash` 幂等缓存） |
 
 ### AI 摘要输出结构
 ```json
@@ -225,9 +152,9 @@ DNS:
 ```
 
 ### 管线集成
-- **Step 2b/6**: 雪球大V动态抓取（与飞书并行，独立于 scan）
-- **Step 2c/6**: 雪球大V AI 摘要（依赖 Step 2b，不依赖 scan）
-- **Step 6/6**: `sync_to_supabase.py` 同步 `xueqiu_summaries`
+- **Step 2**: 雪球大V动态抓取（独立于 scan）
+- **Step 2c**: 雪球大V AI 摘要（依赖 Step 2，不依赖 scan）
+- 🆕 V3.16：~~Step 6 `sync_to_supabase.py` 同步 `xueqiu_summaries`~~ 已删除；摘要随 Step 8 离线 HTML 报告与 Step 9 飞书「大V动态」卡片分发
 
 ### 日期与汇总策略（V2.2 → V2.5 严格化）
 
@@ -248,12 +175,11 @@ DNS:
 - **摘要层日志**：`xueqiu_summarizer.py` 每个用户打印「范围 X 条 → 过滤后 Y 条」、posts_hash 缓存命中、当天无动态、生成成功等状态
 - **前置检查**：`scripts/preflight.py` L5 检查最近 5 个交易日哪些缺失 `xueqiu_summaries`，并输出补跑命令
 
-### 前端
-- 新增"大V"Tab，与大盘/主线/选股并列
-- **日期瀑布流**：按交易日（`date`）纵向排列，每个交易日一张卡片；卡片头部显示该日期下最晚生成时间
-- **横向用户标签**：每张卡片内用横向标签切换当天不同大V，默认展示当天有数据的第一位大V；无数据的大V不显示
-- **手势切换**：内容区支持左右滑动切换用户
-- 卡片内容：大V昵称 + 一句话总结 + 要点列表 + 动态数
+### 分发与展示（🆕 V3.16）
+
+- ~~前端"大V"Tab~~ 已随公网前端部署删除；报告模板沿用原有「日期瀑布流 + 横向用户标签」结构
+- **离线 HTML 报告**：`reports/YYYYMMDD.html` 中保留"大V"区块，按交易日瀑布流排列，卡片含大V昵称 + 一句话总结 + 要点列表 + 动态数
+- **飞书推送**：每日第 4 条卡片为「大V动态」（`src/core/notify.py` → `send_daily_report()`，orange 模板）
 - **不做股票跳转/高亮/Tab 联动**，完全解耦
 
 ---
@@ -388,51 +314,11 @@ python src/radar/theme_radar.py 20260610
 
 ---
 
-## 十、飞书私域爬虫
+## 十、飞书私域爬虫 ❌ 已删除（V3.16）
 
-### 7.1 飞书消息拉取服务
-**文件**: `feishu_spider/feishu_service/pull_feishu_messages.py`
-
-**功能**:
-- 以个人飞书账号身份（User Access Token）读取指定群聊消息
-- 支持 text 和 post（富文本）两种消息类型解析
-- Token 自动刷新（refresh_token 30 天有效期）
-- 双重 JSON 解析（处理飞书富文本嵌套格式）
-- `REQUEST_TIMEOUT = 15` 秒 HTTP 超时保护（5 处请求统一使用）
-
-**前置条件**:
-- `feishu_spider/.env` 中配置 `FEISHU_APP_ID`、`FEISHU_APP_SECRET`、`TARGET_CHAT_ID`
-- 首次运行 `python feishu_spider/feishu_auth.py` 完成 OAuth 授权
-
-**核心接口**:
-```python
-from feishu_service.pull_feishu_messages import fetch_latest_essays
-essays = fetch_latest_essays()  # 返回 [{"time": "YYYY-MM-DD HH:mm:ss", "content": "纯文本"}, ...]
-```
-
-**注意**：`fetch_latest_essays()` 返回原始未过滤数据，生产环境应通过 `feishu_adapter.fetch_feishu_essays()` 调用以获得过滤+缓存。
-
-### 7.2 飞书数据适配器
-**文件**: `src/crawlers/feishu_adapter.py`
-
-**功能**:
-- 将飞书消息格式 `{"time", "content"}` 适配为老格式 `{"content", "datetime", "content_hash"}`
-- 噪音过滤：`_is_valid_essay()` 自动过滤系统消息、空标签、图片占位（去标签后 < 20 字符视为噪音）
-- 本地 JSON 缓存（日缓存 + 全量累积，MD5 去重）
-- 30 天自动清理：过期日缓存文件删除 + 全量库超期条目裁剪（每次写入时触发）
-- 情绪摘要接口：`get_feishu_sentiment(date)` → 拼接 Prompt 文本
-
-**用法**:
-```bash
-python src/crawlers/feishu_adapter.py                  # 拉取今天的小作文（管线调用入口）
-python feishu_spider/main.py                           # 同上（周末/非交易日手动运行入口，行为完全一致）
-python src/crawlers/feishu_adapter.py 20260607         # 指定日期
-python src/crawlers/feishu_adapter.py --clear-cache    # 清除当日缓存后重新拉取
-```
-
-**存储**:
-- `cache/news/feishu_essays_{date}.json` — 日缓存（保留 30 天）
-- `cache/news/feishu_essays_all.json` — 全量累积存储（保留 30 天，MD5 去重）
+> ~~`feishu_spider/`（飞书消息拉取服务）与 `src/crawlers/feishu_adapter.py`（数据适配 + 缓存）~~ — V3.16 架构瘦身已整体删除：私域小作文 99.9% 为吹票内容，信噪比过低，且随情绪匹配（`sentiment_only.py`）一并下线。
+>
+> 🆕 飞书仅保留**自定义机器人 webhook 出站推送**（`src/core/notify.py`）：管线完成通知 + 每日复盘 4 条卡片消息（大盘/主线/选股/大V），详见「十二、存储与分发」。
 
 ---
 
@@ -457,11 +343,12 @@ python src/crawlers/feishu_adapter.py --clear-cache    # 清除当日缓存后�
 - 假数据拦截：连续交易日 OHLC 完全相同时丢弃（防止 Tushare 非交易日返回前一日副本）
 
 ### 8.2 新闻数据
-**文件**: `src/crawlers/feishu_adapter.py` — 飞书私域小作文拉取（替代已废弃的知识星球爬虫）。
+
+~~**文件**: `src/crawlers/feishu_adapter.py` — 飞书私域小作文拉取（替代已废弃的知识星球爬虫）。~~ ❌ V3.16 已删除。当前系统无私域新闻数据源，仅保留雪球大V动态（见「三」）。
 
 ---
 
-## 十二、存储与同步
+## 十二、存储与分发
 
 ### 9.1 SQLite 主存储
 **文件**: `cache/alpha_radar.db`
@@ -477,13 +364,15 @@ python src/crawlers/feishu_adapter.py --clear-cache    # 清除当日缓存后�
 | ai_radar_reports | AI聚类报告 | date, theme_clusters (JSON) |
 | daily_indicators | 全市场每日指标 | date, ts_code, open, high, low, close, vol, vol_ma5, ma5, ma10, ma20 |
 | rs_daily | 全市场每日相对强度 | date, ts_code, rs |
-| feishu_essays | 全量小作文（仅本地，不同步云端） | date, essay_id, content, published_at（V2.0 新增：消息真实发布时间）, created_at（抓取时间） |
+| xueqiu_posts | 大V原始动态（仅本地） | date, user_id, post_id, content, content_hash |
+| xueqiu_summaries | 大V AI 摘要（仅本地） | date, user_id, summary, key_points, posts_hash |
+| ~~feishu_essays~~ | ~~全量小作文~~ | ❌ V3.16 已随飞书爬虫删除，不再写入（历史数据保留在旧 DB） |
 
-**V3.0 新增表**: `daily_indicators`, `rs_daily`（全市场逐日时序数据，前端图表数据源）
+**V3.0 新增表**: `daily_indicators`, `rs_daily`（全市场逐日时序数据，🆕 V3.16 起供离线报告 K 线/RS 趋势图使用）
 
-> ✅ 历史数据已通过回填脚本补充完毕：SQLite 约 277 万行（2024-05-01 起），Supabase 约 272 万行（最近 250 个交易日）。前端 K 线图、宽度趋势图均从 Supabase 实时查询，无 Mock 降级。
+> ✅ 历史数据已通过回填脚本补充完毕：SQLite 约 277 万行（2024-05-01 起）。
 >
-> **数据保留策略**：本地 SQLite 与 CSV 缓存保留 2024-05-01 之后数据；Supabase Free Plan 限制下，`daily_indicators` / `rs_daily` 只同步最近 250 个交易日，小表（`signals` / `market_breadth` / `index_summary` / `market_macro_daily` / `top_100_history` / `ai_radar_reports`）全量同步。
+> **数据保留策略（🆕 V3.16）**：本地 SQLite 与 CSV 缓存保留 2024-05-01 之后数据；~~Supabase Free Plan 250 个交易日同步窗口~~已随云同步删除，本地数据不再上传云端。
 
 **V3.0 新增字段**:
 
@@ -492,25 +381,54 @@ python src/crawlers/feishu_adapter.py --clear-cache    # 清除当日缓存后�
 | signals | rs_strength | 替换 rs_rating，存储通达信原始 RS 指标值 |
 | signals | visual_score | V3.8-L 新增，JSON 存储 AI 视觉评分；V3.13 起 AI 看图模块已删除，新 schema 不再创建该字段，旧 DB 保留兼容 |
 
-### 9.2 Supabase 云端同步
-**文件**: `scripts/sync_to_supabase.py`
+### 9.2 Supabase 云端同步 ❌ 已删除（V3.16）
+
+> ~~`scripts/sync_to_supabase.py`（本地 SQLite → Supabase PostgreSQL 同步、MD5 强去重、增量同步）~~ — V3.16 架构瘦身已删除。`config/settings.py` 中 `SUPABASE_URL` / `SUPABASE_KEY` 保留为空值兼容旧代码导入，不再使用。
+
+### 9.3 本地离线 HTML 报告 🆕 V3.16
+**文件**: `scripts/generate_report_html.py`
 
 **功能**:
-- 本地 SQLite → Supabase PostgreSQL 同步
-- MD5 强去重
-- 增量同步（只传新增数据）
-- 🆕 2024-06 改造：
-  - `daily_indicators` / `rs_daily` 大表仅同步最近 250 个交易日（控制 Supabase Free Plan 500MB 空间）
-  - 增加指数退避重试，自动处理 `PGRST002` 等瞬断错误
-  - 已迁移到新的 Supabase Project，前端 `frontend/index.html` 同步更新
-- 🆕 V3.9+ 修复：`_LEGACY_DROP` 不再丢弃 `market_macro_daily` 的 `total_amount` / `amount_ratio` 列（需先 ALTER TABLE 加列）
-
+- 从 SQLite 读取指定日期的全部复盘数据（大盘/指数/宽度/主线/信号池/MA10 候选/大V摘要等）
+- 注入 `frontend/index.html` 模板，生成完全离线的静态 HTML 报告
+- 输出目录：`reports/YYYYMMDD.html`；同一天多次运行覆盖旧文件，跨天生新文件
+- 双击即可打开，无需网络和 Supabase
 
 **用法**:
 ```bash
-python scripts/sync_to_supabase.py                 # 同步全部表
-python scripts/sync_to_supabase.py --table signals # 只同步 signals
-python scripts/sync_to_supabase.py --check         # 检查差异
+python scripts/generate_report_html.py 20260624
+```
+
+### 9.4 飞书机器人分条推送 🆕 V3.16
+**文件**: `scripts/send_report.py` + `src/core/notify.py` → `send_daily_report()`
+
+**功能**:
+- 从 SQLite 读取指定日期数据，组装成 **4 条飞书卡片消息**推送：
+  | 序号 | 卡片 | 模板色 |
+  |------|------|--------|
+  | 1 | 大盘 | blue |
+  | 2 | 主线 | purple |
+  | 3 | 选股 | green |
+  | 4 | 大V动态 | orange |
+- 配置 `config/.env` 中 `FEISHU_WEBHOOK_URL`；未配置则静默跳过，发送失败仅打印日志不阻断管线
+
+**用法**:
+```bash
+python scripts/send_report.py 20260624
+python scripts/send_report.py 20260624 --dry   # 只打印不发送
+```
+
+### 9.5 本地历史查询 🆕 V3.16
+**文件**: `scripts/query_history.py`
+
+**功能**:
+- 从本地 SQLite 查询指定日期的复盘数据，输出到控制台（文本格式）
+- `--html`：生成临时 HTML 并自动打开浏览器（复用 `generate_report_html.py` 的渲染）
+
+**用法**:
+```bash
+python scripts/query_history.py 20260624
+python scripts/query_history.py 20260624 --html
 ```
 
 ---

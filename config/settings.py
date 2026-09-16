@@ -95,7 +95,7 @@ KIMI_BASE_URL: str = os.getenv(
 ).strip()
 KIMI_VL_MODEL: str = os.getenv("KIMI_VL_MODEL", "kimi-k2.6").strip()
 
-# Supabase 云数据库配置（阶段三：数据同步 + 前端读取）
+# Supabase 云数据库配置（V3.16 起已废弃，保留兼容旧代码导入，不再使用）
 SUPABASE_URL: str = os.getenv("SUPABASE_URL", "").strip()
 SUPABASE_KEY: str = os.getenv("SUPABASE_KEY", "").strip()
 
@@ -121,9 +121,6 @@ CACHE_DIR.mkdir(parents=True, exist_ok=True)
 # 新闻/情绪缓存目录
 NEWS_CACHE_DIR: Path = CACHE_DIR / "news"
 NEWS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
-
-# 飞书爬虫目录（feishu_spider/ 自包含模块，凭证在 feishu_spider/.env 中）
-FEISHU_SPIDER_DIR: Path = BACKEND_ROOT / "feishu_spider"
 
 # ── 雪球大V动态抓取配置（V2.3 — JSON 用户清单）──────────────────────────────────
 # Cookie 字符串：从浏览器登录 xueqiu.com 后复制，page≥2 需要登录态
