@@ -94,10 +94,14 @@ def _count_signals(conn, date: str, strategy: str = "MomentumCoarseFilter") -> i
 
 
 def _read_xueqiu_summaries(conn, date: str) -> list:
+    # 注意: xueqiu_summaries.date 存的是 ISO 格式 (YYYY-MM-DD)，而本函数入参是
+    # YYYYMMDD（与其它表一致）。必须先归一化，否则恒查不到数据 → 大V卡片永远空白。
+    # 归一化写法与 scripts/preflight.py 保持一致。
+    iso_date = f"{date[:4]}-{date[4:6]}-{date[6:8]}" if len(date) == 8 and date.isdigit() else date
     rows = conn.execute(
         "SELECT user_name, summary, key_points, post_count "
         "FROM xueqiu_summaries WHERE date = ? ORDER BY user_name",
-        (date,)
+        (iso_date,)
     ).fetchall()
     return [
         {

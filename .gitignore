@@ -17,6 +17,9 @@ cache/
 # CSV 导出文件
 exports/
 
+# 本地 HTML 报告（每日生成、体积大、可由数据库随时重跑，不入库）
+reports/
+
 # SQLite 数据库（主存储，体积大）
 *.db
 
