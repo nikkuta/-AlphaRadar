@@ -57,6 +57,10 @@ def _call_deepseek_json(messages: list, model: str = _DEFAULT_MODEL, max_tokens:
         "max_tokens": max_tokens,
         "temperature": temperature,
         "response_format": {"type": "json_object"},
+        # deepseek-v4-pro 默认开启思考(thinking)，推理 token 会吃满 max_tokens，
+        # 导致 content 恒为空(finish_reason=length)。与 theme_radar / xueqiu_summarizer
+        # 保持一致，显式关闭思考。
+        "thinking": {"type": "disabled"},
     }
 
     for attempt in range(_MAX_RETRIES + 1):
@@ -70,7 +74,16 @@ def _call_deepseek_json(messages: list, model: str = _DEFAULT_MODEL, max_tokens:
                     continue
                 return None
             data = resp.json()
-            content = data["choices"][0]["message"]["content"]
+            choice = data["choices"][0]
+            content = choice["message"]["content"]
+            if not content:
+                print(f"[SIGNAL_POOL_SUM] 空响应: finish_reason={choice.get('finish_reason')} "
+                      f"usage={data.get('usage')}")
+                if attempt < _MAX_RETRIES:
+                    import time
+                    time.sleep(1)
+                    continue
+                return None
             return json.loads(content)
         except json.JSONDecodeError as e:
             print(f"[SIGNAL_POOL_SUM] JSON decode error: {e}")
