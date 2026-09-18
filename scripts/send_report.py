@@ -204,7 +204,10 @@ def _build_theme_section(date: str, ai_radar: dict) -> str:
     cluster_blocks = []
     for c in clusters[:6]:
         ctype = c.get("cluster_type", "—")
-        name = c.get("name", "—")
+        # theme_radar 写入的键是 cluster_name（cluster_type/core_logic/stocks），
+        # 而 signal_pool_summarizer 的概念簇用的是 name。两者都要兼容，
+        # 否则主线卡片会渲染成「[今日绝对主线] —」（聚类名丢失）。
+        name = c.get("cluster_name") or c.get("name") or "—"
         stocks = c.get("stocks", [])
         stock_names = [f"{s.get('name', '')}({s.get('code', '')})" for s in stocks[:5]]
         tags = c.get("tags", [])

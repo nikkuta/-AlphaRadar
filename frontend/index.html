@@ -955,7 +955,10 @@ async function fetchSupabaseData(date) {
             amountHistory: data.amountHistory || [],
             style: data.style || {},
             market_summary: data.market_summary || 'AI 总结暂未生成',
-            theme_clusters: data.theme_clusters || null,
+            // 注意：theme_clusters 在 __OFFLINE_DATA__ 里是数据库原样的 JSON 字符串，
+            // 必须走 parseThemeClusters 转成数组，否则 renderWarRoom 判断 clusters.clusters
+            // 为 undefined 而直接 return，主线卡片区会显示“AI 聚类未生成”。
+            theme_clusters: parseThemeClusters(data.theme_clusters),
             signal_pool_summary: data.signal_pool_summary || '信号池 AI 总结暂未生成',
             signals: allSignals,
             xueqiu_summaries: data.xueqiu_summaries || [],
