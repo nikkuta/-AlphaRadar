@@ -24,10 +24,14 @@ exports/
 .qoder/
 .vscode/
 
-# 临时调试/测试文件
-_*.py
-_*.txt
+# 临时调试/测试文件（限定仓库根目录）
+# 注意: 不要写 _*.py —— 该模式会匹配任意层级的 __init__.py，导致包标记文件永远无法入库
+/_*.py
+/_*.txt
 test*.txt
+
+# 包标记文件必须入库（Python 包识别 / 新机器 clone 所需）
+!__init__.py
 *.png
 *.log
 scripts/*.log
