@@ -95,9 +95,8 @@ KIMI_BASE_URL: str = os.getenv(
 ).strip()
 KIMI_VL_MODEL: str = os.getenv("KIMI_VL_MODEL", "kimi-k2.6").strip()
 
-# Supabase 云数据库配置（V3.16 起已废弃，保留兼容旧代码导入，不再使用）
-SUPABASE_URL: str = os.getenv("SUPABASE_URL", "").strip()
-SUPABASE_KEY: str = os.getenv("SUPABASE_KEY", "").strip()
+# 云数据库配置已全部移除（V3.16 纯本地）
+
 
 # 管线完成通知：飞书自定义机器人 webhook URL（可选）
 # 获取方式：飞书群设置 → 添加自定义机器人 → 复制 webhook 地址

@@ -7,7 +7,7 @@ AI语义聚类 → 绝对主线,
 写入 SQLite top_100_history + ai_radar_reports
 
 霸榜值查询策略 (三级降级):
-  1. 优先 Supabase (云端跨天累积)
+  1. SQLite 本地 top_100_history（V3.16 起唯一来源）
   2. 降级 SQLite (本地缓存)
   3. 冷启动: 霸榜值=0, 打印警告
 
@@ -33,7 +33,7 @@ import pandas as pd
 from core.db import get_connection, upsert_top_100_history, upsert_ai_radar_reports
 from core.data_fetcher import DAILY_CACHE_DIR
 from config.settings import DEEPSEEK_API_KEY, DEEPSEEK_BASE_URL, DEEPSEEK_MODEL
-from config.settings import SUPABASE_URL, SUPABASE_KEY
+
 
 # 快照文件路径
 SNAPSHOT_FILE = Path(__file__).resolve().parent.parent.parent / "cache" / "snapshot_today.csv"
@@ -145,45 +145,6 @@ def get_top100_by_amount(snapshot_file: Path = None, trade_date: str = "") -> pd
 # ═══════════════════════════════════════════════════════════════════════════════
 #  4b: 三维标签计算
 # ═══════════════════════════════════════════════════════════════════════════════
-
-def _query_dominance_supabase(codes: list, trade_date: str, days: int = 5) -> dict:
-    """从 Supabase 查询近 N 天 TOP100 霸榜值。"""
-    if not SUPABASE_URL or not SUPABASE_KEY:
-        return {}
-
-    try:
-        from supabase import create_client
-        client = create_client(SUPABASE_URL, SUPABASE_KEY)
-
-        # 计算 5 天前的日期
-        dt = datetime.strptime(trade_date, "%Y%m%d")
-        start_dt = dt - timedelta(days=days * 2)  # 多取几天覆盖非交易日
-        start_date = start_dt.strftime("%Y%m%d")
-
-        result = (
-            client.table("top_100_history")
-            .select("ts_code")
-            .gte("date", start_date)
-            .lte("date", trade_date)
-            .in_("ts_code", codes)
-            .execute()
-        )
-
-        if not result.data:
-            return {}
-
-        # 统计每只股票出现次数
-        counts = {}
-        for row in result.data:
-            tc = row["ts_code"]
-            counts[tc] = counts.get(tc, 0) + 1
-
-        return counts
-
-    except Exception as e:
-        print(f"[THEME] Supabase 霸榜查询失败: {e}")
-        return {}
-
 
 def _query_dominance_sqlite(conn, codes: list, trade_date: str, days: int = 5) -> dict:
     """从 SQLite 查询近 N 天 TOP100 霸榜值。"""
@@ -453,15 +414,10 @@ def compute_3d_labels(top100: pd.DataFrame, conn) -> list:
     """
     codes = top100["ts_code"].tolist()
 
-    # ── 霸榜值查询 (三级降级) ──
+    # ── 霸榜值查询 (SQLite → 冷启动) ──
     print("[THEME] 查询霸榜值...")
-    dominance = _query_dominance_supabase(codes, TRADE_DATE)
-    source = "Supabase"
-
-    if not dominance:
-        print("[THEME] Supabase 无数据, 降级到 SQLite")
-        dominance = _query_dominance_sqlite(conn, codes, TRADE_DATE)
-        source = "SQLite"
+    dominance = _query_dominance_sqlite(conn, codes, TRADE_DATE)
+    source = "SQLite"
 
     if not dominance:
         print(f"[WARN] 霸榜值冷启动: 所有标的均为 [新晋/插班生], 5天后数据将自动累积")

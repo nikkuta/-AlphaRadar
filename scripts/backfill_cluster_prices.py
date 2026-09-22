@@ -105,7 +105,7 @@ def main():
             any_updated = True
     conn.close()
     if any_updated:
-        print("\n[DONE] 请运行 scripts/sync_to_supabase.py")
+        print("\n[DONE] 回填完成（V3.16 无云同步，可重新生成报告）")
     else:
         print("\n[DONE] 无需同步")
 

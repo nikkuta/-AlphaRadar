@@ -53,7 +53,7 @@ if sys.platform == "win32":
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 # ── 管线进程锁 ─────────────────────────────────────────────────────────────────
-# 防止多个 pipeline 实例并发运行导致通知重复、Supabase 主键冲突、缓存污染
+# 防止多个 pipeline 实例并发运行导致通知重复、DB 主键冲突、缓存污染
 PIPELINE_LOCK_FILE = PROJECT_ROOT / "cache" / ".pipeline.lock"
 PIPELINE_LOCK_MAX_AGE_SECONDS = 4 * 3600  # 4 小时，超过视为僵尸锁
 
@@ -774,7 +774,7 @@ def run_pipeline(
     scan_cmd = [sys.executable, "-u", "scripts/scan_market.py", date]
     if scan_limit > 0:
         scan_cmd.append(f"--scan-limit={scan_limit}")
-    results["scan"] = _run_step("Step 1/5: 全市场扫描 (Tushare)", scan_cmd)
+    results["scan"] = _run_step("Step 1: 全市场扫描 (Tushare)", scan_cmd)
 
     scan_ok = results["scan"]["success"]
 
@@ -804,7 +804,7 @@ def run_pipeline(
 
     if not scan_ok:
         print("[PIPELINE] [CRITICAL] 全市场扫描失败或未完成！")
-        print("[PIPELINE] 下游步骤（market_radar / theme_radar / sentiment_only / concept_only / signal_pool_summary）")
+        print("[PIPELINE] 下游步骤（market_radar / theme_radar / concept_only / signal_pool_summary）")
         print("[PIPELINE] 依赖 scan 产出的 snapshot_today.csv + signals + market_breadth，")
         print("[PIPELINE] scan 失败时继续执行会使用陈旧数据，导致前端展示错误数据。")
         print("[PIPELINE] 阻断所有依赖 scan 的下游步骤。")

@@ -66,7 +66,7 @@ SQLite (cache/alpha_radar.db)
 ## 3. 项目结构
 
 ```
--AlphaRadar/
+AlphaRadar/
 ├── cleanup_old_data.py             # 历史数据清理工具（手动）
 ├── requirements.txt                # Python 依赖
 ├── CONVENTIONS.md                  # AI 编码契约：SACRED 不变量、模块边界
@@ -128,7 +128,9 @@ SQLite (cache/alpha_radar.db)
 │   ~~audit_doc_drift.py~~          # ❌ V3.16 已删除（文档漂移检测）
 │
 └── tests/
-    └── smoke_test.py               # SACRED 不变量冒烟测试
+    ├── smoke_test.py               # SACRED 不变量冒烟测试
+    ├── test_theme_radar.py         # 主线雷达单元测试
+    └── test_no_emoji.py            # 源码 emoji 回归
 ```
 
 ---
@@ -139,7 +141,7 @@ SQLite (cache/alpha_radar.db)
 
 ```powershell
 # Windows PowerShell（语句分隔用 ;，不要用 &&）
-cd -AlphaRadar
+cd AlphaRadar
 python -m pip install -r requirements.txt
 
 # 复制环境变量模板并填写真实值
@@ -226,7 +228,7 @@ copy scripts\pre-commit .git\hooks\pre-commit
 
 ### 5.1 命名
 
-- 文件/目录：小写下划线（`scan_market.py`、`feishu_adapter.py`）
+- 文件/目录：小写下划线（`scan_market.py`、`xueqiu_adapter.py`）
 - 变量/函数：`snake_case`
 - 类名：`PascalCase`
 - 环境变量：`UPPER_CASE`
@@ -306,7 +308,7 @@ from core import db
 ### 7.1 已受保护的敏感信息
 
 - `config/.env` 与所有 `*.env` 已加入 `.gitignore`，**禁止提交真实密钥**。
-- `cache/`、`* .db`、调试文件、Vercel 临时目录已忽略。
+- `cache/`、`*.db`、`reports/`、调试文件已忽略。
 
 ### 7.2 已知风险点
 
@@ -322,45 +324,21 @@ from core import db
 
 ---
 
-## 8. 部署
+## 8. 部署（🆕 V3.16：已改为纯本地运行）
 
-### 8.1 前端
+V3.16 起系统不再有任何公网部署：~~前端 Vercel 托管（`deploy-frontend.ps1` + `frontend/vercel.json`）~~、~~Supabase 云数据库~~、~~ECS + Caddy 对话代理后端（`scripts/deploy_ecs.sh`）~~均已删除。
 
-`frontend/index.html` + `frontend/vercel.json` 部署到 Vercel。
+### 8.1 本地运行
 
-Windows 一键部署脚本：
+全部组件在本机运行：
 
-```powershell
-# 1. 先设置 Vercel Token（仅首次）
-[Environment]::SetEnvironmentVariable("VERCEL_TOKEN", "你的Token", "User")
+- 管线：`python scripts/pipeline.py <date>`
+- 报告产物：`reports/YYYYMMDD.html`（离线 HTML，可直接双击打开或拷贝分发）
+- 推送：飞书自定义机器人 webhook（`FEISHU_WEBHOOK_URL`），由管线 Step 9 自动调用；未配置则仅生成本地报告
 
-# 2. 重新打开 PowerShell，在项目根目录运行
-.\deploy-frontend.ps1
-```
+### 8.2 管线调度
 
-脚本会自动进入 `frontend/` 并执行 `npx vercel --prod`。Token 通过环境变量传入，不再出现在命令历史或源码中。
-
-> 注意：首次运行 PowerShell 脚本可能需要调整执行策略，若提示“无法加载脚本”，以管理员身份运行：
-> ```powershell
-> Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
-> ```
-
-线上域名：`https://fanyucai.top`。`vercel.json` 将 `/api/chat` 和 `/api/health` rewrite 到 `https://chat.fanyucai.top`。
-
-### 8.2 对话代理后端
-
-使用 `scripts/deploy_ecs.sh` 一键部署到 Ubuntu ECS：
-
-- 安装 Python、pip、git、Caddy。
-- 从 GitHub 拉取代码到 `/opt/alpharadar`。
-- 安装依赖（含 `--break-system-packages`）。
-- 写入 `config/.env`。
-- 配置 Caddy 反向代理 `chat.fanyucai.top` → `127.0.0.1:8000`。
-- 创建 systemd 服务 `alpharadar-chat` 并启动。
-
-### 8.3 管线调度
-
-仓库本身不含 cron/systemd timer。建议通过外部调度器（Linux cron、Windows 任务计划、ECS 定时任务）在**每个交易日 17:00** 触发 `python scripts/pipeline.py <date>`。
+仓库本身不含 cron/systemd timer。建议通过外部调度器（Windows 任务计划、Linux cron）在**每个交易日 17:00** 触发 `python scripts/pipeline.py <date>`。
 
 ---
 
@@ -380,12 +358,13 @@ Windows 一键部署脚本：
 | 目标 | 命令 |
 |------|------|
 | 跑完当天完整流程 | `python scripts/pipeline.py 20260624` |
-| 仅同步云端 | `python scripts/sync_to_supabase.py 20260624` |
+| 生成离线 HTML 报告 | `python scripts/generate_report_html.py 20260624` |
+| 飞书分条推送（4 条卡片） | `python scripts/send_report.py 20260624`（`--dry` 只打印） |
+| 查询历史复盘 | `python scripts/query_history.py 20260624`（`--html` 打开浏览器） |
 | 修复历史日期主线雷达错配 | `python scripts/repair_theme_radar.py 20260624` |
 | 回填历史指标 | `python scripts/backfill_historical_indicators.py` |
 | 回填 market_breadth | `python scripts/compute_historical_breadth.py` |
 | 清理旧数据 | `python cleanup_old_data.py` |
-| 启动聊天服务 | `python app.py` |
 | 验证不变量 | `python tests/smoke_test.py` |
 | 检查能否起飞 | `python scripts/preflight.py 20260624` |
 

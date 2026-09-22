@@ -515,7 +515,7 @@ def upsert_signals(conn: sqlite3.Connection, rows: list):
             flagpole_gain=excluded.flagpole_gain,
             ma10_ratio=excluded.ma10_ratio,
             vol_ratio_to_ma5=excluded.vol_ratio_to_ma5
-            -- private_sentiment 和 scoring_json 由 sentiment_only / concept_only 维护，
+            -- private_sentiment 为历史字段（V3.16 起无写入方）；scoring_json 由 concept_only 维护，
             -- scan_market.py 不应覆盖这两个字段
         """,
         rows,
