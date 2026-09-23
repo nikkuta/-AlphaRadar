@@ -6,21 +6,21 @@
 
 ## 0. 必读文档（请先读完再回复"已就绪"）
 
-你面前是一个量化交易项目 AlphaRadar V3.16（🆕 架构瘦身：已删除前端公网部署/飞书小作文爬虫/情绪匹配/AI 对话，新增本地离线 HTML 报告 + 飞书机器人分条推送 + 本地历史查询，详见 `docs/变更说明_V3.16_架构瘦身_20260728.md`）。在动手之前，请务必完整阅读以下三份 **Source of Truth**，所有操作必须以它们为准：
+你面前是一个量化交易项目 AlphaRadar V3.16（纯本地：离线 HTML 报告 + 飞书机器人推送，无 Supabase/Vercel/对话代理）。在动手之前，请务必完整阅读以下 **Source of Truth**：
 
 1. `docs/核心金融业务逻辑与量化算子白皮书.md` — 公式、参数、业务逻辑
 2. `docs/FEATURE_REGISTRY.md` — 模块地图、文件路径、表结构
-3. `docs/scientific_audit_V3.6.md` — 全系统科学审计（20章，3 Bug + 28 设计缺陷 + 10 架构缺陷）
+3. `CONVENTIONS.md` — SACRED 不变量与删除清单
 
-**未能完整阅读这三份文件前，请勿开始编写代码。**
+**未能完整阅读前，请勿开始编写代码。** `docs/archive/` 仅作历史存档，不作为编码依据。
 
 ---
 
 ## 1. 硬性约束
 
 ### 1.1 文档刚性约束
-- 上述三份文档是唯一真相来源，任何代码修改必须同步更新文档。
-- 不存在其他权威文档。不要引用已删除的 `indicators_spec.md`、`system_parameters_spec.md` 等过时文档。
+- 真相源：白皮书 + FEATURE_REGISTRY + CONVENTIONS；代码修改必须同步文档。
+- 不要引用 `docs/archive/` 中的过时方案/审计，也不要恢复 CONVENTIONS「删除清单」中的模块。
 
 ### 1.2 开发阶段
 - 🆕 V3.16 架构瘦身：前端公网部署（Vercel/Supabase/ECS）已删除，`frontend/index.html` 仅作为离线报告模板保留（由 `generate_report_html.py` 注入数据生成 `reports/YYYYMMDD.html`）
@@ -75,7 +75,7 @@
 | Python | 3.12.10 |
 | 已安装包 | `python-dotenv`、`pandas`、`tushare`、`psutil`、`requests`、`DrissionPage`（🆕 V3.16 已移除 ~~`supabase`~~ / ~~`fastapi`~~ / ~~`uvicorn`~~ / ~~`httpx`~~） |
 | Git | `C:\Program Files\Git\bin\git.exe` |
-| 项目根 | `d:\AlphaRadar_V1` |
+| 项目根 | `C:\project\AlphaRadar` |
 | 离线报告 | `python scripts/generate_report_html.py <date>` → `reports/YYYYMMDD.html` 🆕 V3.16 |
 | 飞书推送 | `python scripts/send_report.py <date>`（4 条卡片：大盘/主线/选股/大V）🆕 V3.16 |
 | 历史查询 | `python scripts/query_history.py <date> [--html]` 🆕 V3.16 |

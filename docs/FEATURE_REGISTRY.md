@@ -119,8 +119,8 @@
 
 | 文件 | 职责 |
 |------|------|
-| `src/crawlers/xueqiu_spider.py` | 核心爬虫 `XueqiuCrawler`（从 `scripts/xueqiu_poc.py` 下沉） |
-| `scripts/xueqiu_poc.py` | 向后兼容的薄 CLI 入口 |
+| `src/crawlers/xueqiu_spider.py` | 核心爬虫 `XueqiuCrawler` |
+| `src/crawlers/xueqiu_adapter.py` | 雪球大V数据适配器 |
 | `src/crawlers/xueqiu_adapter.py` | 适配层：日缓存、写入 `xueqiu_posts`、按大V分组、幂等摘要检查、±7 天置顶帖过滤、按用户打印命中/漏抓日志 |
 | `src/ai/xueqiu_summarizer.py` | DeepSeek AI 摘要，严格按 `target_date` 过滤，输出结构化 JSON，打印过滤前后条数与缓存命中日志 |
 | `scripts/preflight.py` | L5 大V摘要缺口检查：近 5 个交易日缺失 `xueqiu_summaries` 时打印补跑命令 |
@@ -447,14 +447,14 @@ python scripts/query_history.py 20260624 --html
 6. 写入 signals 表 + snapshot_today.csv
 7. 全市场每日指标写入 daily_indicators + rs_daily（逐日时序，前端图表数据源）
 
-> **前端数据流 (V3.1)**：
+> **报告数据流 (🆕 V3.16)**：
 >
-> - **日期选择**：前端 `loadAvailableDates()` 从 Supabase `signals` 表查询所有管线运行过的日期，构建日期下拉列表
-> - **空窗日处理**：选中无数据日期时，`getNearestDate()` 自动 fallback 到最近一个有数据的交易日，页面顶部标注"数据来源: YYYYMMDD"
-> - **无数据提示**：管线从未运行过 → 直接提示"管线未运行 — 该日期无分析数据"，**不再编造 Mock 假数据**
-> **K 线图**：`fetchKlineFromSupabase()` 从 `daily_indicators` 表拉取最新 250 天（约 1 年）OHLCV + MA，`rs_daily` 查询可选（查询失败不影响 K 线展示）
+> - **离线报告**：`generate_report_html.py` 从 SQLite 读取当日数据注入 `frontend/index.html` 模板，生成 `reports/YYYYMMDD.html`；~~前端从 Supabase 实时查询~~已删除
+> - **日期选择**：报告模板内日期下拉由注入的可用日期列表驱动；选中无数据日期时 fallback 到最近一个有数据的交易日
+> - **无数据提示**：管线从未运行过 → 直接提示"管线未运行 — 该日期无分析数据"，**不编造 Mock 假数据**
+> - **K 线图**：从注入的 `daily_indicators` 数据渲染最近 250 天（约 1 年）OHLCV + MA，`rs_daily` 可选（缺失不影响 K 线展示）
 >
-> 🆕 **V3.5 移动端适配**：底部第三格 grid 改用 `bottom: 16` 像素硬性留白替代 `height: '14%'` 百分比（手机 320px 容器下原设计仅剩 12.8px 给 X 轴标签，现固定保留 16px）；resize handler 从 Lightweight Charts 的 `applyOptions()` API 修正为 ECharts 标准的 `resize()`。
+> 🆕 **V3.5 移动端适配**（报告模板沿用）：底部第三格 grid 改用 `bottom: 16` 像素硬性留白替代 `height: '14%'` 百分比；resize handler 使用 ECharts 标准的 `resize()`。
 >
 > > ⚠️ **重要**：scan 每次只写**当天**一行/股到 `daily_indicators` / `rs_daily`。新环境首次 scan 后这两个表只有 1 天数据，需执行回填脚本补充历史。
 >
@@ -474,20 +474,21 @@ python scripts/scan_market.py 20260610 --offset=300 --scan-limit=300  # 第 2 �
 python scripts/scan_market.py 20260610
 ```
 
-### 10.2 pipeline.py（完整流水线 V3.8-L → V3.13）
+### 10.2 pipeline.py（完整流水线 V3.8-L → 🆕 V3.16）
 **文件**: `scripts/pipeline.py`
 
 **执行流程**:
 1. `scan_market.py` — 全市场 Tushare 扫描 + 策略筛选
-2. `feishu_adapter.py` — 飞书私域小作文拉取
-3. `market_radar.py` — 大盘趋势（V3.0 新接入管线）
-4. `theme_radar.py` — 主线雷达 TOP100+AI聚类（V3.0 新接入管线）
-4b. `sentiment_only.py` — 🆕 V3.13 轻量情绪匹配 + 小作文摘要（默认启用）
-4c. `concept_only.py` — 🆕 V3.13 AI 个股概念聚类（默认启用）
-4d. `signal_pool_summary.py` — 🆕 V3.13 信号池 AI 总结
-5. `sync_to_supabase.py` — Supabase 数据同步
-5b. `sync_to_supabase.py --table signals` — signals 表全量同步兜底
-6. `app.py` — 后台启动对话代理服务（FastAPI + SSE）
+2. `xueqiu_adapter.py` — 雪球大V动态抓取（独立于 scan）
+2c. `xueqiu_summarizer.py` — 雪球大V AI 摘要（依赖 Step 2，不依赖 scan）
+3. `market_radar.py` — 大盘趋势
+4. `theme_radar.py` — 主线雷达 TOP100+AI聚类
+4c. `concept_only.py` — AI 个股概念聚类
+4d. `signal_pool_summary.py` — 信号池 AI 总结
+8. `generate_report_html.py` — 🆕 V3.16 生成本地离线 HTML 报告（`reports/YYYYMMDD.html`）
+9. `send_report.py` — 🆕 V3.16 飞书机器人分条推送（4 条卡片：大盘/主线/选股/大V）
+
+> ❌ V3.16 已删除步骤：~~`feishu_adapter.py` 飞书小作文拉取~~、~~`sentiment_only.py` 轻量情绪匹配~~、~~`sync_to_supabase.py` Supabase 同步（含 signals 全量同步兜底）~~、~~`app.py` 对话代理后台启动~~
 
 **V3.12 Pending 回填优化**:
 - 默认只处理最近 **3 个交易日**的 pending，避免历史僵尸 pending 无限拖累管线
@@ -504,12 +505,13 @@ python scripts/scan_market.py 20260610
 
 **用法**:
 ```bash
-python scripts/pipeline.py 20260610                            # 完整管线（含 6b signals 全量同步）
-python scripts/pipeline.py 20260610 --skip-feishu              # 跳过飞书拉取
+python scripts/pipeline.py 20260610                            # 完整管线（含 Step 8 报告 + Step 9 推送）
+python scripts/pipeline.py 20260610 --skip-xueqiu              # 跳过雪球大V抓取与摘要
 python scripts/pipeline.py 20260610 --skip-radar               # 跳过趋势判定
 python scripts/pipeline.py 20260610 --skip-theme               # 跳过主线雷达
-python scripts/pipeline.py 20260610 --skip-sync                # 跳过云同步（含 6b）
-python scripts/pipeline.py 20260610 --skip-chat                # 跳过对话代理启动
+python scripts/pipeline.py 20260610 --skip-signal-summary      # 跳过信号池 AI 总结
+python scripts/pipeline.py 20260610 --skip-report              # 跳过 HTML 生成和飞书推送 🆕
+python scripts/pipeline.py 20260610 --skip-feishu-push         # 只跳过飞书推送，保留 HTML 🆕
 python scripts/pipeline.py 20260610 --skip-backfill            # 跳过 pending 历史回填
 python scripts/pipeline.py 20260610 --backfill-days 5          # 只回填最近 5 个交易日 pending
 python scripts/pipeline.py 20260610 --scan-limit 100           # 调试: 只扫前100只
@@ -520,6 +522,8 @@ python scripts/pending_archive.py --retry-all                  # 全部恢复重
 python scripts/pending_archive.py --retry 20260610             # 恢复指定日期
 python scripts/pending_archive.py --purge --days 30            # 删除 30 天前归档
 ```
+
+> ❌ 已删除参数：~~`--skip-feishu`~~、~~`--skip-sync`~~、~~`--skip-chat`~~ / ~~`--start-chat`~~（V3.16 随对应模块删除）
 
 ### 10.3 backfill_historical_indicators.py（历史指标回填）🆕
 **文件**: `scripts/backfill_historical_indicators.py`
@@ -553,9 +557,9 @@ python scripts/backfill_historical_indicators.py 0      # 全部历史（~1072 �
 | DEEPSEEK_BASE_URL | API 地址（默认 https://api.deepseek.com） |
 | DEEPSEEK_MODEL | 对话模型名（deepseek-chat 可配置） |
 | DEEPSEEK_EMBEDDING_MODEL | Embedding 模型名（V3.0 新增，默认为空，自动降级为关键词匹配） |
-| SUPABASE_URL | Supabase 项目 URL |
-| SUPABASE_KEY | Supabase API Key |
-| FEISHU_SPIDER_DIR | 飞书爬虫模块目录路径（自动计算） |
+| FEISHU_WEBHOOK_URL | 飞书自定义机器人 webhook（管线通知 + 每日复盘 4 条卡片推送）🆕 V3.16 |
+| ~~SUPABASE_URL / SUPABASE_KEY~~ | ❌ V3.16 已废弃（`settings.py` 保留空值兼容旧代码导入） |
+| ~~FEISHU_SPIDER_DIR~~ | ❌ V3.16 已随 `feishu_spider/` 删除 |
 
 ### 11.2 核心指数配置
 **文件**: `config/settings.py` 与 `src/core/data_fetcher.py`
@@ -592,12 +596,12 @@ INDEX_LIST = {
 **常见陷阱**：
 - DeepSeek API 必须加 `"thinking": {"type": "disabled"}`
 - PowerShell 中命令分隔符用 `;` 而非 `&&`
-- Supabase 同步前需确保表结构一致
-- **Supabase URL 不能带 `/rest/v1/` 后缀**（SDK 内部自动拼接，双路径导致 PGRST125）
-- **`.env` 用 `service_role` key**（后端写入），**前端 `index.html` 用 `anon public` key**（前端只读），混用会导致 401 或权限不足
-- **Supabase CDN SDK 自带全局 `supabase` 变量**，前端代码中避免声明同名变量（应命名为 `sbClient` 等）
+- ~~Supabase 同步前需确保表结构一致~~（V3.16 已删除云同步）
+- ~~**Supabase URL 不能带 `/rest/v1/` 后缀**~~（V3.16 已删除云同步）
+- ~~**`.env` 用 `service_role` key / 前端用 `anon public` key**~~（V3.16 已删除公网前端）
+- ~~**Supabase CDN SDK 自带全局 `supabase` 变量**~~（V3.16 已删除公网前端；离线报告模板不再加载 Supabase SDK）
 - `ModuleNotFoundError: No module named 'config'` → 检查 sys.path 是否包含项目根目录
-- **新环境首次 setup**：跑完 `scan_market.py` 后需执行 `scripts/backfill_historical_indicators.py` 回填历史 K 线/RS 数据，否则前端无法展示 250 天（约 1 年）趋势图；回填后执行 `sync_signal_klines.py` 同步信号股 K 线至云端
+- **新环境首次 setup**：跑完 `scan_market.py` 后需执行 `scripts/backfill_historical_indicators.py` 回填历史 K 线/RS 数据，否则离线报告无法展示 250 天（约 1 年）趋势图；~~回填后执行 `sync_signal_klines.py` 同步信号股 K 线至云端~~（V3.16 已删除云同步，回填后直接生成报告即可）
 
 ---
 
@@ -606,30 +610,59 @@ INDEX_LIST = {
 | 文件 | 功能 | 状态 |
 |------|------|------|
 | `scripts/scan_market.py` | 核心管线入口 | ✅ |
-| `scripts/pipeline.py` | 完整流水线（V3.13 已删除 scoring/visual 模块） | ✅ |
-| `scripts/sentiment_only.py` | 轻量情绪匹配 + 小作文摘要 🆕 V3.13 | ✅ |
+| `scripts/pipeline.py` | 完整流水线（V3.16：扫描→雪球→雷达→AI→报告→推送） | ✅ |
+| `scripts/generate_report_html.py` | 本地离线 HTML 报告生成（reports/YYYYMMDD.html）🆕 V3.16 | ✅ |
+| `scripts/send_report.py` | 飞书机器人分条推送（4 条卡片：大盘/主线/选股/大V）🆕 V3.16 | ✅ |
+| `scripts/query_history.py` | 本地历史查询（控制台/临时 HTML）🆕 V3.16 | ✅ |
+| `scripts/repair_theme_radar.py` | 历史日期主线雷达修复 | ✅ |
+| `scripts/pending_archive.py` | Pending 归档管理 | ✅ |
+| `scripts/preflight.py` | 管线前置校验 | ✅ |
 | `scripts/concept_only.py` | AI 个股概念聚类 🆕 V3.13 | ✅ |
-
+| `scripts/signal_pool_summary.py` | 信号池 AI 总结 🆕 V3.13 | ✅ |
+| `scripts/extract_concept_whitelist.py` | 概念白名单提取 | ✅ |
+| `scripts/backfill_signal_concepts.py` | 信号概念回填 | ✅ |
+| `scripts/backtest_signals.py` | 信号回测（实验） | ✅ |
 | `scripts/export.py` | CSV导出工具 | ✅ |
-| `scripts/sync_to_supabase.py` | 云同步 | ✅ |
-| `scripts/backfill_historical_indicators.py` | 历史指标回填（CSV→daily_indicators+rs_daily）🆕 | ✅ |
+| ~~`scripts/sentiment_only.py`~~ | ~~轻量情绪匹配 + 小作文摘要~~ | ❌ V3.16 已删除 |
+| ~~`scripts/sync_to_supabase.py`~~ | ~~云同步~~ | ❌ V3.16 已删除 |
+| ~~`scripts/audit_doc_drift.py`~~ | ~~文档漂移检测~~ | ❌ V3.16 已删除 |
+| ~~`scripts/deploy_ecs.sh`~~ | ~~ECS 对话代理部署~~ | ❌ V3.16 已删除 |
+| ~~`scripts/recover_from_supabase.py`~~ | ~~云端回灌~~ | ❌ V3.16 已删除 |
+| ~~`scripts/clean_supabase.py`~~ | ~~清云表~~ | ❌ V3.16 已删除 |
+| ~~`scripts/sync_signal_klines.py`~~ | ~~K线云同步~~ | ❌ V3.16 已删除 |
+| ~~`scripts/backfill_matched_essays.py`~~ | ~~小作文匹配回填~~ | ❌ V3.16 已删除 |
+| ~~`scripts/backfill_essay_published_at.py`~~ | ~~小作文时间回填~~ | ❌ V3.16 已删除 |
+| ~~`deploy-frontend.ps1`~~ | ~~Vercel 部署~~ | ❌ V3.16 已删除 |
+| `scripts/backfill_historical_indicators.py` | 历史指标回填（CSV→daily_indicators+rs_daily） | ✅ |
 | `scripts/compute_historical_breadth.py` | 历史宽度计算 | ✅ |
 | `scripts/init_star_login.py` | ~~知识星球登录~~ | ❌ 已废弃 |
-| `src/ai/sentiment_summarizer.py` | Agent D 私域情绪摘要员（V3.0 新增） | ✅ |
-| `src/radar/market_radar.py` | 大盘趋势 (V3.0) | ✅ |
+| ~~`src/ai/sentiment_summarizer.py`~~ | ~~Agent D 私域情绪摘要员~~ | ❌ V3.16 已删除 |
+| `src/radar/market_radar.py` | 大盘宽度闸门 + 风格 Delta (V3.15+) | ✅ |
+| `src/radar/gate_logic.py` | 双指标宽度闸门 `compute_breadth_gate` (V3.15) | ✅ |
 | `src/radar/theme_radar.py` | 主线雷达 (V3.0) | ✅ |
 | `src/engine/strategies.py` | 筛选策略 | ✅ |
+| `src/engine/strategy_ma10_pit.py` | MA10 极致缩量黄金坑 🆕 V3.14 | ✅ |
 | `src/engine/indicators.py` | 技术指标+市场宽度 | ✅ |
 | `src/engine/feature_extractor.py` | VCP形态特征 | ✅ |
+| ~~`src/engine/sentiment_matcher.py`~~ | ~~情绪匹配~~ | ❌ V3.16 已删除 |
 | `src/core/data_fetcher.py` | 数据源 | ✅ |
 | `src/core/db.py` | 数据库连接 | ✅ |
+| `src/core/notify.py` | 飞书机器人通知 + 每日复盘 4 条卡片推送 🆕 V3.16 | ✅ |
 | ~~`src/crawlers/star_scraper.py`~~ | ~~知识星球爬虫~~ | ❌ 已废弃 |
-| `src/crawlers/feishu_adapter.py` | 飞书私域数据适配器 | ✅ |
-| `feishu_spider/` | 飞书消息拉取服务（独立模块） | ✅ |
+| ~~`src/crawlers/feishu_adapter.py`~~ | ~~飞书私域数据适配器~~ | ❌ V3.16 已删除 |
+| ~~`feishu_spider/`~~ | ~~飞书消息拉取服务（独立模块）~~ | ❌ V3.16 已删除 |
+| `src/crawlers/xueqiu_spider.py` | 雪球大V爬虫 | ✅ |
+| `src/crawlers/xueqiu_adapter.py` | 雪球大V数据适配器 | ✅ |
+| `src/ai/xueqiu_summarizer.py` | 雪球大V AI 摘要 | ✅ |
+| `src/ai/concept_tagger.py` | AI 个股概念聚类 | ✅ |
+| `src/ai/signal_pool_summarizer.py` | 信号池 AI 总结 | ✅ |
 | `config/settings.py` | 全局配置 | ✅ |
 | `config/.env` | 环境变量 | ✅ |
-| `app.py` | 对话代理 API（FastAPI + SSE）🆕 V3.7 | ✅ |
-| `frontend/index.html` | 前端单文件（V3.13 删除三维打分列与盘后分析 Tab、按成交额排序、新增 AI 概念列、AI 市场总结移至主线 Tab） | ✅ |
+| ~~`config/supabase_schema.sql`~~ | ~~Supabase 建表脚本~~ | ❌ V3.16 已删除 |
+| ~~`app.py`~~ | ~~对话代理 API（FastAPI + SSE）~~ | ❌ V3.16 已删除 |
+| `frontend/index.html` | 离线报告模板（🆕 V3.16：不再公网部署，由 `generate_report_html.py` 注入数据） | ✅ |
+| ~~`frontend/vercel.json`~~ | ~~Vercel rewrite 配置~~ | ❌ V3.16 已删除 |
+| `reports/` | 本地离线 HTML 报告输出目录 🆕 V3.16 | ✅ |
 | ~~`ai_scorer.py`~~ | ~~简化版AI打分~~ | ❌ 已移除 |
 | ~~`src/patterns.py`~~ | ~~青山五阶段~~ | ❌ 已移除 |
 | ~~`alpha_radar_backend/`~~ | ~~旧后端目录~~ | ❌ 已重构 |

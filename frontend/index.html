@@ -24,9 +24,6 @@
     <!-- ECharts CDN -->
     <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
 
-    <!-- Supabase JS SDK CDN -->
-    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-
     <style>
         body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif; }
         .glass-card { background: rgba(30, 41, 59, 0.85); backdrop-filter: blur(12px); border: 1px solid rgba(148, 163, 184, 0.12); }
@@ -76,26 +73,6 @@
         .modal-overlay { position: fixed; inset: 0; z-index: 100; background: #0f172a;
             overflow-y: auto; }
         .modal-overlay.hidden { display: none; }
-        /* Token 输入弹窗（居中卡片，移动端友好） */
-        .token-dialog-overlay { position: fixed; inset: 0; z-index: 200; background: rgba(15, 23, 42, 0.85);
-            backdrop-filter: blur(6px); display: flex; align-items: center; justify-content: center;
-            padding: 16px; }
-        .token-dialog-overlay.hidden { display: none; }
-        .token-dialog { width: 100%; max-width: 400px; background: #1e293b; border: 1px solid rgba(148, 163, 184, 0.2);
-            border-radius: 16px; padding: 24px; box-shadow: 0 20px 50px rgba(0,0,0,0.4); }
-        .token-dialog h3 { margin: 0 0 8px 0; font-size: 18px; font-weight: 600; color: #f1f5f9; }
-        .token-dialog p { margin: 0 0 16px 0; font-size: 13px; line-height: 1.6; color: #94a3b8; }
-        .token-dialog input { width: 100%; box-sizing: border-box; background: #0f172a; border: 1px solid rgba(148, 163, 184, 0.25);
-            border-radius: 10px; padding: 12px 14px; color: #f8fafc; font-size: 14px; outline: none;
-            margin-bottom: 16px; }
-        .token-dialog input:focus { border-color: #38bdf8; box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.15); }
-        .token-dialog .token-actions { display: flex; gap: 10px; }
-        .token-dialog .token-actions button { flex: 1; padding: 11px 0; border-radius: 10px; font-size: 14px;
-            font-weight: 500; cursor: pointer; transition: all 0.15s; border: none; }
-        .token-dialog .token-actions .btn-primary { background: #0ea5e9; color: #fff; }
-        .token-dialog .token-actions .btn-primary:hover { background: #0284c7; }
-        .token-dialog .token-actions .btn-secondary { background: rgba(148, 163, 184, 0.15); color: #cbd5e1; }
-        .token-dialog .token-actions .btn-secondary:hover { background: rgba(148, 163, 184, 0.25); }
         body.kline-open .bottom-nav { display: none; }
         body.kline-open .tab-panel { display: none !important; }
         .modal-panel { width: 100%; min-height: 100vh; }
@@ -145,40 +122,6 @@
         .tab-btn:hover { color: #e2e8f0; border-color: rgba(148,163,184,0.25); }
         .tab-btn.active { color: #38bdf8; border-color: rgba(56,189,248,0.35); background: rgba(56,189,248,0.08); }
         .tab-content.hidden { display: none; }
-        /* Chat 消息样式（模态框内嵌共用） */
-        .chat-msg { max-width: 88%; padding: 0.6rem 0.85rem; border-radius: 0.75rem;
-            font-size: 0.82rem; line-height: 1.55; word-break: break-word; }
-        .chat-msg.user { align-self: flex-end; background: rgba(14,165,233,0.15);
-            border: 1px solid rgba(14,165,233,0.25); color: #e0f2fe; }
-        .chat-msg.assistant { align-self: flex-start; background: #1e293b;
-            border: 1px solid rgba(148,163,184,0.1); color: #cbd5e1; }
-        .chat-msg.error { align-self: center; background: rgba(239,68,68,0.1);
-            border: 1px solid rgba(239,68,68,0.2); color: #fca5a5; font-size: 0.75rem; }
-        .chat-msg.system { align-self: center; color: #64748b; font-size: 0.7rem; }
-        .chat-streaming::after { content: '|'; animation: chatBlink 0.8s infinite; color: #38bdf8; }
-        @keyframes chatBlink { 0%,100% { opacity: 1; } 50% { opacity: 0; } }
-        .chat-thinking { color: #64748b; font-style: italic; font-size: 0.78rem; }
-        .chat-rendered { word-break: break-word; }
-        .chat-rendered br { display: block; content: ''; margin-top: 0.25rem; }
-        .chat-table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 0.5rem 0; border-radius: 0.4rem; }
-        .chat-table-wrap table { width: max-content; min-width: 100%; border-collapse: collapse; font-size: 0.7rem; }
-        .chat-table-wrap th, .chat-table-wrap td { padding: 0.3rem 0.5rem; border: 1px solid rgba(148,163,184,0.15); text-align: left; white-space: nowrap; }
-        .chat-table-wrap th { background: rgba(56,189,248,0.08); color: #38bdf8; font-weight: 500; }
-        .chat-table-wrap td { color: #94a3b8; }
-        .chat-table-wrap td:last-child, .chat-table-wrap th:last-child { white-space: normal; min-width: 100px; }
-        .chat-input-area { padding: 0.75rem 1rem; border-top: 1px solid #334155;
-            display: flex; gap: 0.5rem; align-items: flex-end; flex-shrink: 0; }
-        .chat-input-area textarea { flex: 1; background: #1e293b; border: 1px solid #334155;
-            border-radius: 0.5rem; padding: 0.5rem 0.75rem; color: #e2e8f0; font-size: 0.82rem;
-            resize: none; outline: none; min-height: 38px; max-height: 120px;
-            font-family: inherit; line-height: 1.4; }
-        .chat-input-area textarea:focus { border-color: #0ea5e9; }
-        .chat-input-area textarea::placeholder { color: #64748b; }
-        .chat-send-btn { padding: 0.45rem 0.9rem; background: linear-gradient(135deg, #0ea5e9, #6366f1);
-            border: none; border-radius: 0.5rem; color: white; font-size: 0.82rem; cursor: pointer;
-            white-space: nowrap; transition: opacity 0.15s; flex-shrink: 0; }
-        .chat-send-btn:disabled { opacity: 0.4; cursor: not-allowed; }
-        .chat-empty-state { text-align: center; color: #64748b; padding: 3rem 1rem; font-size: 0.85rem; }
         /* Cluster card collapse */
         .cluster-toggle { cursor: pointer; color: #475569; transition: color 0.15s; user-select: none; font-size: 1.3rem; line-height: 1; padding: 0 0.2rem; }
         .cluster-toggle:hover { color: #94a3b8; }
@@ -510,53 +453,14 @@
                 </div>
             </div>
 
-            <!-- 分析 Tab 切换 -->
-            <div class="flex gap-1 mb-3">
-                <button id="tabBtnEssay" class="tab-btn active" onclick="switchTab('essay')">📋 研报</button>
-                <button id="tabBtnChat" class="tab-btn" onclick="switchTab('chat')">💬 对话</button>
-            </div>
-
-            <!-- Tab: 小作文 -->
-            <div id="tab-essay" class="tab-content hidden">
+            <!-- 分析内容 -->
+            <div id="tab-essay" class="tab-content">
                 <div id="modalAgentD" class="glass-card rounded-lg p-3">
                     <h3 class="text-xs text-violet-400 font-semibold mb-1.5 uppercase tracking-wider">Agent D · 私域摘要</h3>
                     <p id="modalAgentDText" class="text-sm text-slate-400 leading-relaxed">暂无小作文</p>
                 </div>
                 <div id="modalEssaysList" class="mt-2 space-y-2"></div>
             </div>
-
-            <!-- Tab: AI 对话 -->
-            <div id="tab-chat" class="tab-content hidden">
-                <div class="glass-card rounded-lg p-0 flex flex-col" style="min-height: 380px; max-height: 520px;">
-                    <div class="flex items-center justify-between px-3 py-2 border-b border-slate-700/30 flex-shrink-0">
-                        <span class="text-xs text-sky-400 font-semibold">AI 深度对话</span>
-                        <button onclick="clearModalChat()" class="text-[10px] text-slate-500 hover:text-slate-300 transition">清空对话</button>
-                    </div>
-                    <div id="modalChatMessages" class="flex-1 overflow-y-auto p-3 flex flex-col gap-2" style="min-height: 260px;">
-                        <div class="chat-empty-state">
-                            <p class="mb-1">点击上方 🎯 计划 旁的 💬 或直接切换到此 Tab</p>
-                            <p class="text-xs text-slate-600">AI 将基于行情数据、研报与小作文多轮分析</p>
-                        </div>
-                    </div>
-                    <div class="chat-input-area border-t border-slate-700/30 flex-shrink-0">
-                        <textarea id="modalChatInput" rows="1" placeholder="输入你的问题..." onkeydown="handleModalChatKeydown(event)"></textarea>
-                        <button id="modalChatSendBtn" class="chat-send-btn" onclick="sendModalChatMessage()">发送</button>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
-
-<!-- AI 对话 Token 输入弹窗 -->
-<div id="chatTokenDialog" class="token-dialog-overlay hidden" onclick="if(event.target === this) closeChatTokenDialog(false)">
-    <div class="token-dialog" role="dialog" aria-modal="true" aria-labelledby="chatTokenTitle" onclick="event.stopPropagation()">
-        <h3 id="chatTokenTitle">请输入 AI 对话 Token</h3>
-        <p>首次使用 AI 对话需要输入 Token，后续将自动记住。Token 由后端 <code>CHAT_TOKEN</code> 环境变量提供。</p>
-        <input id="chatTokenInput" type="text" placeholder="粘贴或输入 Token" autocomplete="off" onkeydown="handleChatTokenKeydown(event)">
-        <div class="token-actions">
-            <button class="btn-secondary" onclick="closeChatTokenDialog(false)">取消</button>
-            <button class="btn-primary" onclick="closeChatTokenDialog(true)">确认</button>
         </div>
     </div>
 </div>
@@ -565,128 +469,35 @@
 <!-- JavaScript: 数据加载 + 渲染                               -->
 <!-- ═══════════════════════════════════════════════════════════ -->
 <script>
-// ── Supabase 配置 (填入真实值后自动启用) ───────────────────
-const SUPABASE_URL = 'https://btqpwhmlcharypwghdid.supabase.co';
-const SUPABASE_KEY = 'sb_publishable_Y6KSMtcSQW5_RzqPfP2Y5A_gioP5pwW';
-
 // ── 状态 ──────────────────────────────────────────────────
 let currentDate = '20260611';
 let allData = null;
-let useSupabase = false;
-
-// ── Supabase 客户端初始化 ──────────────────────────────────
-let sbClient = null;
 let isOfflineMode = false;
-function initSupabase() {
-    // V3.16: 离线模式检测 — 如果存在 window.__OFFLINE_DATA__，跳过 Supabase 初始化
+
+// ── 离线数据检测 ──────────────────────────────────────────
+function initOfflineMode() {
     if (typeof window.__OFFLINE_DATA__ !== 'undefined' && window.__OFFLINE_DATA__) {
         isOfflineMode = true;
         console.log('[AlphaRadar] 离线模式已激活，数据来自本地快照');
-        return false;
-    }
-    if (SUPABASE_URL.includes('your-project') || SUPABASE_KEY.includes('...')) {
-        console.log('[AlphaRadar] Supabase 未配置，请检查 .env 配置');
-        return false;
-    }
-    try {
-        sbClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
-        console.log('[AlphaRadar] Supabase 已连接');
         return true;
-    } catch (e) {
-        console.warn('[AlphaRadar] Supabase 初始化失败:', e.message);
-        return false;
     }
-}
-
-// ── 所有数据从 Supabase 实时获取，无本地 Mock ────────────
-
-// ── 可用日期（从 Supabase market_breadth 表获取完整管线日期）────────
-// market_breadth 是管线每日必出产物；即便当日无信号股，仍有大盘宽度/情绪/主线数据。
-// 因此可用日期以 market_breadth 为准，而不是 signals（signals 在无信号日会为空）。
-const PIPELINE_ANCHOR = '20260611';
-let availableDates = [];
-let availableDatesLoaded = false;
-
-async function loadAvailableDates() {
-    if (availableDatesLoaded) return availableDates;
-    if (!useSupabase || !sbClient) {
-        availableDatesLoaded = true;
-        return [];
-    }
-    try {
-        const { data } = await sbClient.from('market_breadth').select('date').order('date', { ascending: false });
-        const seen = new Set();
-        availableDates = [];
-        (data || []).forEach(r => {
-            const d = r.date.replace(/-/g, '');
-            // 只保留锚点之后的完整管线日期，排除历史残缺数据
-            if (!seen.has(d) && d >= PIPELINE_ANCHOR) { seen.add(d); availableDates.push(d); }
-        });
-        console.log('[AlphaRadar] 可用完整管线日期: ' + availableDates.length + ' 天');
-    } catch (e) {
-        console.warn('[AlphaRadar] 获取可用日期失败:', e.message);
-    }
-    availableDatesLoaded = true;
-    return availableDates;
-}
-
-function getNearestDate(target, dates) {
-    if (!dates || dates.length === 0) return null;
-    if (dates.includes(target)) return target;
-    for (const d of dates) {
-        if (d <= target) return d;
-    }
-    return dates[dates.length - 1];
+    isOfflineMode = false;
+    return false;
 }
 
 // ── 数据加载 ─────────────────────────────────────────────
 async function loadData(date) {
-    // V3.16: 离线模式 — 直接使用内嵌数据
-    if (isOfflineMode && window.__OFFLINE_DATA__) {
-        const data = await fetchSupabaseData(date);
-        if (data) {
-            data._nearestDate = date;
-            data._isExact = true;
-            return data;
-        }
-        showError('离线数据为空');
+    if (!isOfflineMode || !window.__OFFLINE_DATA__) {
+        showError('无离线数据/请先运行管线');
         return null;
     }
-
-    if (!useSupabase || !sbClient) {
-        showError('Supabase 未连接');
-        return null;
+    const data = await fetchReportData(date);
+    if (data) {
+        data._nearestDate = date;
+        data._isExact = true;
+        return data;
     }
-
-    await loadAvailableDates();
-
-    try {
-        const data = await fetchSupabaseData(date);
-        // 用 _hasMacro / _hasSignals 判断该日期是否有真实管线数据（而非默认值兜底）
-        if (data && (data._hasSignals || data._hasMacro)) {
-            data._nearestDate = date;
-            data._isExact = true;
-            return data;
-        }
-    } catch (e) {
-        console.warn('[AlphaRadar] Supabase 查询异常:', e.message);
-    }
-
-    const nearestDate = getNearestDate(date, availableDates);
-    if (nearestDate && nearestDate !== date) {
-        try {
-            const data = await fetchSupabaseData(nearestDate);
-            if (data && (data._hasSignals || data._hasMacro)) {
-                data._nearestDate = nearestDate;
-                data._isExact = false;
-                return data;
-            }
-        } catch (e) {
-            console.warn('[AlphaRadar] 最近日期查询也失败:', e.message);
-        }
-    }
-
-    showError('管线未运行 — 该日期无分析数据');
+    showError('无离线数据/请先运行管线');
     return null;
 }
 
@@ -709,90 +520,31 @@ async function loadXueqiuSummaries() {
     const loadingEl = document.getElementById('xueqiuLoading');
     const emptyEl = document.getElementById('xueqiuEmpty');
     const dateEl = document.getElementById('xueqiuDate');
+    if (!listEl) return;
 
-    // V3.16: 离线模式 — 直接读取内嵌的大V摘要数据（仅当天）
-    if (isOfflineMode && window.__OFFLINE_DATA__) {
-        const rows = window.__OFFLINE_DATA__.xueqiu_summaries || [];
+    if (!isOfflineMode || !window.__OFFLINE_DATA__) {
         loadingEl.classList.add('hidden');
-        if (rows.length === 0) {
-            emptyEl.textContent = '暂无大V摘要';
-            emptyEl.classList.remove('hidden');
-            return;
-        }
-        // 离线模式只有当天数据，构造单日期分组
-        _xueqiuDates = [{
-            date: window.__OFFLINE_DATA__.date,
-            users: rows,
-            selectedIdx: 0,
-        }];
-        renderXueqiuDateCards();
-        _xueqiuLoaded = true;
-        dateEl.textContent = formatXueqiuDateLabel(window.__OFFLINE_DATA__.date);
+        emptyEl.textContent = '无离线数据/请先运行管线';
+        emptyEl.classList.remove('hidden');
         return;
     }
 
-    if (!listEl || !useSupabase || !sbClient) return;
-
-    listEl.innerHTML = '';
-    loadingEl.classList.remove('hidden');
-    emptyEl.classList.add('hidden');
-    dateEl.textContent = '最近 10 次';
-
-    try {
-        const { data, error } = await sbClient
-            .from('xueqiu_summaries')
-            .select('*')
-            .order('date', { ascending: false })
-            .order('generated_at', { ascending: false })
-            .limit(200);
-
-        loadingEl.classList.add('hidden');
-
-        if (error) {
-            console.warn('[AlphaRadar] 大V摘要加载失败:', error.message);
-            emptyEl.textContent = '暂无大V摘要';
-            emptyEl.classList.remove('hidden');
-            return;
-        }
-
-        const rows = data || [];
-        if (rows.length === 0) {
-            emptyEl.textContent = '暂无大V摘要';
-            emptyEl.classList.remove('hidden');
-            return;
-        }
-
-        // ── 按 date 分组，同一天内按 generated_at 倒序，按 user_id/posts_hash 去重 ──
-        const dateMap = new Map();
-        for (const row of rows) {
-            const d = row.date || '';
-            if (!dateMap.has(d)) dateMap.set(d, { users: [], seen: new Set() });
-            const bucket = dateMap.get(d);
-            const key = row.posts_hash || `${row.user_id}`;
-            if (bucket.seen.has(key)) continue;
-            bucket.seen.add(key);
-            bucket.users.push(row);
-        }
-
-        // 取最近 10 个交易日期
-        const sortedDates = Array.from(dateMap.keys())
-            .sort((a, b) => String(b).localeCompare(String(a)))
-            .slice(0, 10);
-
-        _xueqiuDates = sortedDates.map(d => ({
-            date: d,
-            users: dateMap.get(d).users,
-            selectedIdx: 0,
-        }));
-
-        renderXueqiuDateCards();
-        _xueqiuLoaded = true;
-    } catch (e) {
-        loadingEl.classList.add('hidden');
-        emptyEl.textContent = '加载异常';
+    const rows = window.__OFFLINE_DATA__.xueqiu_summaries || [];
+    loadingEl.classList.add('hidden');
+    if (rows.length === 0) {
+        emptyEl.textContent = '暂无大V摘要';
         emptyEl.classList.remove('hidden');
-        console.warn('[AlphaRadar] 大V摘要加载异常:', e.message);
+        return;
     }
+    // 离线模式只有当天数据，构造单日期分组
+    _xueqiuDates = [{
+        date: window.__OFFLINE_DATA__.date,
+        users: rows,
+        selectedIdx: 0,
+    }];
+    renderXueqiuDateCards();
+    _xueqiuLoaded = true;
+    dateEl.textContent = formatXueqiuDateLabel(window.__OFFLINE_DATA__.date);
 }
 
 function renderXueqiuDateCards() {
@@ -937,137 +689,29 @@ function escapeHtml(text) {
         .replace(/'/g, '&#039;');
 }
 
-async function fetchSupabaseData(date) {
-    // V3.16: 离线模式 — 直接返回内嵌数据，不请求 Supabase
-    if (isOfflineMode && window.__OFFLINE_DATA__) {
-        const data = window.__OFFLINE_DATA__;
-        // 合并两类信号，保持与在线模式一致（renderSignalPool 内部会 filter）
-        const allSignals = [...(data.signals || []), ...(data.ma10_signals || [])];
-        return {
-            _hasMacro: !!data.traffic,
-            _hasSignals: allSignals.length > 0,
-            _nearestDate: data.date,
-            _isExact: true,
-            pipeline: { run_time: data.generated_at || data.date + ' 18:30:00', status: 'ok' },
-            indices: data.indices || [],
-            traffic: data.traffic || {},
-            breadth: data.breadth || [],
-            amountHistory: data.amountHistory || [],
-            style: data.style || {},
-            market_summary: data.market_summary || 'AI 总结暂未生成',
-            // 注意：theme_clusters 在 __OFFLINE_DATA__ 里是数据库原样的 JSON 字符串，
-            // 必须走 parseThemeClusters 转成数组，否则 renderWarRoom 判断 clusters.clusters
-            // 为 undefined 而直接 return，主线卡片区会显示“AI 聚类未生成”。
-            theme_clusters: parseThemeClusters(data.theme_clusters),
-            signal_pool_summary: data.signal_pool_summary || '信号池 AI 总结暂未生成',
-            signals: allSignals,
-            xueqiu_summaries: data.xueqiu_summaries || [],
-            kline_data: data.kline_data || {},
-            rs_data: data.rs_data || {},
-        };
-    }
-
-    const [macroRes, indexRes, breadthRes, aiRes, signalPoolRes, signalsRes, amountRes] = await Promise.all([
-        sbClient.from('market_macro_daily').select('*').eq('date', date).single(),
-        sbClient.from('index_summary').select('*').eq('date', date)
-            .in('ts_code', ['000001.SH','399006.SZ','399001.SZ','000688.SH','000985.CSI','931643.CSI','399303.SZ']),
-        sbClient.from('market_breadth').select('*').order('date', { ascending: true }).limit(60),
-        sbClient.from('ai_radar_reports').select('market_summary,theme_clusters').eq('date', date).single(),
-        sbClient.from('signal_pool_summaries').select('summary').eq('date', date).maybeSingle(),
-        sbClient.from('signals').select('*').eq('date', date).eq('is_hidden', false).order('amount', { ascending: false }),
-        sbClient.from('market_macro_daily').select('date,total_amount').order('date', { ascending: false }).limit(120),
-    ]);
-
-    const macro = macroRes.data;
-    const hasMacro = macro != null;  // 区分“无数据”与“有默认值”
-    const indices = indexRes.data || [];
-    const breadthRows = breadthRes.data || [];
-    const aiData = aiRes.data;
-    const signalPoolData = signalPoolRes.data;
-    const signalsRows = signalsRes.data || [];
-    const hasSignals = signalsRows.length > 0;
-
-    // 找风格相关指数 & 中证全指
-    const cy50 = indices.find(i => i.ts_code === '931643.CSI');
-    const csi2k = indices.find(i => i.ts_code === '399303.SZ');
-    const csiAll = indices.find(i => i.ts_code === '000985.CSI');
-
+async function fetchReportData(date) {
+    if (!isOfflineMode || !window.__OFFLINE_DATA__) return null;
+    const data = window.__OFFLINE_DATA__;
+    // 合并两类信号（renderSignalPool 内部会 filter）
+    const allSignals = [...(data.signals || []), ...(data.ma10_signals || [])];
     return {
-        _hasMacro: hasMacro,
-        _hasSignals: hasSignals,
-        pipeline: { run_time: date + ' 18:30:00', status: 'ok' },
-        indices: (indexRes.data || []).map(i => ({
-            ts_code: i.ts_code || '', name: i.name, close: i.close, pct_chg: i.pct_chg
-        })),
-        traffic: {
-            breadth_gate: macro?.breadth_gate || null,
-            count_250y: macro?.count_250y ?? null,
-            count_250y_ma10: macro?.count_250y_ma10 ?? null,
-            width_50: macro?.width_50 ?? null,
-            width_50_ma10: macro?.width_50_ma10 ?? null,
-            index_close: macro?.index_close || 0,
-            index_pct_chg: csiAll?.pct_chg ?? (macro?.index_pct_chg || 0),
-        },
-        breadth: breadthRows.map(r => ({
-            date: r.date,
-            count_250y: r.count_250y,
-            width_50: r.width_50,
-        })),
-        amountHistory: (amountRes.data || []).map(r => ({
-            date: r.date,
-            amount: r.total_amount || 0,
-        })).reverse(),
-        style: {
-            cy50_pct_chg: cy50?.pct_chg || 0,
-            csi2000_pct_chg: csi2k?.pct_chg || 0,
-            style_delta: macro?.style_delta || 0,
-            style_direction: macro?.style_direction || '—',
-            style_stable: macro?.style_stable === 1,
-        },
-        market_summary: aiData?.market_summary || 'AI 总结暂未生成',
-        theme_clusters: parseThemeClusters(aiData?.theme_clusters),
-        signal_pool_summary: signalPoolData?.summary || '信号池 AI 总结暂未生成',
-        signals: signalsRows.map(s => ({
-            ts_code: s.ts_code,
-            name: s.name,
-            industry: s.industry || '—',
-            ai_concepts: (() => {
-                if (s.scoring_json) {
-                    try {
-                        const sj = typeof s.scoring_json === 'string' ? JSON.parse(s.scoring_json) : s.scoring_json;
-                        const concepts = sj?.scoring_engine?.ai_concepts;
-                        if (Array.isArray(concepts) && concepts.length > 0) {
-                            return concepts.map(t => t.tag || t).filter(Boolean).slice(0, 4).join(' / ');
-                        }
-                        const text = sj?.scoring_engine?.ai_concepts_text;
-                        if (text) return text;
-                    } catch(e) {}
-                }
-                return '';
-            })(),
-            close: s.close,
-            pct_chg: s.pct_chg,
-            amount: s.amount,
-            strategy: s.strategy,
-            scoring_json: s.scoring_json,
-            private_sentiment: s.private_sentiment,
-            is_limit_up: s.is_limit_up === 1,
-            is_big_yang: s.is_big_yang === 1,
-            trade_plan: s.trade_plan,
-            matched_essays: s.matched_essays,
-            // 对话模块需要的原始字段
-            date: s.date,
-            trade_date: s.date,
-            ma5: s.ma5, ma10: s.ma10, ma20: s.ma20, ma60: s.ma60,
-            atr_20: s.atr_20,
-            base_high_resistance: s.base_high_resistance,
-            pivot_low: s.pivot_low,
-            base_max_depth_pct: s.base_max_depth_pct,
-            // MA10 黄金坑特征
-            flagpole_gain: s.flagpole_gain,
-            ma10_ratio: s.ma10_ratio,
-            vol_ratio_to_ma5: s.vol_ratio_to_ma5,
-        })),
+        _hasMacro: !!data.traffic,
+        _hasSignals: allSignals.length > 0,
+        _nearestDate: data.date,
+        _isExact: true,
+        pipeline: { run_time: data.generated_at || data.date + ' 18:30:00', status: 'ok' },
+        indices: data.indices || [],
+        traffic: data.traffic || {},
+        breadth: data.breadth || [],
+        amountHistory: data.amountHistory || [],
+        style: data.style || {},
+        market_summary: data.market_summary || 'AI 总结暂未生成',
+        theme_clusters: data.theme_clusters || null,
+        signal_pool_summary: data.signal_pool_summary || '信号池 AI 总结暂未生成',
+        signals: allSignals,
+        xueqiu_summaries: data.xueqiu_summaries || [],
+        kline_data: data.kline_data || {},
+        rs_data: data.rs_data || {},
     };
 }
 
@@ -1883,104 +1527,33 @@ function toggleSignalDetail(detailId, rowId) {
     }
 }
 
-// ── K 线数据已废弃 Mock，全部从 Supabase daily_indicators 获取 ──
-// V3.16: 离线模式从 window.__OFFLINE_DATA__ 读取
+// ── K 线 / RS 数据：从 window.__OFFLINE_DATA__ 读取 ──
 
-async function fetchKlineFromSupabase(tsCode) {
-    // V3.16: 离线模式 — 从内嵌数据读取 K 线
-    if (isOfflineMode && window.__OFFLINE_DATA__) {
-        const klineData = window.__OFFLINE_DATA__.kline_data?.[tsCode];
-        const rsData = window.__OFFLINE_DATA__.rs_data?.[tsCode];
-        if (!klineData || klineData.length === 0) {
-            console.warn('[AlphaRadar] 离线数据无 ' + tsCode + ' K线数据');
-            return null;
-        }
-
-        const dates = klineData.map(r => r.date);
-        const klines = klineData.map(r => [r.open, r.close, r.low, r.high]);
-        const volumes = klineData.map(r => r.vol);
-        const ma5 = klineData.map(r => r.ma5 || null);
-        const ma10 = klineData.map(r => r.ma10 || null);
-        const ma20 = klineData.map(r => r.ma20 || null);
-        const volMa5 = klineData.map(r => r.vol_ma5 || null);
-
-        const rsMap = {};
-        if (rsData) {
-            rsData.forEach(r => { rsMap[r.date] = r.rs; });
-        }
-        const rsValues = dates.map(d => rsMap[d] ?? null);
-
-        console.log('[AlphaRadar] 离线 K线: ' + tsCode + ' ' + klineData.length + ' 天');
-        return { dates, klines, volumes, rsValues, ma5, ma10, ma20, volMa5, fromSupabase: false };
-    }
-
-    if (!useSupabase || !sbClient) return null;
-
-    // 分别查询 daily_indicators（必须）和 rs_daily（可选），避免 rs_daily 失败拖累 K 线
-    let indRes;
-    try {
-        indRes = await sbClient.from('daily_indicators')
-            .select('*').eq('ts_code', tsCode)
-            .order('date', { ascending: false }).limit(250)
-    } catch (e) {
-        console.warn('[AlphaRadar] daily_indicators 查询异常:', e.message);
+async function fetchKlineData(tsCode) {
+    if (!isOfflineMode || !window.__OFFLINE_DATA__) return null;
+    const klineData = window.__OFFLINE_DATA__.kline_data?.[tsCode];
+    const rsData = window.__OFFLINE_DATA__.rs_data?.[tsCode];
+    if (!klineData || klineData.length === 0) {
+        console.warn('[AlphaRadar] 离线数据无 ' + tsCode + ' K线数据');
         return null;
     }
 
-    // 检测 Supabase 错误（冷启动/超时/RLS 等），data 可能为 null
-    if (indRes.error) {
-        console.warn('[AlphaRadar] daily_indicators 首查错误:', indRes.error.message || indRes.error, '→ 500ms 后重试');
-        await new Promise(r => setTimeout(r, 500));
-        try {
-            indRes = await sbClient.from('daily_indicators')
-                .select('*').eq('ts_code', tsCode)
-                .order('date', { ascending: false }).limit(250)
-        } catch (e2) {
-            console.warn('[AlphaRadar] daily_indicators 重试异常:', e2.message);
-            return null;
-        }
-        if (indRes.error) {
-            console.warn('[AlphaRadar] daily_indicators 重试仍失败:', indRes.error.message || indRes.error);
-            return null;
-        }
-    }
-
-    const indRows = indRes.data || [];
-    indRows.reverse();
-    if (indRows.length === 0) {
-        console.warn('[AlphaRadar] Supabase 无 ' + tsCode + ' K线数据');
-        return null;
-    }
-
-    // RS 可选：失败不影响 K 线展示
-    let rsRows = [];
-    try {
-        const rsRes = await sbClient.from('rs_daily')
-            .select('*').eq('ts_code', tsCode)
-            .order('date', { ascending: false }).limit(250)
-        if (!rsRes.error) {
-            rsRows = rsRes.data || [];
-        } else {
-            console.warn('[AlphaRadar] rs_daily 查询错误（K线仍可用）:', rsRes.error.message || rsRes.error);
-        }
-    } catch (e) {
-        console.warn('[AlphaRadar] rs_daily 查询异常（K线仍可用）:', e.message);
-    }
-
-    const dates = indRows.map(r => r.date);
-    const klines = indRows.map(r => [r.open, r.close, r.low, r.high]);
-    const volumes = indRows.map(r => r.vol);
-    const ma5 = indRows.map(r => r.ma5 || null);
-    const ma10 = indRows.map(r => r.ma10 || null);
-    const ma20 = indRows.map(r => r.ma20 || null);
-    const volMa5 = indRows.map(r => r.vol_ma5 || null);
+    const dates = klineData.map(r => r.date);
+    const klines = klineData.map(r => [r.open, r.close, r.low, r.high]);
+    const volumes = klineData.map(r => r.vol);
+    const ma5 = klineData.map(r => r.ma5 || null);
+    const ma10 = klineData.map(r => r.ma10 || null);
+    const ma20 = klineData.map(r => r.ma20 || null);
+    const volMa5 = klineData.map(r => r.vol_ma5 || null);
 
     const rsMap = {};
-    rsRows.forEach(r => { rsMap[r.date] = r.rs; });
+    if (rsData) {
+        rsData.forEach(r => { rsMap[r.date] = r.rs; });
+    }
     const rsValues = dates.map(d => rsMap[d] ?? null);
 
-    console.log('[AlphaRadar] Supabase K线: ' + tsCode + ' ' + indRows.length + ' 天 (RS: ' + rsRows.length + ' 天)');
-    return { dates, klines, volumes, rsValues, ma5, ma10, ma20, volMa5, fromSupabase: true };
+    console.log('[AlphaRadar] 离线 K线: ' + tsCode + ' ' + klineData.length + ' 天');
+    return { dates, klines, volumes, rsValues, ma5, ma10, ma20, volMa5 };
 }
 
 // ── Modal 打开 / 关闭 ───────────────────────────────────
@@ -2001,11 +1574,6 @@ async function openKlineModal(tsCode, signalData = null, signalDate = null) {
     if (!signal && normSignalDateParam) {
         signal = (allData?.signals || []).find(s => s.ts_code === tsCode && s.date === normSignalDateParam) || null;
     }
-    // allData 只加载当前日期，历史信号必须走 Supabase 精确查询
-    if (!signal && normSignalDateParam) {
-        const res = await sbClient.from('signals').select('*').eq('ts_code', tsCode).eq('date', normSignalDateParam).maybeSingle();
-        if (!res.error && res.data) signal = res.data;
-    }
     // 兜底：按 code 匹配首个信号（信号池场景 / 无 signalDate 的 hash 进入）
     if (!signal) {
         signal = (allData?.signals || []).find(s => s.ts_code === tsCode) || null;
@@ -2014,7 +1582,7 @@ async function openKlineModal(tsCode, signalData = null, signalDate = null) {
 
     // 标记正在打开（后续异步操作会检查此标记，防止被覆盖）
     _openingKlineTs = tsCode;
-    // 信号触发日统一归一化为 YYYYMMDD（Supabase 可能返回 YYYY-MM-DD 或 YYYYMMDD）
+    // 信号触发日统一归一化为 YYYYMMDD（数据源可能返回 YYYY-MM-DD 或 YYYYMMDD）
     const rawSignalDate = signalDate || signal.date || document.getElementById('datePicker').value;
     const effectiveSignalDate = rawSignalDate ? rawSignalDate.replace(/-/g, '') : '';
     const currentDate = document.getElementById('datePicker').value.replace(/-/g, '');
@@ -2080,21 +1648,21 @@ async function openKlineModal(tsCode, signalData = null, signalDate = null) {
     // ── 异步加载 K 线数据 + 追踪买点 ──
     let kd = null;
     try {
-        kd = await fetchKlineFromSupabase(tsCode);
+        kd = await fetchKlineData(tsCode);
     } catch (e) {
-        console.warn('[AlphaRadar] fetchKlineFromSupabase 异常:', e.message);
+        console.warn('[AlphaRadar] fetchKlineData 异常:', e.message);
     }
 
     // 检查是否已被新调用覆盖（用户可能已切换到其他股票）
     if (_openingKlineTs !== tsCode) return;
 
     if (kd && kd.dates && kd.dates.length < 20) {
-        console.warn('[AlphaRadar] Supabase K线仅 ' + kd.dates.length + ' 天，数据不足');
+        console.warn('[AlphaRadar] 离线 K线仅 ' + kd.dates.length + ' 天，数据不足');
         kd = null;
     }
 
     if (!kd) {
-        container.innerHTML = '<div class="flex items-center justify-center h-64 text-slate-500 text-sm">K线数据不可用<br>请确认 daily_indicators 表已同步</div>';
+        container.innerHTML = '<div class="flex items-center justify-center h-64 text-slate-500 text-sm">无离线数据<br>请先运行管线</div>';
         document.getElementById('tvLegendRow1').textContent = '无数据';
         document.getElementById('tvLegendRow2').textContent = '';
         // 失败时清除锁，允许重试
@@ -2166,17 +1734,12 @@ function closeKlineModal() {
 })();
 
 function switchTab(name) {
-    // V3.13: 'ai' 分析 Tab 已隐藏，传入时自动切换到研报
-    if (name === 'ai') name = 'essay';
-    ['ai','essay','chat'].forEach(t => {
-        const tabEl = document.getElementById('tab-'+t);
-        if (tabEl) tabEl.classList.toggle('hidden', t !== name);
-        const btnId = t === 'ai' ? 'tabBtnAi' : t === 'essay' ? 'tabBtnEssay' : 'tabBtnChat';
-        const btn = document.getElementById(btnId);
-        if (btn) btn.classList.toggle('active', t === name);
-    });
-    // 切换到对话 tab 时自动初始化/恢复对话状态
-    if (name === 'chat') { initModalChat(); }
+    // V3.16: 仅保留研报内容；兼容历史入参自动收敛
+    if (name === 'ai' || name === 'chat') name = 'essay';
+    const tabEl = document.getElementById('tab-' + name);
+    if (tabEl) tabEl.classList.remove('hidden');
+    const btn = document.getElementById('tabBtnEssay');
+    if (btn) btn.classList.add('active');
 }
 
 // ESC 关闭
@@ -2523,75 +2086,32 @@ document.getElementById('datePicker').addEventListener('change', async function(
 
 // ── 初始化 ──────────────────────────────────────────────
 async function init() {
-    useSupabase = initSupabase();
+    initOfflineMode();
     setupFilterEvents();
 
-    // V3.16: 离线模式 — 直接使用内嵌数据的日期，跳过 Supabase 日期查询
-    if (isOfflineMode && window.__OFFLINE_DATA__) {
-        const offlineDate = window.__OFFLINE_DATA__.date;
-        if (!offlineDate) {
-            showError('离线数据缺少日期字段');
-            return;
-        }
-        currentDate = offlineDate;
-        const isoDate = offlineDate.slice(0,4) + '-' + offlineDate.slice(4,6) + '-' + offlineDate.slice(6,8);
-        const picker = document.getElementById('datePicker');
-        picker.value = isoDate;
-        picker.disabled = true;  // 离线模式下禁用日期切换
-        document.getElementById('dateLabel').textContent = formatDateLabel(isoDate);
-        document.getElementById('statusText').textContent = '离线快照';
-        document.getElementById('statusDot').className = 'w-1.5 h-1.5 rounded-full bg-sky-500';
-
-        const data = await loadData(currentDate);
-        if (data) {
-            renderAll(data);
-            if (_currentMainTab === '大V') loadXueqiuSummaries();
-            const hashMatch = window.location.hash.match(/^#kline=([^&]+)(?:&date=([^&]+))?$/);
-            if (hashMatch) {
-                const hashTsCode = decodeURIComponent(hashMatch[1]);
-                const hashDate = hashMatch[2] ? decodeURIComponent(hashMatch[2]) : null;
-                setTimeout(() => openKlineModal(hashTsCode, null, hashDate), 200);
-            }
-        }
+    if (!isOfflineMode || !window.__OFFLINE_DATA__) {
+        showError('无离线数据/请先运行管线');
         return;
     }
 
-    // 从 Supabase 获取最新完整管线日期（以 market_breadth 为准，避免无信号日回退）
-    let latest = null;
-    if (useSupabase && sbClient) {
-        try {
-            const { data: breadthDates } = await sbClient.from('market_breadth').select('date').order('date', { ascending: false }).limit(1);
-            if (breadthDates && breadthDates.length > 0) {
-                latest = breadthDates[0].date.replace(/-/g, '');
-                console.log('[AlphaRadar] Supabase 最新日期:', latest);
-            }
-        } catch(e) {
-            console.warn('[AlphaRadar] 获取 Supabase 最新日期失败:', e.message);
-        }
-    }
-    // 兜底：若 market_breadth 最新日期在锚点之前（残缺数据），从完整管线日期列表取值
-    if (!latest || latest < PIPELINE_ANCHOR) {
-        const dates = await loadAvailableDates();
-        latest = dates[0] || null;
-    }
-    if (!latest) {
-        showError('无可用数据 — 请检查 Supabase 连接和管线');
+    const offlineDate = window.__OFFLINE_DATA__.date;
+    if (!offlineDate) {
+        showError('无离线数据/请先运行管线');
         return;
     }
-
-    currentDate = latest;
-    const isoDate = latest.slice(0,4) + '-' + latest.slice(4,6) + '-' + latest.slice(6,8);
+    currentDate = offlineDate;
+    const isoDate = offlineDate.slice(0,4) + '-' + offlineDate.slice(4,6) + '-' + offlineDate.slice(6,8);
     const picker = document.getElementById('datePicker');
     picker.value = isoDate;
-    picker.max = new Date().toISOString().split('T')[0];  // 阻断未来日期
-    picker.min = PIPELINE_ANCHOR.slice(0,4) + '-' + PIPELINE_ANCHOR.slice(4,6) + '-' + PIPELINE_ANCHOR.slice(6,8);
+    picker.disabled = true;  // 离线模式下禁用日期切换
     document.getElementById('dateLabel').textContent = formatDateLabel(isoDate);
+    document.getElementById('statusText').textContent = '离线快照';
+    document.getElementById('statusDot').className = 'w-1.5 h-1.5 rounded-full bg-sky-500';
 
     const data = await loadData(currentDate);
     if (data) {
         renderAll(data);
         if (_currentMainTab === '大V') loadXueqiuSummaries();
-        // 页面加载时检查 hash：支持直接访问 #kline=XXXXXX[&date=YYYYMMDD]
         const hashMatch = window.location.hash.match(/^#kline=([^&]+)(?:&date=([^&]+))?$/);
         if (hashMatch) {
             const hashTsCode = decodeURIComponent(hashMatch[1]);
@@ -2637,394 +2157,6 @@ window.addEventListener('resize', () => {
         }
     }, 150);
 });
-
-// ═══════════════════════════════════════════════════════════
-//  对话模块 — AI 深度对话
-// ═══════════════════════════════════════════════════════════
-
-// 本地开发直连 localhost:8000，线上用 Vercel Rewrite 同源代理（免 CORS + 免子域名 DNS）
-const _isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-const CHAT_API = _isLocal
-    ? 'http://localhost:8000/api/chat'
-    : '/api/chat';
-// 对话 Token 不再硬编码在源码中；首次使用时由用户输入并缓存在 localStorage。
-// 线上部署时，请在后端环境变量 CHAT_TOKEN 中设置一个复杂随机字符串。
-function getChatToken() {
-    let token = '';
-    try { token = localStorage.getItem('alpharadar_chat_token') || ''; } catch(e) {}
-    return token;
-}
-
-function setChatToken(token) {
-    try {
-        if (token) localStorage.setItem('alpharadar_chat_token', token.trim());
-        else localStorage.removeItem('alpharadar_chat_token');
-    } catch(e) {}
-}
-
-// Token 弹窗 Promise 控制器
-let _chatTokenResolver = null;
-
-function openChatTokenDialog() {
-    const dialog = document.getElementById('chatTokenDialog');
-    const input = document.getElementById('chatTokenInput');
-    if (!dialog || !input) return Promise.resolve('');
-
-    dialog.classList.remove('hidden');
-    input.value = '';
-    // 移动端键盘弹出后聚焦，延迟确保渲染完成
-    setTimeout(() => { input.focus(); }, 100);
-
-    return new Promise((resolve) => {
-        _chatTokenResolver = resolve;
-    });
-}
-
-function closeChatTokenDialog(confirm) {
-    const dialog = document.getElementById('chatTokenDialog');
-    const input = document.getElementById('chatTokenInput');
-    if (dialog) dialog.classList.add('hidden');
-
-    if (_chatTokenResolver) {
-        const token = confirm && input ? input.value.trim() : '';
-        if (token) setChatToken(token);
-        _chatTokenResolver(token);
-        _chatTokenResolver = null;
-    }
-}
-
-function handleChatTokenKeydown(e) {
-    if (e.key === 'Enter') {
-        e.preventDefault();
-        closeChatTokenDialog(true);
-    } else if (e.key === 'Escape') {
-        closeChatTokenDialog(false);
-    }
-}
-
-async function promptChatToken() {
-    return await openChatTokenDialog();
-}
-
-let _chatFallbackMode = false; // 降级模式：不发自定义 Header，避免 CORS preflight
-
-let chatState = {
-    ts_code: null,
-    trade_date: null,
-    signalData: null,
-    messages: [],
-    isStreaming: false,
-};
-
-// ── 模态框内置对话 ─────────────────────────────────────
-
-function initModalChat() {
-    if (!allData || !allData.signals) return;
-    // 从 hash 读取股票代码（格式: #kline=TSCODE[&date=...][&source=...]）
-    const raw = window.location.hash.slice(1);
-    if (!raw || !raw.startsWith('kline=')) return;
-    const tsCode = raw.slice(6).split('&')[0];
-    if (!tsCode) return;
-    const signal = allData.signals.find(s => s.ts_code === tsCode);
-    if (!signal) return;
-
-    const tradeDate = signal.trade_date || currentDate;
-    const sameStock = chatState.ts_code === tsCode && chatState.trade_date === tradeDate;
-
-    if (sameStock) { scrollChatToBottom(); return; }
-
-    chatState.ts_code = tsCode;
-    chatState.trade_date = tradeDate;
-    chatState.signalData = {
-        ts_code: signal.ts_code, name: signal.name, trade_date: tradeDate,
-        industry: signal.industry || '', strategy: signal.strategy || '',
-        close: signal.close, pct_chg: signal.pct_chg,
-        is_limit_up: signal.is_limit_up ? 1 : 0, is_big_yang: signal.is_big_yang ? 1 : 0,
-        ma5: signal.ma5 || 0, ma10: signal.ma10 || 0, ma20: signal.ma20 || 0, ma60: signal.ma60 || 0,
-        atr_20: signal.atr_20 || 0,
-        base_high_resistance: signal.base_high_resistance || 0,
-        pivot_low: signal.pivot_low || 0,
-        base_max_depth_pct: signal.base_max_depth_pct || 0,
-        scoring_json: signal.scoring_json || '{}',
-        private_sentiment: signal.private_sentiment || '',
-        matched_essays: signal.matched_essays || '[]',
-        // V3.15: 大盘宽度闸门上下文（AI对话需要）
-        market_gate: allData?.traffic?.breadth_gate || '',
-        market_c250: allData?.traffic?.count_250y ?? '',
-        market_c250_ma10: allData?.traffic?.count_250y_ma10 ?? '',
-        market_w50: allData?.traffic?.width_50 ?? '',
-        market_w50_ma10: allData?.traffic?.width_50_ma10 ?? '',
-        market_style: allData?.style?.style_direction || '',
-        theme_name: allData?.theme?.clusters?.[0]?.cluster_name || '',
-    };
-    chatState.isStreaming = false;
-
-    const stockKey = 'ar_chat_' + tsCode + '_' + tradeDate;
-    const saved = loadChatHistory(stockKey);
-    if (saved && saved.length > 0) { chatState.messages = saved; renderAllChatMessages(); }
-    else { chatState.messages = []; showChatEmpty(); }
-    scrollChatToBottom();
-    const inp = document.getElementById('modalChatInput');
-    if (inp) setTimeout(() => inp.focus(), 150);
-}
-
-function clearModalChat() {
-    chatState.messages = [];
-    showChatEmpty();
-    const key = 'ar_chat_' + chatState.ts_code + '_' + chatState.trade_date;
-    try { localStorage.removeItem(key); } catch(e) {}
-}
-
-function showChatEmpty() {
-    document.getElementById('modalChatMessages').innerHTML =
-        '<div class="chat-empty-state"><p class="mb-1">AI 已就绪，输入问题开始分析</p><p class="text-xs text-slate-600">基于 AI概念、私域研报、市场雷达等管线数据多轮分析</p></div>';
-}
-
-async function sendModalChatMessage() {
-    if (chatState.isStreaming) return;
-    const input = document.getElementById('modalChatInput');
-    const text = input.value.trim();
-    if (!text) return;
-    if (!chatState.signalData) { renderChatMsg('error', '请先从信号池打开一只股票'); return; }
-
-    const userMsg = { role: 'user', content: text, timestamp: Date.now() };
-    chatState.messages.push(userMsg);
-    renderChatMsg('user', text);
-    input.value = ''; input.style.height = 'auto';
-    scrollChatToBottom();
-
-    const aiMsg = { role: 'assistant', content: '', timestamp: Date.now(), streaming: true };
-    chatState.messages.push(aiMsg);
-    const aiEl = renderChatMsg('assistant', '');
-    aiEl.classList.add('chat-streaming', 'chat-thinking');
-    aiEl.textContent = '正在思考…';
-
-    chatState.isStreaming = true;
-    document.getElementById('modalChatSendBtn').disabled = true;
-
-    // 确保已输入对话 Token（仅首次需要）
-    if (!getChatToken()) {
-        const token = await promptChatToken();
-        if (!token) {
-            chatState.isStreaming = false;
-            document.getElementById('modalChatSendBtn').disabled = false;
-            renderChatMsg('error', '未输入对话 Token，无法使用 AI 对话');
-            return;
-        }
-    }
-
-    // 构造请求体（包含 token 用于降级模式）
-    const reqBody = {
-        signal_data: chatState.signalData,
-        messages: chatState.messages.filter(m => m.role !== 'error' && !m.streaming)
-            .map(m => ({ role: m.role, content: m.content })),
-        chat_token: getChatToken(),
-    };
-
-    // 发送请求函数（支持正常模式和降级模式）
-    async function _doChat(mode) {
-        const headers = {};
-        if (mode === 'normal') {
-            headers['Content-Type'] = 'application/json';
-            const chatToken = getChatToken() || await promptChatToken();
-            if (!chatToken) throw new Error('未输入对话 Token');
-            headers['X-Chat-Token'] = chatToken;
-        } else if (mode === 'no-header') {
-            // 降级 1：不发自定义 Header，但仍发 application/json
-            headers['Content-Type'] = 'application/json';
-        } else {
-            // 降级 2：用 text/plain 完全绕过 CORS preflight
-            headers['Content-Type'] = 'text/plain;charset=utf-8';
-        }
-        const resp = await fetch(CHAT_API, {
-            method: 'POST', headers,
-            body: JSON.stringify(reqBody),
-        });
-        return resp;
-    }
-
-    try {
-        let resp;
-        if (_chatFallbackMode) {
-            // 已知降级模式有效，直接走降级
-            resp = await _doChat(_chatFallbackMode);
-        } else {
-            // 先尝试正常模式
-            try {
-                resp = await _doChat('normal');
-            } catch (e1) {
-                // 正常模式失败，依次尝试降级
-                console.warn('[Chat] 标准模式失败，尝试降级...', e1.message);
-                try {
-                    _chatFallbackMode = 'no-header';
-                    resp = await _doChat('no-header');
-                } catch (e2) {
-                    try {
-                        _chatFallbackMode = 'text-plain';
-                        resp = await _doChat('text-plain');
-                    } catch (e3) {
-                        _chatFallbackMode = false;
-                        throw new Error('无法连接到 AI 服务。请检查网络连接，或尝试切换 WiFi/4G。');
-                    }
-                }
-            }
-        }
-        if (!resp.ok) throw new Error('API ' + resp.status);
-
-        const reader = resp.body.getReader();
-        const decoder = new TextDecoder();
-        let buf = '', full = '';
-
-        while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            buf += decoder.decode(value, { stream: true });
-            const lines = buf.split('\n');
-            buf = lines.pop() || '';
-            for (const line of lines) {
-                if (!line.startsWith('data: ')) continue;
-                try {
-                    const d = JSON.parse(line.slice(6));
-                    if (d.token) {
-                        if (!full) { aiEl.classList.remove('chat-thinking'); aiEl.textContent = ''; }
-                        full += d.token; aiMsg.content = full; aiEl.textContent = full; scrollChatToBottom();
-                    }
-                    else if (d.done) {}
-                    else if (d.error) {
-                        full = full || d.error;
-                        aiEl.className = 'chat-msg error';
-                        aiEl.textContent = full;
-                        aiMsg.role = 'error';
-                    }
-                } catch(e) {}
-            }
-        }
-        if (!full && aiMsg.role !== 'error') {
-            aiMsg.content = 'AI 未返回有效回复';
-            aiEl.className = 'chat-msg error';
-            aiEl.textContent = aiMsg.content;
-            aiMsg.role = 'error';
-        }
-        aiMsg.streaming = false;
-        aiEl.classList.remove('chat-streaming');
-        if (full && aiMsg.role !== 'error') renderChatMarkdown(aiEl, full);
-    } catch (err) {
-        let errMsg = err.message || '';
-        if (errMsg.includes('Failed to fetch') || errMsg.includes('NetworkError') || errMsg.includes('无法连接')) {
-            errMsg = '网络连接失败。可能原因：\n1) 网络信号不佳\n2) 运营商 DNS 未解析 chat.fanyucai.top\n请尝试切换 WiFi/4G 后重试。';
-        } else if (errMsg.includes('401')) {
-            errMsg = '认证失败，请刷新页面重试。';
-        } else if (errMsg.includes('429')) {
-            errMsg = '请求过于频繁，请稍后再试。';
-        } else {
-            errMsg = '连接失败: ' + errMsg;
-        }
-        aiMsg.content = errMsg;
-        aiEl.className = 'chat-msg error';
-        aiEl.textContent = aiMsg.content;
-        aiMsg.role = 'error';
-        aiMsg.streaming = false;
-        aiEl.classList.remove('chat-streaming');
-    }
-
-    chatState.isStreaming = false;
-    document.getElementById('modalChatSendBtn').disabled = false;
-    const key = 'ar_chat_' + chatState.ts_code + '_' + chatState.trade_date;
-    saveChatHistory(key, chatState.messages.filter(m => !m.streaming && m.role !== 'error'));
-}
-
-function renderChatMarkdown(el, raw) {
-    // 粗体 **text** → <strong>text</strong>
-    let html = raw.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-
-    // Markdown 表格 → HTML 表格（含水平滚动容器）
-    const lines = html.split('\n');
-    const out = [];
-    let i = 0;
-    while (i < lines.length) {
-        const line = lines[i];
-        // 检测表格起始：当前行含 | 且下一行是分隔行 |---|
-        if (line.includes('|') && i + 1 < lines.length && /^\|?[\s:|-]+\|[\s|:-]+\|?$/.test(lines[i + 1])) {
-            const rows = [];
-            while (i < lines.length && lines[i].includes('|')) {
-                rows.push(lines[i]);
-                i++;
-            }
-            // 行0=表头, 行1=分隔行(跳过), 行2+=数据行
-            let tableHtml = '<div class="chat-table-wrap"><table>';
-            rows.forEach((row, idx) => {
-                if (idx === 1) return;
-                const cells = row.split('|').filter(c => c.trim() !== '');
-                const tag = idx === 0 ? 'th' : 'td';
-                tableHtml += '<tr>';
-                cells.forEach(cell => { tableHtml += '<' + tag + '>' + cell.trim() + '</' + tag + '>'; });
-                tableHtml += '</tr>';
-            });
-            tableHtml += '</table></div>';
-            out.push(tableHtml);
-        } else {
-            out.push(lines[i]);
-            i++;
-        }
-    }
-    html = out.join('\n');
-
-    // 换行 → <br>
-    html = html.replace(/\n/g, '<br>');
-
-    el.innerHTML = html;
-    el.classList.add('chat-rendered');
-}
-
-function renderChatMsg(role, content) {
-    const c = document.getElementById('modalChatMessages');
-    const empty = c.querySelector('.chat-empty-state');
-    if (empty) empty.remove();
-    const div = document.createElement('div');
-    div.className = 'chat-msg ' + role;
-    div.textContent = content;
-    c.appendChild(div);
-    return div;
-}
-
-function renderAllChatMessages() {
-    document.getElementById('modalChatMessages').innerHTML = '';
-    if (!chatState.messages || chatState.messages.length === 0) { showChatEmpty(); return; }
-    chatState.messages.forEach(m => {
-        const el = renderChatMsg(m.role, m.content);
-        if (m.role === 'assistant' && m.content && !m.streaming) renderChatMarkdown(el, m.content);
-    });
-}
-
-function scrollChatToBottom() {
-    const c = document.getElementById('modalChatMessages');
-    setTimeout(() => { if (c) c.scrollTop = c.scrollHeight; }, 50);
-}
-
-function handleModalChatKeydown(e) {
-    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendModalChatMessage(); }
-}
-
-function saveChatHistory(key, msgs) {
-    try {
-        const clean = msgs.filter(m => m.role === 'user' || m.role === 'assistant')
-            .map(m => ({ role: m.role, content: m.content, timestamp: m.timestamp }));
-        if (clean.length > 0) localStorage.setItem(key, JSON.stringify(clean));
-    } catch(e) {}
-}
-
-function loadChatHistory(key) {
-    try { const raw = localStorage.getItem(key); return raw ? JSON.parse(raw) : null; }
-    catch(e) { return null; }
-}
-
-(function() {
-    const ta = document.getElementById('modalChatInput');
-    if (ta) ta.addEventListener('input', function() {
-        this.style.height = 'auto';
-        this.style.height = Math.min(this.scrollHeight, 120) + 'px';
-    });
-})();
 
 </script>
 
