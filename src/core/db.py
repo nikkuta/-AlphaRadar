@@ -302,6 +302,8 @@ CREATE INDEX IF NOT EXISTS idx_index_date ON index_summary(date);
 CREATE INDEX IF NOT EXISTS idx_top100_date ON top_100_history(date);
 CREATE INDEX IF NOT EXISTS idx_top100_code ON top_100_history(ts_code);
 CREATE INDEX IF NOT EXISTS idx_macro_date ON market_macro_daily(date);
+CREATE INDEX IF NOT EXISTS idx_daily_indicators_code_date ON daily_indicators(ts_code, date);
+CREATE INDEX IF NOT EXISTS idx_rs_daily_code_date ON rs_daily(ts_code, date);
 """
 
 

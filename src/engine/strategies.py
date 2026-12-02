@@ -138,6 +138,13 @@ class MomentumCoarseFilter:
         )
         vol_ratio_min = 1.0 if is_locked_limit_up else 1.2
 
+        if pd.isna(ma5_vol.iloc[-2]) or ma5_vol.iloc[-2] <= 0:
+            result["details"] = {
+                "step_failed": "Volume",
+                "reason": "prev ma5_vol unavailable or zero",
+            }
+            return result
+
         vol_ratio = vol.iloc[-1] / ma5_vol.iloc[-2]
         if not (vol_ratio_min <= vol_ratio <= 3.0):
             result["details"] = {

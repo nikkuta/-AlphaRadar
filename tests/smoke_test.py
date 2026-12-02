@@ -203,6 +203,61 @@ class TestFeatureExtractorInvariants(unittest.TestCase):
                                msg="下跌日成交量为 0 时 wyckoff_ratio 应为 99.9")
 
 
+class TestMA10GoldenPit(unittest.TestCase):
+    """覆盖 V3.14+ MA10 黄金坑旗杆方向与缩量规则"""
+
+    def test_downward_crash_rejected_as_flagpole(self):
+        """近 15 日持续暴跌（先高后低）不得通过旗杆涨幅校验"""
+        from engine.strategy_ma10_pit import MA10GoldenPitFilter
+        n = 25
+        # 先高 20.0，再一路跌到 14.0（跌幅 30%，max/min - 1 > 40% 但方向向下）
+        closes = np.linspace(20.0, 14.0, n)
+        df = pd.DataFrame({
+            "ts_code": ["000001.SZ"] * n,
+            "trade_date": pd.date_range("2024-01-01", periods=n, freq="D").strftime("%Y%m%d"),
+            "open": closes,
+            "high": closes + 0.2,
+            "low": closes - 0.2,
+            "close": closes,
+            "vol": [10000.0] * (n - 1) + [5000.0],
+            "amount": [1000000.0] * n,
+            "pct_chg": [-1.0] * n,
+        })
+        res = MA10GoldenPitFilter.scan(df)
+        self.assertFalse(res["is_golden_pit"])
+        self.assertEqual(res["details"]["step_failed"], "Flagpole")
+
+
+class TestExDividendDetection(unittest.TestCase):
+    """覆盖批量增量中的除权自愈检测逻辑"""
+
+    def test_adj_factor_change_triggers_ex_div(self):
+        from core.ex_div_logic import is_ex_dividend_event
+        self.assertTrue(
+            is_ex_dividend_event(
+                "000001.SZ", 10.0, {"pre_close": 10.0},
+                {"000001.SZ": 105.0}, {"000001.SZ": 100.0},
+            )
+        )
+
+    def test_pre_close_cliff_triggers_ex_div(self):
+        from core.ex_div_logic import is_ex_dividend_event
+        self.assertTrue(
+            is_ex_dividend_event(
+                "000001.SZ", 10.0, {"pre_close": 9.5}, {}, {},
+            )
+        )
+
+    def test_normal_day_not_ex_div(self):
+        from core.ex_div_logic import is_ex_dividend_event
+        self.assertFalse(
+            is_ex_dividend_event(
+                "000001.SZ", 10.0, {"pre_close": 10.0},
+                {"000001.SZ": 100.0}, {"000001.SZ": 100.0},
+            )
+        )
+
+
 # ═══════════════════════════════════════════════════════════════════════
 #  快速模式筛选
 # ═══════════════════════════════════════════════════════════════════════
@@ -231,8 +286,9 @@ def main():
         suite.addTests(loader.loadTestsFromTestCase(cls) for cls in [
             TestRSFormula, TestVolRatio, TestBreadthGate,
             TestOHLCStaleDetection, TestFeatureExtractorInvariants,
+            TestMA10GoldenPit, TestExDividendDetection,
         ])
-        print("[SMOKE] 完整模式：运行全部 5 项测试\n")
+        print("[SMOKE] 完整模式：运行全部 7 项测试\n")
 
     runner = unittest.TextTestRunner(verbosity=2)
     result = runner.run(suite)

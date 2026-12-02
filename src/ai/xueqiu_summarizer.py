@@ -33,7 +33,7 @@ from crawlers.xueqiu_adapter import (
 # ── 常量 ──────────────────────────────────────────────────────────────────────
 MAX_INPUT_CHARS = 3000       # 单个大V当日动态输入上限（截断保护）
 API_TIMEOUT = 60             # 摘要 API 超时秒数
-MAX_RETRIES = 1              # 失败重试次数
+MAX_RETRIES = 2              # 失败重试次数（含首次共 2 次尝试）
 
 XUEQIU_SYSTEM_PROMPT = """你是一位资深A股市场分析师。你的任务是从雪球大V的当日动态中提取有价值的投资信息。
 
@@ -146,11 +146,11 @@ def summarize_user_posts(user_name: str, user_id: str, posts: list) -> dict | No
         "date": posts[0].get("datetime", "")[:10] or date.today().isoformat(),
         "user_id": user_id,
         "user_name": user_name,
-        "summary": result.get("summary", "").strip(),
-        "key_points": result.get("key_points", []),
-        "mentions_stocks": mentions.get("stocks", []),
-        "mentions_sectors": mentions.get("sectors", []),
-        "action_signals": result.get("action_signals", []),
+        "summary": (result.get("summary") or "").strip(),
+        "key_points": result.get("key_points") or [],
+        "mentions_stocks": mentions.get("stocks") or [],
+        "mentions_sectors": mentions.get("sectors") or [],
+        "action_signals": result.get("action_signals") or [],
     }
 
 
@@ -166,6 +166,8 @@ def batch_summarize(target_date: str | None = None) -> list[dict]:
     Returns:
         list[dict] 成功生成的摘要记录
     """
+    if target_date and len(target_date) == 8 and target_date.isdigit():
+        target_date = f"{target_date[:4]}-{target_date[4:6]}-{target_date[6:8]}"
     target_date = target_date or date.today().isoformat()
     print(f"\n{'─'*50}")
     print(f"[XUEQIU-AI] 雪球大V AI 摘要")

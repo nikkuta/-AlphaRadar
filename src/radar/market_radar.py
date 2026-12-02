@@ -157,10 +157,11 @@ def get_today_breadth(conn) -> dict:
             "advance": row[3] or 0, "decline": row[4] or 0,
         }
 
-    # 降级: 取最新一条
+    # 降级: 取 TRADE_DATE 及之前的最新一条（避免历史回跑时混入未来数据）
     row = conn.execute(
         "SELECT date, count_250y, width_50, advance_count, decline_count "
-        "FROM market_breadth ORDER BY date DESC LIMIT 1"
+        "FROM market_breadth WHERE date <= ? ORDER BY date DESC LIMIT 1",
+        (TRADE_DATE,),
     ).fetchone()
 
     if row:
@@ -175,11 +176,12 @@ def get_today_breadth(conn) -> dict:
             "advance": 0, "decline": 0}
 
 
-def get_count_250y_ma10(conn, days: int = 10) -> float:
-    """从 SQLite market_breadth 表读取近 N 天 count_250y 的 MA10。"""
+def get_count_250y_ma10(conn, days: int = 10, trade_date: str = None) -> float:
+    """从 SQLite market_breadth 表读取截止 trade_date 近 N 天 count_250y 的 MA10。"""
+    cutoff = trade_date or TRADE_DATE
     rows = conn.execute(
-        "SELECT count_250y FROM market_breadth ORDER BY date DESC LIMIT ?",
-        (days,),
+        "SELECT count_250y FROM market_breadth WHERE date <= ? ORDER BY date DESC LIMIT ?",
+        (cutoff, days),
     ).fetchall()
 
     if not rows:
@@ -189,11 +191,12 @@ def get_count_250y_ma10(conn, days: int = 10) -> float:
     return round(sum(values) / len(values), 1) if values else 0
 
 
-def get_width_50_ma10(conn, days: int = 10) -> float:
-    """从 SQLite market_breadth 表读取近 N 天 width_50 的 MA10（含当日，与 count_250y_ma10 同口径）。"""
+def get_width_50_ma10(conn, days: int = 10, trade_date: str = None) -> float:
+    """从 SQLite market_breadth 表读取截止 trade_date 近 N 天 width_50 的 MA10（与 count_250y_ma10 同口径）。"""
+    cutoff = trade_date or TRADE_DATE
     rows = conn.execute(
-        "SELECT width_50 FROM market_breadth ORDER BY date DESC LIMIT ?",
-        (days,),
+        "SELECT width_50 FROM market_breadth WHERE date <= ? ORDER BY date DESC LIMIT ?",
+        (cutoff, days),
     ).fetchall()
 
     if not rows:

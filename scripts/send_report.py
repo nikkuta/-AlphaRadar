@@ -94,10 +94,12 @@ def _count_signals(conn, date: str, strategy: str = "MomentumCoarseFilter") -> i
 
 
 def _read_xueqiu_summaries(conn, date: str) -> list:
+    # xueqiu_summaries.date 存储为 YYYY-MM-DD，兼容传入 YYYYMMDD
+    iso_date = f"{date[:4]}-{date[4:6]}-{date[6:8]}" if len(date) == 8 and date.isdigit() else date
     rows = conn.execute(
         "SELECT user_name, summary, key_points, post_count "
-        "FROM xueqiu_summaries WHERE date = ? ORDER BY user_name",
-        (date,)
+        "FROM xueqiu_summaries WHERE date IN (?, ?) ORDER BY user_name",
+        (iso_date, date)
     ).fetchall()
     return [
         {
@@ -159,8 +161,16 @@ def _build_market_section(date: str, macro: dict | None, prev_macro: dict | None
 
     idx_lines = []
     for idx in indices:
-        sign = "+" if idx["pct_chg"] and idx["pct_chg"] >= 0 else ""
-        idx_lines.append(f"{idx['name']} {idx['close']:.2f} {sign}{idx['pct_chg']:.2f}%")
+        close_v = idx.get("close")
+        pct_v = idx.get("pct_chg")
+        close_str = f"{float(close_v):.2f}" if close_v is not None else "—"
+        if pct_v is not None:
+            pct_f = float(pct_v)
+            sign = "+" if pct_f >= 0 else ""
+            pct_str = f"{sign}{pct_f:.2f}%"
+        else:
+            pct_str = "—"
+        idx_lines.append(f"{idx.get('name', '—')} {close_str} {pct_str}")
     idx_text = " | ".join(idx_lines[:4]) if idx_lines else "—"
 
     return f"""**闸门状态**: {gate}
@@ -200,17 +210,33 @@ def _build_theme_section(date: str, ai_radar: dict) -> str:
     cluster_blocks = []
     for c in clusters[:6]:
         ctype = c.get("cluster_type", "—")
-        name = c.get("name", "—")
-        stocks = c.get("stocks", [])
-        stock_names = [f"{s.get('name', '')}({s.get('code', '')})" for s in stocks[:5]]
-        tags = c.get("tags", [])
+        name = c.get("cluster_name") or c.get("name") or "—"
+        core_logic = (c.get("core_logic") or "").strip()
+        stocks = c.get("stocks") or []
+        stock_names = []
+        stock_tags = []
+        for s in stocks[:5]:
+            if isinstance(s, dict):
+                s_name = s.get("name", "")
+                s_code = s.get("code", "")
+                pct_v = s.get("pct_chg")
+                pct_part = f" {float(pct_v):+.1f}%" if pct_v is not None else ""
+                stock_names.append(f"{s_name}({s_code}){pct_part}")
+                for t in (s.get("tags") or []):
+                    if t and t not in stock_tags:
+                        stock_tags.append(str(t))
+            else:
+                stock_names.append(str(s))
+        tags = c.get("tags") or stock_tags
 
         block = f"**[{ctype}] {name}**\n"
+        if core_logic:
+            block += f"逻辑: {core_logic}\n"
         if stock_names:
             block += "  ".join(stock_names) + "\n"
         if tags:
-            block += f"标签: {', '.join(tags[:3])}"
-        cluster_blocks.append(block)
+            block += f"标签: {', '.join(tags[:4])}"
+        cluster_blocks.append(block.rstrip())
 
     clusters_md = "\n\n".join(cluster_blocks)
 
@@ -232,11 +258,17 @@ def _build_signals_section(date: str, signals: list, ma10_signals: list,
         if s.get("scoring_json"):
             try:
                 sj = json.loads(s["scoring_json"]) if isinstance(s["scoring_json"], str) else s["scoring_json"]
-                concepts = " / ".join(sj.get("scoring_engine", {}).get("ai_concepts_text", "").split(",")[:2])
+                raw_text = (sj.get("scoring_engine") or {}).get("ai_concepts_text") or ""
+                if raw_text:
+                    # concept_only.py 使用 " / " 拼接，兼容旧逗号格式
+                    parts = [p.strip() for p in raw_text.replace(" / ", ",").split(",") if p.strip()]
+                    concepts = " / ".join(parts[:3])
             except Exception:
                 pass
+        pct_v = s.get("pct_chg")
+        pct_str = f"{float(pct_v):+.2f}%" if pct_v is not None else "—"
         signal_lines.append(
-            f"{i}. {s['ts_code']} {s['name']} {s['pct_chg']:+.2f}% | {s.get('industry', '—')} | {concepts or '—'}"
+            f"{i}. {s['ts_code']} {s['name']} {pct_str} | {s.get('industry') or '—'} | {concepts or '—'}"
         )
 
     signals_text = "\n".join(signal_lines) if signal_lines else "今日无信号"
@@ -245,10 +277,17 @@ def _build_signals_section(date: str, signals: list, ma10_signals: list,
 
     ma10_lines = []
     for i, s in enumerate(ma10_signals, 1):
+        pct_v = s.get("pct_chg")
+        pct_str = f"{float(pct_v):+.2f}%" if pct_v is not None else "—"
+        ma10_r = s.get("ma10_ratio")
+        fg = s.get("flagpole_gain")
+        vr = s.get("vol_ratio_to_ma5")
         ma10_lines.append(
-            f"{i}. {s['ts_code']} {s['name']} {s['pct_chg']:+.2f}% | "
-            f"MA10比值 {s.get('ma10_ratio', 0):.2f} | 旗杆 {s.get('flagpole_gain', 0):.1f}% | "
-            f"量比 {s.get('vol_ratio_to_ma5', 0):.2f}"
+            f"{i}. {s['ts_code']} {s['name']} {pct_str} | "
+            f"MA10比值 {float(ma10_r):.2f} | 旗杆 {float(fg):.1f}% | "
+            f"量比 {float(vr):.2f}"
+            if (ma10_r is not None and fg is not None and vr is not None)
+            else f"{i}. {s['ts_code']} {s['name']} {pct_str}"
         )
     ma10_text = "\n".join(ma10_lines) if ma10_lines else "今日无 MA10 黄金坑候选"
     if total_ma10 > len(ma10_signals):

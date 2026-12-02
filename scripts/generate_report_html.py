@@ -95,6 +95,21 @@ def _read_signal_pool_summary(conn, date: str) -> str:
     return row[0] if row else "信号池 AI 总结暂未生成"
 
 
+def _extract_ai_concepts_text(scoring_json_raw) -> str:
+    """从 signals.scoring_json 中提取 AI 概念展示文本。"""
+    if not scoring_json_raw:
+        return ""
+    try:
+        sj = json.loads(scoring_json_raw) if isinstance(scoring_json_raw, str) else scoring_json_raw
+        if isinstance(sj, dict):
+            se = sj.get("scoring_engine")
+            if isinstance(se, dict) and se.get("ai_concepts_text"):
+                return str(se["ai_concepts_text"]).strip()
+    except Exception:
+        pass
+    return ""
+
+
 def _read_signals(conn, date: str, strategy: str = "MomentumCoarseFilter") -> list:
     rows = conn.execute(
         "SELECT * FROM signals WHERE date = ? AND strategy = ? AND is_hidden = 0 "
@@ -104,14 +119,22 @@ def _read_signals(conn, date: str, strategy: str = "MomentumCoarseFilter") -> li
     if not rows:
         return []
     cols = [d[1] for d in conn.execute("PRAGMA table_info(signals)").fetchall()]
-    return [dict(zip(cols, r)) for r in rows]
+    result = []
+    for r in rows:
+        item = dict(zip(cols, r))
+        if not item.get("ai_concepts"):
+            item["ai_concepts"] = _extract_ai_concepts_text(item.get("scoring_json"))
+        result.append(item)
+    return result
 
 
 def _read_xueqiu_summaries(conn, date: str) -> list:
+    # xueqiu_summaries.date 存储为 YYYY-MM-DD，兼容传入 YYYYMMDD
+    iso_date = f"{date[:4]}-{date[4:6]}-{date[6:8]}" if len(date) == 8 and date.isdigit() else date
     rows = conn.execute(
         "SELECT user_id, user_name, summary, key_points, post_count, generated_at "
-        "FROM xueqiu_summaries WHERE date = ? ORDER BY user_name",
-        (date,)
+        "FROM xueqiu_summaries WHERE date IN (?, ?) ORDER BY user_name",
+        (iso_date, date)
     ).fetchall()
     return [
         {
@@ -273,8 +296,14 @@ def generate_html(date: str, output_dir: str = "reports") -> Path:
 
     html = template_path.read_text(encoding="utf-8")
 
-    # 3. 注入离线数据
-    data_json = json.dumps(data, ensure_ascii=False, indent=None)
+    # 3. 注入离线数据（转义 </ 与 <!-- 等字符，防止文本中的 </script> 截断脚本或引发 XSS）
+    data_json = (
+        json.dumps(data, ensure_ascii=False, indent=None)
+        .replace("</", "<\\/")
+        .replace("<!--", "<\\!--")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
     inject_script = f'<script>window.__OFFLINE_DATA__ = {data_json};</script>'
 
     # 在 <head> 结束标签前注入

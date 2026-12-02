@@ -328,18 +328,20 @@ python src/radar/theme_radar.py 20260610
 **文件**: `src/core/data_fetcher.py`
 
 **接口**:
-- `pro_bar(adj='qfq')`: 日线行情（前复权）
+- `pro_bar(adj='qfq')`: 日线行情（前复权，用于冷启动与除权日全量自愈）
+- `daily` + `adj_factor`: 盘后全市场批量当日行情与复权因子（2~3 次 API 完成全市场未除权单日增量）
 - `stock_basic`: 股票列表（限流1次/小时）
 - `index_daily`: 指数日线
 
-**复权策略**:
-- 统一使用 Tushare `ts.pro_bar(adj='qfq')` 获取前复权 OHLC，消除分红/送股/拆股造成的 K 线缺口
-- `src/engine/indicators.py` 不再做本地二次复权，直接使用 `df["close"]`
+**复权与除权自愈策略**:
+- 冷启动与除权日统一使用 `ts.pro_bar(adj='qfq')` 全量重拉前复权 OHLC，消除分红/送股/拆股造成的 K 线缺口
+- 日常盘后通过 `pro.daily(trade_date=)` + `pro.adj_factor(trade_date=)` 批量拉取当日数据；未除权个股直接追加缓存（0 逐股 API 调用），检测到 `adj_factor` 变化或 `pre_close` 断层时自动删除旧缓存并走 `pro_bar(adj='qfq')` 全量自愈
+- `src/engine/indicators.py` 不做本地二次复权，直接使用 `df["close"]`
 
 **缓存策略**:
 - 日线数据缓存至 `cache/daily/{ts_code}.csv`
 - 本地数据保留起始日：`config/settings.py` 中 `LOCAL_DATA_START_DATE = "20240501"`
-- 增量更新：只拉取缺失日期
+- 增量更新：未除权单日走批量快照追加，缺多日/除权走 `pro_bar(adj='qfq')`
 - 假数据拦截：连续交易日 OHLC 完全相同时丢弃（防止 Tushare 非交易日返回前一日副本）
 
 ### 8.2 新闻数据
@@ -356,14 +358,15 @@ python src/radar/theme_radar.py 20260610
 **核心表**:
 | 表名 | 说明 | 关键字段 |
 |------|------|----------|
-| signals | 突破信号 | date, ts_code, scoring_json, confidence_score, trade_plan（V3.13 起三维打分/AI看图模块已删除，旧字段保留兼容但默认不再更新） |
+| signals | 突破信号 | date, ts_code, scoring_json, confidence_score, trade_plan, flagpole_gain, ma10_ratio, vol_ratio_to_ma5 |
 | market_breadth | 市场宽度 | date, count_250y, width_50 |
 | index_summary | 指数摘要 | date, ts_code, close, pct_chg |
-| market_macro_daily | 趋势状态 | date, breadth_gate, count_250y, count_250y_ma10, width_50, width_50_ma10, style_direction（旧字段 traffic_climate/momentum_state/action_instruction/max_position_pct 保留兼容历史数据） |
+| market_macro_daily | 趋势状态 | date, breadth_gate, count_250y, count_250y_ma10, width_50, width_50_ma10, style_direction |
 | top_100_history | TOP100历史 | date, ts_code, name, amount, pct_chg |
 | ai_radar_reports | AI聚类报告 | date, theme_clusters (JSON) |
-| daily_indicators | 全市场每日指标 | date, ts_code, open, high, low, close, vol, vol_ma5, ma5, ma10, ma20 |
-| rs_daily | 全市场每日相对强度 | date, ts_code, rs |
+| signal_pool_summaries | 信号池 AI 总结 | date, summary, clusters (JSON), raw_stats, model, generated_at |
+| daily_indicators | 全市场每日指标 | date, ts_code, open, high, low, close, vol, vol_ma5, ma5, ma10, ma20（含 `(ts_code, date)` 复合索引） |
+| rs_daily | 全市场每日相对强度 | date, ts_code, rs（含 `(ts_code, date)` 复合索引） |
 | xueqiu_posts | 大V原始动态（仅本地） | date, user_id, post_id, content, content_hash |
 | xueqiu_summaries | 大V AI 摘要（仅本地） | date, user_id, summary, key_points, posts_hash |
 | ~~feishu_essays~~ | ~~全量小作文~~ | ❌ V3.16 已随飞书爬虫删除，不再写入（历史数据保留在旧 DB） |
@@ -383,7 +386,7 @@ python src/radar/theme_radar.py 20260610
 
 ### 9.2 Supabase 云端同步 ❌ 已删除（V3.16）
 
-> ~~`scripts/sync_to_supabase.py`（本地 SQLite → Supabase PostgreSQL 同步、MD5 强去重、增量同步）~~ — V3.16 架构瘦身已删除。`config/settings.py` 中 `SUPABASE_URL` / `SUPABASE_KEY` 保留为空值兼容旧代码导入，不再使用。
+> ~~`scripts/sync_to_supabase.py`（本地 SQLite → Supabase PostgreSQL 同步、MD5 强去重、增量同步）~~ — V3.16 架构瘦身已删除，`config/settings.py` 中 `SUPABASE_URL` / `SUPABASE_KEY` 已彻底移除。
 
 ### 9.3 本地离线 HTML 报告 🆕 V3.16
 **文件**: `scripts/generate_report_html.py`

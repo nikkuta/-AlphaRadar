@@ -8,7 +8,7 @@ AlphaRadar V1 — MA10 极致缩量黄金坑（稳健低吸版）
   2. 市值 >= 300 亿
   3. 近 15 日最大累计涨幅 >= 20%（30/68 开头 >= 25%）
   4. 收盘价在 MA10 上下 3% 区间（0.97 <= close/ma10 <= 1.03）
-  5. 当日成交量 < 0.9 * 当日 MA5
+  5. 当日成交量 < 0.9 * 前一日 MA5（与五关突破同一基准）
   6. MA10 走平或向上
   7. 非涨停
 """
@@ -72,9 +72,20 @@ class MA10GoldenPitFilter:
         ma10 = close.rolling(window=10).mean()
         vol_ma5 = vol.rolling(window=5).mean()
 
-        # ── 1. 旗杆前置：近 15 日最大累计涨幅 ────────────────────────────────
+        # ── 1. 旗杆前置：近 15 日最大累计涨幅（要求先低后高，排除暴跌形态）──
         lookback = min(FLAGPOLE_LOOKBACK, len(df))
-        flagpole_gain = (close.iloc[-lookback:].max() / close.iloc[-lookback:].min() - 1) * 100
+        recent_close = close.iloc[-lookback:]
+        min_idx = recent_close.idxmin()
+        max_idx = recent_close.idxmax()
+        min_val = float(recent_close.loc[min_idx])
+        max_val = float(recent_close.loc[max_idx])
+        if min_val <= 0 or max_idx <= min_idx:
+            result["details"] = {
+                "step_failed": "Flagpole",
+                "reason": "No valid upward flagpole in recent 15d",
+            }
+            return result
+        flagpole_gain = (max_val / min_val - 1) * 100
         gain_threshold = FLAGPOLE_GAIN_CHINEXT if ts_code.startswith(("30", "68")) else FLAGPOLE_GAIN_MAIN
         if flagpole_gain < gain_threshold:
             result["details"] = {

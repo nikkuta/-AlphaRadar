@@ -147,17 +147,24 @@ def get_top100_by_amount(snapshot_file: Path = None, trade_date: str = "") -> pd
 # ═══════════════════════════════════════════════════════════════════════════════
 
 def _query_dominance_sqlite(conn, codes: list, trade_date: str, days: int = 5) -> dict:
-    """从 SQLite 查询近 N 天 TOP100 霸榜值。"""
-    dt = datetime.strptime(trade_date, "%Y%m%d")
-    start_dt = dt - timedelta(days=days * 2)
-    start_date = start_dt.strftime("%Y%m%d")
+    """从 SQLite 查询近 N 个交易日 TOP100 霸榜值（不含当日，确保重跑幂等）。"""
+    recent_dates = [
+        r[0]
+        for r in conn.execute(
+            "SELECT DISTINCT date FROM top_100_history WHERE date < ? ORDER BY date DESC LIMIT ?",
+            (trade_date, days),
+        ).fetchall()
+    ]
+    if not recent_dates:
+        return {}
 
-    placeholders = ",".join("?" * len(codes))
+    date_ph = ",".join("?" * len(recent_dates))
+    code_ph = ",".join("?" * len(codes))
     rows = conn.execute(
         f"SELECT ts_code, COUNT(*) as cnt FROM top_100_history "
-        f"WHERE date >= ? AND date <= ? AND ts_code IN ({placeholders}) "
+        f"WHERE date IN ({date_ph}) AND ts_code IN ({code_ph}) "
         f"GROUP BY ts_code",
-        [start_date, trade_date] + codes,
+        recent_dates + codes,
     ).fetchall()
 
     return {r[0]: r[1] for r in rows}
@@ -200,7 +207,7 @@ def _compute_kline_mood(row: dict) -> str:
         return "中性"
 
 
-def _compute_altitude(ts_code: str) -> tuple:
+def _compute_altitude(ts_code: str, trade_date: str = "") -> tuple:
     """趋势海拔计算。
 
     (250日最高 - close) / 250日最高
@@ -216,6 +223,9 @@ def _compute_altitude(ts_code: str) -> tuple:
 
     try:
         df = pd.read_csv(cache_file, dtype={"trade_date": str})
+        cutoff = trade_date or TRADE_DATE
+        if cutoff:
+            df = df[df["trade_date"] <= cutoff]
         df = df.sort_values("trade_date").reset_index(drop=True)
 
         if len(df) < 60:
@@ -470,10 +480,10 @@ def compute_3d_labels(top100: pd.DataFrame, conn) -> list:
 def _build_clustering_prompt(labeled_top100: list) -> str:
     """构建 AI 聚类 Prompt (V3.0 设计文档对齐版)。"""
 
-    # 压缩数据为紧凑文本 (含成交额, 方便 AI 判断 15 亿门槛)
+    # 压缩数据为紧凑文本 (含成交额, 方便 AI 判断 15 亿门槛; Tushare amount 单位为千元，1e5 千元 = 1 亿)
     lines = []
     for s in labeled_top100:
-        amount_yi = s['amount'] / 1e8  # 转为亿
+        amount_yi = s['amount'] / 1e5  # 千元转为亿
         lines.append(
             f"#{s['rank']} {s['name']}({s['ts_code']}) "
             f"涨幅{s['pct_chg']:+.1f}% 成交额{amount_yi:.1f}亿 "
@@ -668,6 +678,8 @@ def run_theme_radar(trade_date: str = None, dry_run: bool = False):
                 conn, TRADE_DATE, cluster_list, labeled,
                 get_snapshot_file_for_date(TRADE_DATE)
             )
+            # 写回清洗后的集群，避免非 TOP100 幻觉集群被持久化到 SQLite
+            clusters["clusters"] = cluster_list
 
             # 按 cluster_type 分类展示
             mains = [c for c in cluster_list if c.get("cluster_type") == "今日绝对主线"]
@@ -729,17 +741,20 @@ def run_theme_radar(trade_date: str = None, dry_run: bool = False):
             upsert_top_100_history(conn, history_rows)
             print(f"  top_100_history: {len(history_rows)} 行写入")
 
-            # 4b: AI 雷达报告
-            report_row = {
-                "date": TRADE_DATE,
-                "market_summary": clusters.get("market_summary", ""),
-                "theme_clusters": json.dumps(clusters, ensure_ascii=False),
-                "traffic_light": "",  # 由 market_radar 填充
-                "style_analysis": "",
-                "generated_at": datetime.now().isoformat(),
-            }
-            upsert_ai_radar_reports(conn, report_row)
-            print(f"  ai_radar_reports: 已写入 ({TRADE_DATE})")
+            # 4b: AI 雷达报告（AI 调用失败时不覆盖已有有效报告）
+            if clusters and "error" not in clusters:
+                report_row = {
+                    "date": TRADE_DATE,
+                    "market_summary": clusters.get("market_summary", ""),
+                    "theme_clusters": json.dumps(clusters, ensure_ascii=False),
+                    "traffic_light": "",  # 由 market_radar 填充
+                    "style_analysis": "",
+                    "generated_at": datetime.now().isoformat(),
+                }
+                upsert_ai_radar_reports(conn, report_row)
+                print(f"  ai_radar_reports: 已写入 ({TRADE_DATE})")
+            else:
+                print(f"  [WARN] AI 聚类失败或为空，跳过写入 ai_radar_reports ({TRADE_DATE})")
 
             conn.commit()
             print(f"  [OK] SQLite 写入完成")

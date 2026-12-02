@@ -181,7 +181,7 @@ python scripts/query_history.py 20260624 --html
 python scripts/repair_theme_radar.py 20260624
 
 # 雪球大 V 动态抓取（可独立运行）+ AI 摘要
-python src/crawlers/xueqiu_adapter.py 20260624
+python src/crawlers/xueqiu_adapter.py 2026-06-24
 ```
 
 ### 4.4 本地报告与推送 🆕 V3.16
@@ -347,8 +347,8 @@ V3.16 起系统不再有任何公网部署：~~前端 Vercel 托管（`deploy-fr
 | 规则 | 值 / 说明 |
 |------|-----------|
 | RS 公式 | `RS = ((CLOSE/INDEXC) / SMA(RS1,20) - 1) × 10` |
-| 唯一数据源 | `ts.pro_bar(adj='qfq')` 前复权；禁止本地二次复权 |
-| 市值前置过滤 | 总市值 ≥ 100亿参与五关粗筛；小盘股仍计算指标 |
+| 唯一数据源 | `ts.pro_bar(adj='qfq')` 前复权（冷启动/除权自愈）+ 日常未除权 `pro.daily`+`pro.adj_factor` 批量增量；禁止本地手工二次复权 |
+| 市值前置过滤 | 总市值 ≥ 100亿参与五关粗筛（≥ 300亿 + 非ST参与 MA10 黄金坑）；小盘股仍计算指标 |
 | 量比分母 | 前一日 MA5：`vol[-1] / vol_ma5[-2]` |
 
 ---
@@ -363,7 +363,7 @@ V3.16 起系统不再有任何公网部署：~~前端 Vercel 托管（`deploy-fr
 | 查询历史复盘 | `python scripts/query_history.py 20260624`（`--html` 打开浏览器） |
 | 修复历史日期主线雷达错配 | `python scripts/repair_theme_radar.py 20260624` |
 | 回填历史指标 | `python scripts/backfill_historical_indicators.py` |
-| 回填 market_breadth | `python scripts/compute_historical_breadth.py` |
+| 导出历史 market_breadth | `python scripts/compute_historical_breadth.py` |
 | 清理旧数据 | `python cleanup_old_data.py` |
 | 验证不变量 | `python tests/smoke_test.py` |
 | 检查能否起飞 | `python scripts/preflight.py 20260624` |

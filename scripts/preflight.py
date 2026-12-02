@@ -40,7 +40,7 @@ def check_l0_env() -> tuple[bool, str]:
     try:
         from settings import TUSHARE_TOKEN
         missing = []
-        if not TUSHARE_TOKEN or TUSHARE_TOKEN.startswith("你的"):
+        if not TUSHARE_TOKEN or TUSHARE_TOKEN.startswith("你的") or TUSHARE_TOKEN == "your_token_here":
             missing.append("TUSHARE_TOKEN")
         # V3.16: Supabase 已废弃，不再检查
         if missing:
@@ -68,19 +68,26 @@ def check_l1_trading_day(date: str) -> tuple[bool, str]:
 
 
 def check_l2_schema() -> tuple[bool, str]:
-    """L2: 检查 SQLite signals 表是否包含关键字段。"""
+    """L2: 检查 SQLite signals 与 market_macro_daily 表是否包含关键字段。"""
     try:
         from core.db import get_connection
         conn = get_connection()
-        cursor = conn.execute("PRAGMA table_info(signals)")
-        cols = {row[1] for row in cursor.fetchall()}
-        conn.close()
+        try:
+            sig_cols = {row[1] for row in conn.execute("PRAGMA table_info(signals)").fetchall()}
+            macro_cols = {row[1] for row in conn.execute("PRAGMA table_info(market_macro_daily)").fetchall()}
+        finally:
+            conn.close()
 
-        required = {"scoring_json"}
-        missing = required - cols
-        if missing:
-            return False, f"L2 [FAIL] signals 表缺少字段: {', '.join(missing)} -> 请运行 init_db()"
-        return True, "L2 [OK] signals 表 schema 完整"
+        missing_sig = {"scoring_json", "flagpole_gain", "ma10_ratio", "vol_ratio_to_ma5"} - sig_cols
+        missing_macro = {"breadth_gate", "width_50_ma10"} - macro_cols
+        issues = []
+        if missing_sig:
+            issues.append(f"signals 缺少: {', '.join(sorted(missing_sig))}")
+        if missing_macro:
+            issues.append(f"market_macro_daily 缺少: {', '.join(sorted(missing_macro))}")
+        if issues:
+            return False, f"L2 [FAIL] {'; '.join(issues)} -> 请运行 init_db()"
+        return True, "L2 [OK] SQLite schema 完整"
     except Exception as e:
         return False, f"L2 schema 检查失败: {e}"
 
@@ -116,7 +123,7 @@ def check_l4_smoke() -> tuple[bool, str]:
 
 
 def check_l5_xueqiu_gaps(date: str, lookback_days: int = 5) -> tuple[bool, str]:
-    """L5: 检查最近 N 个交易日内大V摘要是否完整（日期 + 用户覆盖度）。"""
+    """L5: 检查最近 N 个历史交易日内大V摘要是否完整（不含尚未执行的当日）。"""
     try:
         import tushare as ts
         from settings import TUSHARE_TOKEN, XUEQIU_USER_IDS
@@ -125,27 +132,31 @@ def check_l5_xueqiu_gaps(date: str, lookback_days: int = 5) -> tuple[bool, str]:
         ts.set_token(TUSHARE_TOKEN)
         pro = ts.pro_api()
 
-        # 获取最近 lookback_days 个交易日
+        # 扩大自然日窗口（×4）覆盖春节/国庆长假，且仅检查早于 date 的历史交易日
         end_dt = date
-        start_dt = (datetime.strptime(date, "%Y%m%d") - timedelta(days=lookback_days * 2)).strftime("%Y%m%d")
+        start_dt = (datetime.strptime(date, "%Y%m%d") - timedelta(days=max(lookback_days * 4, 20))).strftime("%Y%m%d")
         cal = pro.trade_cal(exchange='SSE', start_date=start_dt, end_date=end_dt, fields='cal_date,is_open')
         if cal is None or cal.empty:
             return True, "L5 [WARN] 无法获取交易日历，跳过大V摘要缺口检查"
 
-        trading_days = cal[cal['is_open'] == 1]['cal_date'].tolist()
-        trading_days = sorted(trading_days)[-lookback_days:]
+        trading_days = [d for d in sorted(cal[cal['is_open'] == 1]['cal_date'].tolist()) if d < date]
+        trading_days = trading_days[-lookback_days:]
+        if not trading_days:
+            return True, "L5 [OK] 无历史交易日需检查"
 
         expected_users = set(XUEQIU_USER_IDS)
         if not expected_users:
             return True, "L5 [WARN] 未配置 XUEQIU_USER_IDS，跳过覆盖度检查"
 
         conn = get_connection()
-        start_iso = f"{trading_days[0][:4]}-{trading_days[0][4:6]}-{trading_days[0][6:8]}"
-        rows = conn.execute(
-            "SELECT date, user_id FROM xueqiu_summaries WHERE date >= ? ORDER BY date",
-            (start_iso,)
-        ).fetchall()
-        conn.close()
+        try:
+            start_iso = f"{trading_days[0][:4]}-{trading_days[0][4:6]}-{trading_days[0][6:8]}"
+            rows = conn.execute(
+                "SELECT date, user_id FROM xueqiu_summaries WHERE date >= ? ORDER BY date",
+                (start_iso,)
+            ).fetchall()
+        finally:
+            conn.close()
 
         existing_dates = {r[0] for r in rows}
         trading_days_iso = [f"{d[:4]}-{d[4:6]}-{d[6:8]}" for d in trading_days]
@@ -155,7 +166,7 @@ def check_l5_xueqiu_gaps(date: str, lookback_days: int = 5) -> tuple[bool, str]:
         if missing_dates:
             cmds = "\n".join([f"  python scripts/pipeline.py {d.replace('-', '')}" for d in missing_dates])
             messages.append(
-                f"L5 [WARN] 最近 {len(trading_days)} 个交易日中，"
+                f"L5 [WARN] 最近 {len(trading_days)} 个历史交易日中，"
                 f"以下日期缺失大V摘要: {', '.join(missing_dates)}\n"
                 f"  如需补跑，可执行:\n{cmds}"
             )
@@ -181,7 +192,7 @@ def check_l5_xueqiu_gaps(date: str, lookback_days: int = 5) -> tuple[bool, str]:
 
         if messages:
             return True, "\n".join(messages)
-        return True, f"L5 [OK] 最近 {len(trading_days)} 个交易日大V摘要无缺失且用户覆盖完整"
+        return True, f"L5 [OK] 最近 {len(trading_days)} 个历史交易日大V摘要无缺失且用户覆盖完整"
     except Exception as e:
         return True, f"L5 [WARN] 大V摘要缺口检查失败: {e}"
 

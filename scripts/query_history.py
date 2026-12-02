@@ -9,12 +9,9 @@ AlphaRadar V3.16 — 本地历史数据查询
 """
 
 import sys
-import json
 import argparse
-import subprocess
 import webbrowser
 from pathlib import Path
-from datetime import datetime
 
 # ── 路径设置 ──────────────────────────────────────────────────────────────────
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -27,22 +24,6 @@ for _p in [_SRC_DIR, _CONFIG_DIR, str(_PROJECT_ROOT)]:
 from core.db import get_connection, init_db  # noqa: E402
 from scripts.send_report import build_report_data  # noqa: E402
 from scripts.generate_report_html import generate_html  # noqa: E402
-
-
-def _format_number(num: float | int | None, decimals: int = 0) -> str:
-    if num is None:
-        return "—"
-    if isinstance(num, float):
-        return f"{num:.{decimals}f}"
-    return str(num)
-
-
-def _format_amount(amount_yi: float | None) -> str:
-    if amount_yi is None:
-        return "—"
-    if amount_yi >= 10000:
-        return f"{amount_yi / 10000:.2f}万亿"
-    return f"{amount_yi:.0f}亿"
 
 
 def print_text_report(date: str, data: dict) -> None:
@@ -75,7 +56,7 @@ def print_text_report(date: str, data: dict) -> None:
 def main():
     parser = argparse.ArgumentParser(description="AlphaRadar 本地历史数据查询")
     parser.add_argument("date", help="交易日期 YYYYMMDD")
-    parser.add_argument("--html", action="store_true", help="生成临时 HTML 并自动打开浏览器")
+    parser.add_argument("--html", action="store_true", help="生成离线 HTML 报告并自动打开浏览器")
     args = parser.parse_args()
 
     date = args.date
@@ -106,11 +87,11 @@ def main():
     report_data = build_report_data(date)
 
     if args.html:
-        # 生成临时 HTML 并打开
+        # 生成离线 HTML 并打开
         try:
             out_file = generate_html(date, output_dir="reports")
             print(f"[QUERY] [OK] 已生成: {out_file}")
-            webbrowser.open(f"file://{out_file}")
+            webbrowser.open(out_file.resolve().as_uri())
         except Exception as e:
             print(f"[QUERY] [ERROR] 生成 HTML 失败: {e}")
             sys.exit(1)

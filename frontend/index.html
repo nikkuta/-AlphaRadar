@@ -727,6 +727,15 @@ function parseThemeClusters(jsonText) {
     }
 }
 
+function formatAxisDate(v) {
+    if (!v) return '';
+    const s = String(v);
+    if (s.length === 8 && /^\d{8}$/.test(s)) {
+        return s.slice(4, 6) + '-' + s.slice(6, 8);
+    }
+    return s.length >= 10 ? s.slice(5, 10) : s.slice(5);
+}
+
 // ── 渲染 ─────────────────────────────────────────────────
 function renderAll(data) {
     allData = data;
@@ -735,7 +744,7 @@ function renderAll(data) {
     renderBreadthCharts(data.breadth, currentDate);
     renderAmountChart(data.amountHistory, currentDate);
     renderMarketSummary(data.market_summary);
-    renderWarRoom(data.theme_clusters);
+    renderWarRoom(parseThemeClusters(data.theme_clusters));
     renderSignalPoolSummary(data.signal_pool_summary);
     renderSignalPool(data.signals);
 }
@@ -972,7 +981,7 @@ function renderBreadthCharts(breadth, selectedDate) {
             type: 'category', data: dates,
             axisLine: { lineStyle: { color: '#475569' } },
             axisLabel: { color: '#94a3b8', fontSize: 10, rotate: 30,
-                formatter: v => v.slice(5) },
+                formatter: formatAxisDate },
         },
         yAxis: {
             type: 'value', max: yMax, interval: yInterval,
@@ -1149,7 +1158,7 @@ function renderAmountChart(amountHistory, selectedDate) {
             type: 'category', data: dates,
             axisLine: { lineStyle: { color: '#475569' } },
             axisLabel: { color: '#94a3b8', fontSize: 10, rotate: 30,
-                formatter: v => v.slice(5) },
+                formatter: formatAxisDate },
         },
         yAxis: {
             type: 'value', min: 0, max: yMax, interval: yInterval,

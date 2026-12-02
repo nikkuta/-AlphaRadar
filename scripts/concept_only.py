@@ -141,7 +141,6 @@ def run_concept_only(date: str = None, dry_run: bool = False) -> bool:
                         "UPDATE signals SET scoring_json = ? WHERE date = ? AND ts_code = ?",
                         (new_scoring_json, date, ts_code),
                     )
-                    conn.commit()
 
                 processed += 1
                 print(f"  [{i}/{len(signals)}] ({pct}%) {ts_code} {stock_name} 概念={concepts_text or '—'}")
@@ -151,6 +150,9 @@ def run_concept_only(date: str = None, dry_run: bool = False) -> bool:
                 print(f"  [{i}/{len(signals)}] ({pct}%) {ts_code} {stock_name} ERROR: {e}")
                 import traceback
                 traceback.print_exc()
+
+        if not dry_run and processed > 0:
+            conn.commit()
 
         print(f"\n{'='*60}")
         print(f"[CONCEPT-ONLY] 完成")

@@ -25,22 +25,26 @@ if str(_PROJECT_ROOT / "config") not in sys.path:
 if str(_PROJECT_ROOT / "src") not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT / "src"))
 
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
 from settings import (
     DEEPSEEK_API_KEY,
     DEEPSEEK_BASE_URL,
+    DEEPSEEK_MODEL,
 )
 
-# 概念标签生成使用 deepseek-chat（非推理模型），确保 content 中有 JSON 输出
-_CONCEPT_TAG_MODEL = "deepseek-chat"
+# 概念标签生成跟随统一配置模型，避免与 .env 中 DEEPSEEK_MODEL 不一致
+_CONCEPT_TAG_MODEL = DEEPSEEK_MODEL or "deepseek-chat"
+_MAX_RETRIES = 2
 
 
 def _call_deepseek_json(messages: list, max_tokens: int = 500, temperature: float = 0.3) -> Optional[dict]:
-    """调用 DeepSeek Chat API，返回 JSON 对象。"""
+    """调用 DeepSeek Chat API，返回 JSON 对象（含重试）。"""
     if not DEEPSEEK_API_KEY:
         print("[CONCEPT_TAG] DEEPSEEK_API_KEY not configured")
         return None
 
-    url = f"{DEEPSEEK_BASE_URL}/chat/completions"
+    url = f"{DEEPSEEK_BASE_URL.rstrip('/')}/chat/completions"
     headers = {
         "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
         "Content-Type": "application/json",
@@ -53,22 +57,36 @@ def _call_deepseek_json(messages: list, max_tokens: int = 500, temperature: floa
         "response_format": {"type": "json_object"},
     }
 
-    try:
-        resp = requests.post(url, headers=headers, json=payload, timeout=60)
-        if resp.status_code != 200:
-            print(f"[CONCEPT_TAG] DeepSeek returned {resp.status_code}: {resp.text[:500]}")
+    for attempt in range(1, _MAX_RETRIES + 1):
+        try:
+            resp = requests.post(url, headers=headers, json=payload, timeout=60)
+            if resp.status_code != 200:
+                print(f"[CONCEPT_TAG] DeepSeek returned {resp.status_code} (attempt {attempt}/{_MAX_RETRIES}): {resp.text[:300]}")
+                if attempt < _MAX_RETRIES:
+                    time.sleep(1.5 * attempt)
+                    continue
+                return None
+            data = resp.json()
+            content = data["choices"][0]["message"]["content"].strip()
+            if "```" in content:
+                content = content.split("```")[1]
+                if content.startswith("json"):
+                    content = content[4:]
+            return json.loads(content)
+        except json.JSONDecodeError as e:
+            print(f"[CONCEPT_TAG] JSON decode error (attempt {attempt}/{_MAX_RETRIES}): {e}")
+            if attempt < _MAX_RETRIES:
+                time.sleep(1.0)
+                continue
             return None
-        data = resp.json()
-        content = data["choices"][0]["message"]["content"]
-        return json.loads(content)
-    except json.JSONDecodeError as e:
-        print(f"[CONCEPT_TAG] JSON decode error: {e}")
-        if 'resp' in locals():
-            print(f"[CONCEPT_TAG] Raw response: {resp.text[:500]}")
-        return None
-    except Exception as e:
-        print(f"[CONCEPT_TAG] Failed to call DeepSeek: {e}")
-        return None
+        except Exception as e:
+            print(f"[CONCEPT_TAG] Failed to call DeepSeek (attempt {attempt}/{_MAX_RETRIES}): {e}")
+            if attempt < _MAX_RETRIES:
+                time.sleep(1.5 * attempt)
+                continue
+            return None
+
+    return None
 
 
 def tag_stock(
@@ -130,15 +148,17 @@ Generate concept tags and return strictly as JSON format."""
     ]
 
     result = _call_deepseek_json(messages, max_tokens=500, temperature=0.3)
-    if not result:
-        return []
-
-    tags = result.get("tags", [])
+    tags = result.get("tags", []) if isinstance(result, dict) else []
     # 基本校验
     valid_tags = []
     for t in tags:
+        if not isinstance(t, dict):
+            continue
         tag = str(t.get("tag", "")).strip()
-        conf = float(t.get("confidence", 0.5))
+        try:
+            conf = float(t.get("confidence", 0.5))
+        except (TypeError, ValueError):
+            conf = 0.5
         reason = str(t.get("reason", "")).strip()
         if tag:
             valid_tags.append({
@@ -162,29 +182,47 @@ Generate concept tags and return strictly as JSON format."""
 def tag_stocks_batch(
     stocks: list[dict],
     sleep_seconds: float = 0.5,
+    max_workers: int = 5,
 ) -> list[dict]:
-    """批量为股票打标签。
+    """批量为股票打标签（支持并发提速，保持输出顺序）。
 
     Args:
         stocks: list of {"ts_code": "...", "name": "...", "industry": "..."}
-        sleep_seconds: API 调用间隔
+        sleep_seconds: 串行模式下的 API 调用间隔
+        max_workers: 并发线程数（默认 5，<=1 时退化为串行）
 
     Returns:
         list of {"ts_code", "name", "tags": [...]}
     """
-    results = []
     total = len(stocks)
-    for i, stock in enumerate(stocks, 1):
+    if total == 0:
+        return []
+
+    def _run_one(idx: int, stock: dict) -> tuple[int, dict]:
         ts_code = stock.get("ts_code", "")
         name = stock.get("name", "")
         industry = stock.get("industry", "")
-        print(f"[CONCEPT_TAG] {i}/{total} {ts_code} {name}")
+        print(f"[CONCEPT_TAG] {idx}/{total} {ts_code} {name}")
         try:
             tags = tag_stock(ts_code, name, industry)
-            results.append({"ts_code": ts_code, "name": name, "tags": tags})
+            return idx, {"ts_code": ts_code, "name": name, "tags": tags}
         except Exception as e:
             print(f"[CONCEPT_TAG] ERROR {ts_code}: {e}")
-            results.append({"ts_code": ts_code, "name": name, "tags": [], "error": str(e)})
-        if i < total and sleep_seconds > 0:
-            time.sleep(sleep_seconds)
-    return results
+            return idx, {"ts_code": ts_code, "name": name, "tags": [], "error": str(e)}
+
+    if max_workers <= 1 or total == 1:
+        results = []
+        for i, stock in enumerate(stocks, 1):
+            _, item = _run_one(i, stock)
+            results.append(item)
+            if i < total and sleep_seconds > 0:
+                time.sleep(sleep_seconds)
+        return results
+
+    ordered: dict[int, dict] = {}
+    with ThreadPoolExecutor(max_workers=min(max_workers, total)) as pool:
+        futures = [pool.submit(_run_one, i, stock) for i, stock in enumerate(stocks, 1)]
+        for fut in as_completed(futures):
+            idx, item = fut.result()
+            ordered[idx] = item
+    return [ordered[i] for i in range(1, total + 1)]

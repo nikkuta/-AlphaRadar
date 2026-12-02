@@ -208,6 +208,24 @@ class TestClusteringPrompt(unittest.TestCase):
         self.assertIn("TOP 100", prompt)
         self.assertIn("严禁引入列表外的股票", prompt)
 
+    def test_prompt_converts_amount_qianyuan_to_yi(self):
+        """Tushare amount 单位为千元，3,000,000 千元应格式化为 30.0亿。"""
+        labeled = [
+            {
+                "rank": 1,
+                "ts_code": "300308.SZ",
+                "name": "中际旭创",
+                "pct_chg": 5.2,
+                "close": 120.0,
+                "amount": 3_000_000.0,  # 30 亿（千元）
+                "dominance_label": "常驻中军",
+                "kline_mood": "坚实大阳",
+                "altitude_label": "右侧新高附近",
+            }
+        ]
+        prompt = _build_clustering_prompt(labeled)
+        self.assertIn("成交额30.0亿", prompt)
+
 
 # ═══════════════════════════════════════════════════════════════════════
 #  日期化快照选择测试

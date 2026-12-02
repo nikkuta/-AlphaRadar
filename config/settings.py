@@ -78,24 +78,7 @@ EMBEDDING_BASE_URL: str = os.getenv(
     "EMBEDDING_BASE_URL", DEEPSEEK_BASE_URL
 ).strip()
 
-# Qwen 多模态 API（可选，AI 视觉图形评分模块使用）
-# 获取地址：https://bailian.console.aliyun.com/ → 模型广场 → 开通 Qwen-VL
-# 新用户有 100 万 Token 免费额度（调试够用）
-QWEN_API_KEY: str = os.getenv("QWEN_API_KEY", "").strip()
-QWEN_BASE_URL: str = os.getenv(
-    "QWEN_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1"
-).strip()
-QWEN_VL_MODEL: str = os.getenv("QWEN_VL_MODEL", "qwen3.7-plus").strip()
-
-# Kimi 多模态 API（Qwen-VL 超时/失败时的 fallback）
-# 获取地址：https://platform.moonshot.cn/
-KIMI_API_KEY: str = os.getenv("KIMI_API_KEY", "").strip()
-KIMI_BASE_URL: str = os.getenv(
-    "KIMI_BASE_URL", "https://api.moonshot.cn/v1"
-).strip()
-KIMI_VL_MODEL: str = os.getenv("KIMI_VL_MODEL", "kimi-k2.6").strip()
-
-# 云数据库配置已全部移除（V3.16 纯本地）
+# 云数据库与多模态看图配置已全部移除（V3.13/V3.16 纯本地瘦身）
 
 
 # 管线完成通知：飞书自定义机器人 webhook URL（可选）
