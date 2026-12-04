@@ -11,7 +11,6 @@ AlphaRadar V3.16 — 全自动管线 (Pipeline)
   Step 4: theme_radar.py           (主线雷达 TOP100+AI聚类)
   Step 4c: concept_only.py         (AI 概念聚类)
   Step 4d: signal_pool_summary.py  (信号池 AI 总结)
-  Step 8: generate_report_html.py  (生成本地离线 HTML 报告)
   Step 9: send_report.py           (飞书机器人推送)
 用法:
     python pipeline.py                          # 盘后全流程
@@ -19,8 +18,7 @@ AlphaRadar V3.16 — 全自动管线 (Pipeline)
     python pipeline.py --skip-radar             # 跳过趋势判定
     python pipeline.py --skip-theme             # 跳过主线雷达
     python pipeline.py --skip-signal-summary    # 跳过信号池 AI 总结
-    python pipeline.py --skip-report            # 跳过 HTML 生成和飞书推送
-    python pipeline.py --skip-feishu-push       # 只跳过飞书推送，保留 HTML
+    python pipeline.py --skip-feishu-push       # 跳过飞书推送 (兼容别名 --skip-report)
     python pipeline.py --skip-backfill          # 跳过 pending 历史回填
     python pipeline.py --backfill-days 5        # 只回填最近 5 个交易日的 pending
     python pipeline.py --scan-limit 100         # 调试: 只扫前100只
@@ -875,7 +873,7 @@ def run_pipeline(
         print(f"[BLOCKED] Step 4: 主线雷达 — scan 失败，阻断")
         print(f"[BLOCKED] Step 4c: AI 概念聚类 — scan 失败，阻断")
         print(f"[BLOCKED] Step 4d: 信号池 AI 总结 — scan 失败，阻断")
-        print(f"[WARN] Step 8: HTML 报告 — scan 失败但继续执行，雪球等独立数据源仍可生成报告")
+        print(f"[WARN] Step 9: 飞书推送 — scan 失败但继续执行，雪球等独立数据源仍可推送")
     else:
         # ── Step 3: 大盘趋势 ──────────────────────────────────────────────────
         if skip_radar:
@@ -905,15 +903,7 @@ def run_pipeline(
             signal_summary_cmd = [sys.executable, "-u", "scripts/signal_pool_summary.py", date]
             results["signal_summary"] = _run_step("Step 4d: 信号池 AI 总结", signal_summary_cmd, timeout=300)
 
-    # ── Step 8: 生成本地离线 HTML 报告 ─────────────────────────────────────────
-    if skip_report:
-        print(f"\n[SKIP] Step 8: 生成本地离线 HTML 报告 (--skip-report)")
-        results["report"] = {"success": True, "duration": 0, "message": "Skipped"}
-    else:
-        report_cmd = [sys.executable, "-u", "scripts/generate_report_html.py", date]
-        results["report"] = _run_step("Step 8: 生成本地离线 HTML 报告", report_cmd, timeout=300)
-
-    # ── Step 9: 飞书机器人推送（--skip-report 同时跳过 HTML 与推送）───────────
+    # ── Step 9: 飞书机器人推送（保留 --skip-report 作为兼容别名）───────────
     if skip_report or skip_feishu_push:
         reason = "--skip-report" if skip_report else "--skip-feishu-push"
         print(f"\n[SKIP] Step 9: 飞书机器人推送 ({reason})")

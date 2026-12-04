@@ -1,0 +1,465 @@
+"""
+AlphaRadar V3.17 - 本地 Web 复盘服务
+==========================================
+基于 Python 标准库 ThreadingHTTPServer 的轻量本地服务，
+直接读取本地 SQLite 数据库为 frontend/index.html 提供动态数据接口，
+无需生成每日静态 HTML 文件。
+
+接口:
+    GET /                                        -> frontend/index.html
+    GET /api/dates                               -> 已有复盘数据的交易日列表 (降序)
+    GET /api/report?date=YYYYMMDD                -> 指定日期完整复盘数据 JSON
+    GET /api/kline?ts_code=000001.SZ&date=...    -> 单只股票近 N 日 K 线与 RS 数据
+
+用法:
+    python scripts/serve_local.py                # 默认监听 http://127.0.0.1:8765
+    python scripts/serve_local.py --open         # 启动后自动打开浏览器
+    python scripts/serve_local.py --port 9000    # 指定端口
+"""
+
+import argparse
+import json
+import sys
+import threading
+import webbrowser
+from datetime import datetime
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+# -- 路径设置 ------------------------------------------------------------------
+_PROJECT_ROOT = Path(__file__).resolve().parent.parent
+_SRC_DIR = str(_PROJECT_ROOT / "src")
+_CONFIG_DIR = str(_PROJECT_ROOT / "config")
+for _p in [_SRC_DIR, _CONFIG_DIR, str(_PROJECT_ROOT)]:
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+from core.db import get_connection, init_db  # noqa: E402
+
+
+# ==============================================================================
+#  SQLite 数据读取
+# ==============================================================================
+
+def _read_available_dates(conn) -> list[str]:
+    """读取已有复盘数据的交易日列表（降序）。"""
+    rows = conn.execute(
+        """
+        SELECT date FROM (
+            SELECT DISTINCT date FROM market_macro_daily
+            WHERE breadth_gate IS NOT NULL OR index_close IS NOT NULL
+            UNION
+            SELECT DISTINCT date FROM market_breadth
+            UNION
+            SELECT DISTINCT date FROM signals WHERE is_hidden = 0
+        )
+        WHERE date IS NOT NULL AND length(date) = 8
+        ORDER BY date DESC
+        """
+    ).fetchall()
+    return [r[0] for r in rows]
+
+
+def _read_macro(conn, date: str) -> dict | None:
+    row = conn.execute(
+        "SELECT * FROM market_macro_daily WHERE date = ?", (date,)
+    ).fetchone()
+    if not row:
+        return None
+    cols = [d[1] for d in conn.execute("PRAGMA table_info(market_macro_daily)").fetchall()]
+    return dict(zip(cols, row))
+
+
+def _read_indices(conn, date: str) -> list:
+    rows = conn.execute(
+        "SELECT ts_code, name, close, pct_chg FROM index_summary WHERE date = ?",
+        (date,),
+    ).fetchall()
+    return [
+        {"ts_code": r[0], "name": r[1], "close": r[2], "pct_chg": r[3]}
+        for r in rows
+    ]
+
+
+def _read_breadth(conn, date: str, limit: int = 60) -> list:
+    rows = conn.execute(
+        "SELECT date, count_250y, width_50 FROM market_breadth "
+        "WHERE date <= ? ORDER BY date DESC LIMIT ?",
+        (date, limit),
+    ).fetchall()
+    return [
+        {"date": r[0], "count_250y": r[1], "width_50": r[2]}
+        for r in reversed(rows)
+    ]
+
+
+def _read_amount_history(conn, date: str, limit: int = 120) -> list:
+    rows = conn.execute(
+        "SELECT date, total_amount FROM market_macro_daily "
+        "WHERE date <= ? AND total_amount IS NOT NULL "
+        "ORDER BY date DESC LIMIT ?",
+        (date, limit),
+    ).fetchall()
+    return [
+        {"date": r[0], "amount": r[1] or 0}
+        for r in reversed(rows)
+    ]
+
+
+def _read_ai_radar(conn, date: str) -> dict:
+    row = conn.execute(
+        "SELECT market_summary, theme_clusters FROM ai_radar_reports WHERE date = ?",
+        (date,),
+    ).fetchone()
+    if not row:
+        return {"market_summary": "AI 总结暂未生成", "theme_clusters": None}
+    return {"market_summary": row[0] or "AI 总结暂未生成", "theme_clusters": row[1]}
+
+
+def _read_signal_pool_summary(conn, date: str) -> str:
+    row = conn.execute(
+        "SELECT summary FROM signal_pool_summaries WHERE date = ?", (date,)
+    ).fetchone()
+    return row[0] if row else "信号池 AI 总结暂未生成"
+
+
+def _extract_ai_concepts_text(scoring_json_raw) -> str:
+    """从 signals.scoring_json 中提取 AI 概念展示文本。"""
+    if not scoring_json_raw:
+        return ""
+    try:
+        sj = json.loads(scoring_json_raw) if isinstance(scoring_json_raw, str) else scoring_json_raw
+        if isinstance(sj, dict):
+            se = sj.get("scoring_engine")
+            if isinstance(se, dict) and se.get("ai_concepts_text"):
+                return str(se["ai_concepts_text"]).strip()
+    except Exception:
+        pass
+    return ""
+
+
+def _read_signals(conn, date: str, strategy: str = "MomentumCoarseFilter") -> list:
+    rows = conn.execute(
+        "SELECT * FROM signals WHERE date = ? AND strategy = ? AND is_hidden = 0 "
+        "ORDER BY amount DESC",
+        (date, strategy),
+    ).fetchall()
+    if not rows:
+        return []
+    cols = [d[1] for d in conn.execute("PRAGMA table_info(signals)").fetchall()]
+    result = []
+    for r in rows:
+        item = dict(zip(cols, r))
+        if not item.get("ai_concepts"):
+            item["ai_concepts"] = _extract_ai_concepts_text(item.get("scoring_json"))
+        result.append(item)
+    return result
+
+
+def _read_xueqiu_summaries(conn, date: str) -> list:
+    iso_date = f"{date[:4]}-{date[4:6]}-{date[6:8]}" if len(date) == 8 and date.isdigit() else date
+    rows = conn.execute(
+        "SELECT user_id, user_name, summary, key_points, post_count, generated_at "
+        "FROM xueqiu_summaries WHERE date IN (?, ?) ORDER BY user_name",
+        (iso_date, date),
+    ).fetchall()
+    return [
+        {
+            "user_id": r[0],
+            "user_name": r[1],
+            "summary": r[2] or "",
+            "key_points": json.loads(r[3]) if r[3] else [],
+            "post_count": r[4] or 0,
+            "generated_at": r[5] or "",
+        }
+        for r in rows
+    ]
+
+
+def _read_kline_data(conn, ts_codes: list[str], date: str, days: int = 250) -> dict:
+    """读取指定股票的近 N 天 K 线数据。"""
+    if not ts_codes:
+        return {}
+
+    placeholders = ",".join("?" * len(ts_codes))
+    rows = conn.execute(
+        f"SELECT ts_code, date, open, high, low, close, vol, vol_ma5, ma5, ma10, ma20 "
+        f"FROM daily_indicators "
+        f"WHERE ts_code IN ({placeholders}) AND date <= ? "
+        f"ORDER BY ts_code, date",
+        (*ts_codes, date),
+    ).fetchall()
+
+    kline: dict[str, list[dict]] = {}
+    for r in rows:
+        ts_code = r[0]
+        kline.setdefault(ts_code, []).append(
+            {
+                "date": r[1],
+                "open": r[2],
+                "high": r[3],
+                "low": r[4],
+                "close": r[5],
+                "vol": r[6],
+                "vol_ma5": r[7],
+                "ma5": r[8],
+                "ma10": r[9],
+                "ma20": r[10],
+            }
+        )
+
+    for code in kline:
+        kline[code] = kline[code][-days:]
+
+    return kline
+
+
+def _read_rs_data(conn, ts_codes: list[str], date: str, days: int = 250) -> dict:
+    """读取指定股票的近 N 天 RS 数据。"""
+    if not ts_codes:
+        return {}
+
+    placeholders = ",".join("?" * len(ts_codes))
+    rows = conn.execute(
+        f"SELECT ts_code, date, rs FROM rs_daily "
+        f"WHERE ts_code IN ({placeholders}) AND date <= ? "
+        f"ORDER BY ts_code, date",
+        (*ts_codes, date),
+    ).fetchall()
+
+    rs: dict[str, list[dict]] = {}
+    for r in rows:
+        ts_code = r[0]
+        rs.setdefault(ts_code, []).append({"date": r[1], "rs": r[2]})
+
+    for code in rs:
+        rs[code] = rs[code][-days:]
+
+    return rs
+
+
+def get_available_dates() -> list[str]:
+    """返回 SQLite 中已有数据的全部交易日列表（降序）。"""
+    init_db()
+    conn = get_connection()
+    try:
+        return _read_available_dates(conn)
+    finally:
+        conn.close()
+
+
+def build_report_payload(date: str) -> dict:
+    """从 SQLite 读取指定日期的全部复盘数据。"""
+    init_db()
+    conn = get_connection()
+    try:
+        macro = _read_macro(conn, date)
+        indices = _read_indices(conn, date)
+        breadth = _read_breadth(conn, date)
+        amount_history = _read_amount_history(conn, date)
+        ai_radar = _read_ai_radar(conn, date)
+        signal_pool_summary = _read_signal_pool_summary(conn, date)
+        signals = _read_signals(conn, date, "MomentumCoarseFilter")
+        ma10_signals = _read_signals(conn, date, "ma10_golden_pit")
+        xueqiu = _read_xueqiu_summaries(conn, date)
+
+        signal_codes = list({s["ts_code"] for s in signals + ma10_signals})
+        kline_data = _read_kline_data(conn, signal_codes, date)
+        rs_data = _read_rs_data(conn, signal_codes, date)
+
+        cy50 = next((i for i in indices if i["ts_code"] == "931643.CSI"), None)
+        csi2k = next((i for i in indices if i["ts_code"] == "399303.SZ"), None)
+        csi_all = next((i for i in indices if i["ts_code"] == "000985.CSI"), None)
+
+        has_exact_breadth = any(b["date"] == date for b in breadth)
+        has_exact_macro = bool(
+            macro and (macro.get("breadth_gate") is not None or macro.get("index_close") is not None)
+        )
+        has_data = bool(has_exact_macro or has_exact_breadth or indices or signals or ma10_signals)
+
+        return {
+            "date": date,
+            "has_data": has_data,
+            "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "traffic": {
+                "breadth_gate": macro.get("breadth_gate") if macro else None,
+                "count_250y": macro.get("count_250y") if macro else None,
+                "count_250y_ma10": macro.get("count_250y_ma10") if macro else None,
+                "width_50": macro.get("width_50") if macro else None,
+                "width_50_ma10": macro.get("width_50_ma10") if macro else None,
+                "index_close": macro.get("index_close") if macro else 0,
+                "index_pct_chg": (csi_all or {}).get("pct_chg", 0)
+                if csi_all
+                else (macro.get("index_pct_chg", 0) if macro else 0),
+            },
+            "indices": indices,
+            "breadth": breadth,
+            "amountHistory": amount_history,
+            "style": {
+                "cy50_pct_chg": cy50.get("pct_chg", 0) if cy50 else 0,
+                "csi2000_pct_chg": csi2k.get("pct_chg", 0) if csi2k else 0,
+                "style_delta": macro.get("style_delta", 0) if macro else 0,
+                "style_direction": macro.get("style_direction", "-") if macro else "-",
+                "style_stable": macro.get("style_stable") == 1 if macro else False,
+            },
+            "market_summary": ai_radar["market_summary"],
+            "theme_clusters": ai_radar["theme_clusters"],
+            "signal_pool_summary": signal_pool_summary,
+            "signals": signals,
+            "ma10_signals": ma10_signals,
+            "xueqiu_summaries": xueqiu,
+            "kline_data": kline_data,
+            "rs_data": rs_data,
+        }
+    finally:
+        conn.close()
+
+
+def build_kline_payload(ts_code: str, date: str, days: int = 250) -> dict:
+    """按需读取单只股票的 K 线与 RS 数据。"""
+    init_db()
+    conn = get_connection()
+    try:
+        kline = _read_kline_data(conn, [ts_code], date, days=days).get(ts_code, [])
+        rs = _read_rs_data(conn, [ts_code], date, days=days).get(ts_code, [])
+        return {"ts_code": ts_code, "date": date, "kline": kline, "rs": rs}
+    finally:
+        conn.close()
+
+
+# ==============================================================================
+#  HTTP Handler
+# ==============================================================================
+
+_INDEX_HTML_PATH = _PROJECT_ROOT / "frontend" / "index.html"
+
+
+class AlphaRadarHandler(BaseHTTPRequestHandler):
+    """本地复盘前端与 JSON API 处理器。"""
+
+    def log_message(self, format: str, *args) -> None:
+        # 仅打印简洁访问日志，避免刷屏
+        msg = format % args
+        print(f"[WEB] {self.address_string()} - {msg}")
+
+    def _send_json(self, payload: dict, status: int = HTTPStatus.OK) -> None:
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_html(self, html_path: Path) -> None:
+        if not html_path.exists():
+            self._send_json({"error": f"Frontend not found: {html_path}"}, HTTPStatus.NOT_FOUND)
+            return
+        body = html_path.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self) -> None:
+        parsed = urlparse(self.path)
+        path = parsed.path
+        params = parse_qs(parsed.query)
+
+        try:
+            if path in ("/", "/index.html"):
+                self._send_html(_INDEX_HTML_PATH)
+                return
+
+            if path == "/api/dates":
+                dates = get_available_dates()
+                self._send_json({"dates": dates, "latest": dates[0] if dates else None})
+                return
+
+            if path == "/api/report":
+                date = (params.get("date") or [""])[0].strip()
+                if not date:
+                    dates = get_available_dates()
+                    if not dates:
+                        self._send_json(
+                            {"error": "数据库中尚无复盘数据，请先运行管线"},
+                            HTTPStatus.NOT_FOUND,
+                        )
+                        return
+                    date = dates[0]
+                elif len(date) != 8 or not date.isdigit():
+                    self._send_json(
+                        {"error": f"日期格式错误: {date}，应为 YYYYMMDD"},
+                        HTTPStatus.BAD_REQUEST,
+                    )
+                    return
+
+                payload = build_report_payload(date)
+                self._send_json(payload)
+                return
+
+            if path == "/api/kline":
+                ts_code = (params.get("ts_code") or [""])[0].strip()
+                date = (params.get("date") or [""])[0].strip()
+                days_raw = (params.get("days") or ["250"])[0].strip()
+                if not ts_code:
+                    self._send_json({"error": "缺少 ts_code 参数"}, HTTPStatus.BAD_REQUEST)
+                    return
+                if not date:
+                    dates = get_available_dates()
+                    date = dates[0] if dates else datetime.now().strftime("%Y%m%d")
+                elif len(date) != 8 or not date.isdigit():
+                    self._send_json(
+                        {"error": f"日期格式错误: {date}，应为 YYYYMMDD"},
+                        HTTPStatus.BAD_REQUEST,
+                    )
+                    return
+                try:
+                    days = max(20, min(500, int(days_raw)))
+                except ValueError:
+                    days = 250
+
+                payload = build_kline_payload(ts_code, date, days=days)
+                self._send_json(payload)
+                return
+
+            self._send_json({"error": f"Not found: {path}"}, HTTPStatus.NOT_FOUND)
+        except Exception as exc:
+            print(f"[WEB] [ERROR] {path}: {exc}")
+            self._send_json({"error": str(exc)}, HTTPStatus.INTERNAL_SERVER_ERROR)
+
+
+# ==============================================================================
+#  CLI 入口
+# ==============================================================================
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="AlphaRadar 本地 Web 复盘服务")
+    parser.add_argument("--host", default="127.0.0.1", help="监听地址，默认 127.0.0.1")
+    parser.add_argument("--port", type=int, default=8765, help="监听端口，默认 8765")
+    parser.add_argument("--open", action="store_true", dest="open_browser", help="启动后自动打开浏览器")
+    args = parser.parse_args()
+
+    init_db()
+    server = ThreadingHTTPServer((args.host, args.port), AlphaRadarHandler)
+    url = f"http://{args.host}:{args.port}/"
+    print(f"[WEB] [OK] AlphaRadar 本地复盘服务已启动: {url}")
+    print("[WEB] 按 Ctrl+C 停止服务")
+
+    if args.open_browser:
+        threading.Timer(0.5, lambda: webbrowser.open(url)).start()
+
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\n[WEB] 服务已停止")
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

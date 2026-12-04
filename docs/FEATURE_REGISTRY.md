@@ -388,18 +388,20 @@ python src/radar/theme_radar.py 20260610
 
 > ~~`scripts/sync_to_supabase.py`（本地 SQLite → Supabase PostgreSQL 同步、MD5 强去重、增量同步）~~ — V3.16 架构瘦身已删除，`config/settings.py` 中 `SUPABASE_URL` / `SUPABASE_KEY` 已彻底移除。
 
-### 9.3 本地离线 HTML 报告 🆕 V3.16
-**文件**: `scripts/generate_report_html.py`
+### 9.3 本地 Web 复盘服务 🆕 V3.17
+**文件**: `scripts/serve_local.py` + `frontend/index.html`
 
 **功能**:
-- 从 SQLite 读取指定日期的全部复盘数据（大盘/指数/宽度/主线/信号池/MA10 候选/大V摘要等）
-- 注入 `frontend/index.html` 模板，生成完全离线的静态 HTML 报告
-- 输出目录：`reports/YYYYMMDD.html`；同一天多次运行覆盖旧文件，跨天生新文件
-- 双击即可打开，无需网络和 Supabase
+- 基于 Python 标准库 `ThreadingHTTPServer`（零新增依赖），直接读取本地 SQLite 提供动态 JSON 接口：
+  - `GET /`：返回 `frontend/index.html`
+  - `GET /api/dates`：返回已有复盘数据的交易日列表（降序）
+  - `GET /api/report?date=YYYYMMDD`：返回指定日期完整复盘数据
+  - `GET /api/kline?ts_code=...&date=YYYYMMDD`：按需读取单只股票近 N 天 K 线与 RS
+- 前端支持日历选择器 + 上一/下一交易日快捷翻页，不再生成每日静态 `reports/YYYYMMDD.html`
 
 **用法**:
 ```bash
-python scripts/generate_report_html.py 20260624
+python scripts/serve_local.py --open
 ```
 
 ### 9.4 飞书机器人分条推送 🆕 V3.16
@@ -421,18 +423,7 @@ python scripts/send_report.py 20260624
 python scripts/send_report.py 20260624 --dry   # 只打印不发送
 ```
 
-### 9.5 本地历史查询 🆕 V3.16
-**文件**: `scripts/query_history.py`
-
-**功能**:
-- 从本地 SQLite 查询指定日期的复盘数据，输出到控制台（文本格式）
-- `--html`：生成临时 HTML 并自动打开浏览器（复用 `generate_report_html.py` 的渲染）
-
-**用法**:
-```bash
-python scripts/query_history.py 20260624
-python scripts/query_history.py 20260624 --html
-```
+> ❌ V3.17 已删除：~~`scripts/generate_report_html.py`（静态 HTML 生成）~~、~~`scripts/query_history.py`（命令行历史查询）~~，统一由本地 Web 服务替代。
 
 ---
 
@@ -488,7 +479,6 @@ python scripts/scan_market.py 20260610
 4. `theme_radar.py` — 主线雷达 TOP100+AI聚类
 4c. `concept_only.py` — AI 个股概念聚类
 4d. `signal_pool_summary.py` — 信号池 AI 总结
-8. `generate_report_html.py` — 🆕 V3.16 生成本地离线 HTML 报告（`reports/YYYYMMDD.html`）
 9. `send_report.py` — 🆕 V3.16 飞书机器人分条推送（4 条卡片：大盘/主线/选股/大V）
 
 > ❌ V3.16 已删除步骤：~~`feishu_adapter.py` 飞书小作文拉取~~、~~`sentiment_only.py` 轻量情绪匹配~~、~~`sync_to_supabase.py` Supabase 同步（含 signals 全量同步兜底）~~、~~`app.py` 对话代理后台启动~~
@@ -613,10 +603,11 @@ INDEX_LIST = {
 | 文件 | 功能 | 状态 |
 |------|------|------|
 | `scripts/scan_market.py` | 核心管线入口 | ✅ |
-| `scripts/pipeline.py` | 完整流水线（V3.16：扫描→雪球→雷达→AI→报告→推送） | ✅ |
-| `scripts/generate_report_html.py` | 本地离线 HTML 报告生成（reports/YYYYMMDD.html）🆕 V3.16 | ✅ |
+| `scripts/pipeline.py` | 完整流水线（V3.17：扫描→雪球→雷达→AI→飞书推送） | ✅ |
+| `scripts/serve_local.py` | 本地 Web 复盘服务（直连 SQLite）🆕 V3.17 | ✅ |
 | `scripts/send_report.py` | 飞书机器人分条推送（4 条卡片：大盘/主线/选股/大V）🆕 V3.16 | ✅ |
-| `scripts/query_history.py` | 本地历史查询（控制台/临时 HTML）🆕 V3.16 | ✅ |
+| ~~`scripts/generate_report_html.py`~~ | ~~本地离线 HTML 报告生成~~ | ❌ V3.17 已删除 |
+| ~~`scripts/query_history.py`~~ | ~~本地历史查询~~ | ❌ V3.17 已删除 |
 | `scripts/repair_theme_radar.py` | 历史日期主线雷达修复 | ✅ |
 | `scripts/pending_archive.py` | Pending 归档管理 | ✅ |
 | `scripts/preflight.py` | 管线前置校验 | ✅ |
@@ -663,9 +654,9 @@ INDEX_LIST = {
 | `config/.env` | 环境变量 | ✅ |
 | ~~`config/supabase_schema.sql`~~ | ~~Supabase 建表脚本~~ | ❌ V3.16 已删除 |
 | ~~`app.py`~~ | ~~对话代理 API（FastAPI + SSE）~~ | ❌ V3.16 已删除 |
-| `frontend/index.html` | 离线报告模板（🆕 V3.16：不再公网部署，由 `generate_report_html.py` 注入数据） | ✅ |
+| `frontend/index.html` | 本地 Web 复盘前端（🆕 V3.17：由 `serve_local.py` 动态提供数据） | ✅ |
 | ~~`frontend/vercel.json`~~ | ~~Vercel rewrite 配置~~ | ❌ V3.16 已删除 |
-| `reports/` | 本地离线 HTML 报告输出目录 🆕 V3.16 | ✅ |
+| ~~`reports/`~~ | ~~本地离线 HTML 报告输出目录~~ | ❌ V3.17 已移除 |
 | ~~`ai_scorer.py`~~ | ~~简化版AI打分~~ | ❌ 已移除 |
 | ~~`src/patterns.py`~~ | ~~青山五阶段~~ | ❌ 已移除 |
 | ~~`alpha_radar_backend/`~~ | ~~旧后端目录~~ | ❌ 已重构 |

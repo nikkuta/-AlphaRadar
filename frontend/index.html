@@ -154,26 +154,38 @@
         <div class="flex items-center gap-2 sm:gap-4">
             <h1 class="text-lg sm:text-xl font-bold tracking-tight">
                 <span class="text-sky-400">α</span><span class="text-white">Radar</span>
-                <span class="text-xs text-slate-500 font-normal ml-1">V3.13</span>
+                <span class="text-xs text-slate-500 font-normal ml-1">V3.17</span>
             </h1>
         </div>
         <div class="flex items-center gap-2 sm:gap-3 text-xs sm:text-sm">
-            <!-- 日期选择器 -->
-            <!-- 日期胶囊按钮：label 包裹透明 input，兼容移动端原生日期选择器 -->
-            <label id="dateBtn"
-                class="relative flex items-center gap-1 bg-slate-800 border border-slate-600 rounded-full px-2.5 py-1
-                       text-slate-200 text-xs hover:border-sky-500/60 active:bg-slate-700 transition-colors
-                       cursor-pointer overflow-hidden">
-                <input type="date" id="datePicker"
-                    class="absolute inset-0 opacity-0 cursor-pointer"
-                    aria-label="选择日期">
-                <svg class="w-3 h-3 text-slate-400 flex-shrink-0 pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <rect x="3" y="4" width="18" height="18" rx="2" ry="2"/>
-                    <line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/>
-                    <line x1="3" y1="10" x2="21" y2="10"/>
-                </svg>
-                <span id="dateLabel" class="font-mono pointer-events-none">06/10</span>
-            </label>
+            <!-- 日期选择器（含上一/下一交易日快捷翻页） -->
+            <div class="flex items-center gap-1">
+                <button id="prevDateBtn" type="button" title="上一交易日"
+                    class="w-6 h-6 flex items-center justify-center rounded-full bg-slate-800 border border-slate-600
+                           text-slate-300 hover:border-sky-500/60 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed transition-colors">
+                    &lsaquo;
+                </button>
+                <!-- 日期胶囊按钮：label 包裹透明 input，兼容移动端原生日期选择器 -->
+                <label id="dateBtn"
+                    class="relative flex items-center gap-1 bg-slate-800 border border-slate-600 rounded-full px-2.5 py-1
+                           text-slate-200 text-xs hover:border-sky-500/60 active:bg-slate-700 transition-colors
+                           cursor-pointer overflow-hidden">
+                    <input type="date" id="datePicker"
+                        class="absolute inset-0 opacity-0 cursor-pointer"
+                        aria-label="选择日期">
+                    <svg class="w-3 h-3 text-slate-400 flex-shrink-0 pointer-events-none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <rect x="3" y="4" width="18" height="18" rx="2" ry="2"/>
+                        <line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/>
+                        <line x1="3" y1="10" x2="21" y2="10"/>
+                    </svg>
+                    <span id="dateLabel" class="font-mono pointer-events-none">--/--</span>
+                </label>
+                <button id="nextDateBtn" type="button" title="下一交易日"
+                    class="w-6 h-6 flex items-center justify-center rounded-full bg-slate-800 border border-slate-600
+                           text-slate-300 hover:border-sky-500/60 hover:text-white disabled:opacity-30 disabled:cursor-not-allowed transition-colors">
+                    &rsaquo;
+                </button>
+            </div>
             <!-- 管线运行时间 -->
             <span id="pipelineTime" class="text-slate-500 text-xs hidden sm:inline">管线: --</span>
             <!-- 数据状态标记 -->
@@ -470,34 +482,33 @@
 <!-- ═══════════════════════════════════════════════════════════ -->
 <script>
 // ── 状态 ──────────────────────────────────────────────────
-let currentDate = '20260611';
+let currentDate = '';
 let allData = null;
-let isOfflineMode = false;
+let currentReportRaw = null;
+let availableDates = [];  // 降序排列的已有数据交易日 YYYYMMDD
 
-// ── 离线数据检测 ──────────────────────────────────────────
-function initOfflineMode() {
-    if (typeof window.__OFFLINE_DATA__ !== 'undefined' && window.__OFFLINE_DATA__) {
-        isOfflineMode = true;
-        console.log('[AlphaRadar] 离线模式已激活，数据来自本地快照');
-        return true;
+// ── 数据加载（通过本地 Web 服务 API） ──────────────────────
+async function fetchAvailableDates() {
+    try {
+        const resp = await fetch('/api/dates', { cache: 'no-store' });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const json = await resp.json();
+        availableDates = Array.isArray(json.dates) ? json.dates : [];
+        return availableDates;
+    } catch (e) {
+        console.error('[AlphaRadar] 获取交易日列表失败:', e);
+        return [];
     }
-    isOfflineMode = false;
-    return false;
 }
 
-// ── 数据加载 ─────────────────────────────────────────────
 async function loadData(date) {
-    if (!isOfflineMode || !window.__OFFLINE_DATA__) {
-        showError('无离线数据/请先运行管线');
-        return null;
-    }
     const data = await fetchReportData(date);
     if (data) {
         data._nearestDate = date;
         data._isExact = true;
         return data;
     }
-    showError('无离线数据/请先运行管线');
+    showError('无法加载数据，请确认已启动 python scripts/serve_local.py');
     return null;
 }
 
@@ -522,29 +533,31 @@ async function loadXueqiuSummaries() {
     const dateEl = document.getElementById('xueqiuDate');
     if (!listEl) return;
 
-    if (!isOfflineMode || !window.__OFFLINE_DATA__) {
+    if (!currentReportRaw) {
         loadingEl.classList.add('hidden');
-        emptyEl.textContent = '无离线数据/请先运行管线';
-        emptyEl.classList.remove('hidden');
-        return;
-    }
-
-    const rows = window.__OFFLINE_DATA__.xueqiu_summaries || [];
-    loadingEl.classList.add('hidden');
-    if (rows.length === 0) {
         emptyEl.textContent = '暂无大V摘要';
         emptyEl.classList.remove('hidden');
         return;
     }
-    // 离线模式只有当天数据，构造单日期分组
+
+    const rows = currentReportRaw.xueqiu_summaries || [];
+    loadingEl.classList.add('hidden');
+    if (rows.length === 0) {
+        _xueqiuDates = [];
+        listEl.innerHTML = '';
+        emptyEl.textContent = '暂无大V摘要';
+        emptyEl.classList.remove('hidden');
+        dateEl.textContent = formatXueqiuDateLabel(currentReportRaw.date);
+        return;
+    }
     _xueqiuDates = [{
-        date: window.__OFFLINE_DATA__.date,
+        date: currentReportRaw.date,
         users: rows,
         selectedIdx: 0,
     }];
     renderXueqiuDateCards();
     _xueqiuLoaded = true;
-    dateEl.textContent = formatXueqiuDateLabel(window.__OFFLINE_DATA__.date);
+    dateEl.textContent = formatXueqiuDateLabel(currentReportRaw.date);
 }
 
 function renderXueqiuDateCards() {
@@ -690,29 +703,53 @@ function escapeHtml(text) {
 }
 
 async function fetchReportData(date) {
-    if (!isOfflineMode || !window.__OFFLINE_DATA__) return null;
-    const data = window.__OFFLINE_DATA__;
-    // 合并两类信号（renderSignalPool 内部会 filter）
-    const allSignals = [...(data.signals || []), ...(data.ma10_signals || [])];
-    return {
-        _hasMacro: !!data.traffic,
-        _hasSignals: allSignals.length > 0,
-        _nearestDate: data.date,
-        _isExact: true,
-        pipeline: { run_time: data.generated_at || data.date + ' 18:30:00', status: 'ok' },
-        indices: data.indices || [],
-        traffic: data.traffic || {},
-        breadth: data.breadth || [],
-        amountHistory: data.amountHistory || [],
-        style: data.style || {},
-        market_summary: data.market_summary || 'AI 总结暂未生成',
-        theme_clusters: data.theme_clusters || null,
-        signal_pool_summary: data.signal_pool_summary || '信号池 AI 总结暂未生成',
-        signals: allSignals,
-        xueqiu_summaries: data.xueqiu_summaries || [],
-        kline_data: data.kline_data || {},
-        rs_data: data.rs_data || {},
-    };
+    try {
+        const url = date ? `/api/report?date=${encodeURIComponent(date)}` : '/api/report';
+        const resp = await fetch(url, { cache: 'no-store' });
+        if (!resp.ok) {
+            console.error('[AlphaRadar] 拉取报告失败:', resp.status);
+            return null;
+        }
+        const data = await resp.json();
+        currentReportRaw = data;
+
+        const statusText = document.getElementById('statusText');
+        const statusDot = document.getElementById('statusDot');
+        if (data.has_data) {
+            statusText.textContent = '本地实时';
+            statusText.className = 'text-emerald-400 text-xs';
+            statusDot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-400';
+        } else {
+            statusText.textContent = '该日无数据';
+            statusText.className = 'text-amber-400 text-xs';
+            statusDot.className = 'w-1.5 h-1.5 rounded-full bg-amber-400';
+        }
+
+        // 合并两类信号（renderSignalPool 内部会 filter）
+        const allSignals = [...(data.signals || []), ...(data.ma10_signals || [])];
+        return {
+            _hasMacro: !!data.traffic,
+            _hasSignals: allSignals.length > 0,
+            _nearestDate: data.date,
+            _isExact: true,
+            pipeline: { run_time: data.generated_at || data.date + ' 18:30:00', status: 'ok' },
+            indices: data.indices || [],
+            traffic: data.traffic || {},
+            breadth: data.breadth || [],
+            amountHistory: data.amountHistory || [],
+            style: data.style || {},
+            market_summary: data.market_summary || 'AI 总结暂未生成',
+            theme_clusters: data.theme_clusters || null,
+            signal_pool_summary: data.signal_pool_summary || '信号池 AI 总结暂未生成',
+            signals: allSignals,
+            xueqiu_summaries: data.xueqiu_summaries || [],
+            kline_data: data.kline_data || {},
+            rs_data: data.rs_data || {},
+        };
+    } catch (e) {
+        console.error('[AlphaRadar] 请求 /api/report 异常:', e);
+        return null;
+    }
 }
 
 // ── theme_clusters JSON 安全解析 ─────────────────────────
@@ -1536,14 +1573,34 @@ function toggleSignalDetail(detailId, rowId) {
     }
 }
 
-// ── K 线 / RS 数据：从 window.__OFFLINE_DATA__ 读取 ──
+// ── K 线 / RS 数据：优先读当日缓存，缺失时按需请求 /api/kline ──
 
 async function fetchKlineData(tsCode) {
-    if (!isOfflineMode || !window.__OFFLINE_DATA__) return null;
-    const klineData = window.__OFFLINE_DATA__.kline_data?.[tsCode];
-    const rsData = window.__OFFLINE_DATA__.rs_data?.[tsCode];
+    let klineData = currentReportRaw?.kline_data?.[tsCode];
+    let rsData = currentReportRaw?.rs_data?.[tsCode];
+
     if (!klineData || klineData.length === 0) {
-        console.warn('[AlphaRadar] 离线数据无 ' + tsCode + ' K线数据');
+        try {
+            const url = `/api/kline?ts_code=${encodeURIComponent(tsCode)}&date=${encodeURIComponent(currentDate)}`;
+            const resp = await fetch(url, { cache: 'no-store' });
+            if (resp.ok) {
+                const json = await resp.json();
+                klineData = json.kline || [];
+                rsData = json.rs || [];
+                if (currentReportRaw) {
+                    currentReportRaw.kline_data = currentReportRaw.kline_data || {};
+                    currentReportRaw.rs_data = currentReportRaw.rs_data || {};
+                    currentReportRaw.kline_data[tsCode] = klineData;
+                    currentReportRaw.rs_data[tsCode] = rsData;
+                }
+            }
+        } catch (e) {
+            console.warn('[AlphaRadar] 按需拉取 K 线失败:', tsCode, e);
+        }
+    }
+
+    if (!klineData || klineData.length === 0) {
+        console.warn('[AlphaRadar] 本地数据库无 ' + tsCode + ' K线数据');
         return null;
     }
 
@@ -1561,7 +1618,7 @@ async function fetchKlineData(tsCode) {
     }
     const rsValues = dates.map(d => rsMap[d] ?? null);
 
-    console.log('[AlphaRadar] 离线 K线: ' + tsCode + ' ' + klineData.length + ' 天');
+    console.log('[AlphaRadar] 本地 K线: ' + tsCode + ' ' + klineData.length + ' 天');
     return { dates, klines, volumes, rsValues, ma5, ma10, ma20, volMa5 };
 }
 
@@ -2070,9 +2127,70 @@ document.getElementById('dateBtn').addEventListener('click', function(e) {
     openDatePicker();
 });
 
+function toIsoDate(yyyymmdd) {
+    if (!yyyymmdd || yyyymmdd.length !== 8) return '';
+    return `${yyyymmdd.slice(0, 4)}-${yyyymmdd.slice(4, 6)}-${yyyymmdd.slice(6, 8)}`;
+}
+
+function updateDateNavButtons() {
+    const prevBtn = document.getElementById('prevDateBtn');
+    const nextBtn = document.getElementById('nextDateBtn');
+    if (!prevBtn || !nextBtn) return;
+    const idx = availableDates.indexOf(currentDate);
+    // availableDates 为降序：[最新, ..., 最旧]
+    if (idx === -1) {
+        // 手动选到了无数据日：找相邻的有效交易日
+        const older = availableDates.find(d => d < currentDate);
+        const newer = [...availableDates].reverse().find(d => d > currentDate);
+        prevBtn.disabled = !older;
+        nextBtn.disabled = !newer;
+    } else {
+        prevBtn.disabled = idx >= availableDates.length - 1;
+        nextBtn.disabled = idx <= 0;
+    }
+}
+
+async function selectDate(date) {
+    if (!date || date.length !== 8) return;
+    currentDate = date;
+    _xueqiuLoaded = false;
+    const isoDate = toIsoDate(date);
+    const picker = document.getElementById('datePicker');
+    picker.value = isoDate;
+    document.getElementById('dateLabel').textContent = formatDateLabel(isoDate);
+    document.getElementById('statusText').textContent = '加载中...';
+    document.getElementById('statusText').className = 'text-slate-400 text-xs';
+    document.getElementById('statusDot').className = 'w-1.5 h-1.5 rounded-full bg-slate-600 pulse-dot';
+    updateDateNavButtons();
+
+    const data = await loadData(date);
+    if (data) {
+        renderAll(data);
+        if (_currentMainTab === '大V') loadXueqiuSummaries();
+    }
+}
+
+// ── 上一/下一交易日快捷翻页 ─────────────────────────────
+document.getElementById('prevDateBtn').addEventListener('click', function() {
+    const idx = availableDates.indexOf(currentDate);
+    const target = idx !== -1
+        ? availableDates[idx + 1]
+        : availableDates.find(d => d < currentDate);
+    if (target) selectDate(target);
+});
+
+document.getElementById('nextDateBtn').addEventListener('click', function() {
+    const idx = availableDates.indexOf(currentDate);
+    const target = idx !== -1
+        ? availableDates[idx - 1]
+        : [...availableDates].reverse().find(d => d > currentDate);
+    if (target) selectDate(target);
+});
+
 // ── 日期选择器事件 ──────────────────────────────────────
 document.getElementById('datePicker').addEventListener('change', async function() {
     const date = this.value.replace(/-/g, '');
+    if (!date) return;
     // 未来日期二次拦截（兜底：max 属性已阻止原生选择器，但防直接输入/脚本绕过）
     const today = new Date().toISOString().split('T')[0].replace(/-/g, '');
     if (date > today) {
@@ -2081,52 +2199,33 @@ document.getElementById('datePicker').addEventListener('change', async function(
         document.getElementById('statusDot').className = 'w-1.5 h-1.5 rounded-full bg-red-500';
         return;
     }
-    currentDate = date;
-    _xueqiuLoaded = false;
-    document.getElementById('dateLabel').textContent = formatDateLabel(this.value);
-    document.getElementById('statusText').textContent = '加载中...';
-    document.getElementById('statusDot').className = 'w-1.5 h-1.5 rounded-full bg-slate-600 pulse-dot';
-    const data = await loadData(date);
-    if (data) {
-        renderAll(data);
-        if (_currentMainTab === '大V') loadXueqiuSummaries();
-    }
+    await selectDate(date);
 });
 
 // ── 初始化 ──────────────────────────────────────────────
 async function init() {
-    initOfflineMode();
     setupFilterEvents();
 
-    if (!isOfflineMode || !window.__OFFLINE_DATA__) {
-        showError('无离线数据/请先运行管线');
+    const dates = await fetchAvailableDates();
+    if (dates.length === 0) {
+        showError('本地数据库暂无复盘数据，请先运行管线（或确认通过 python scripts/serve_local.py 打开）');
         return;
     }
 
-    const offlineDate = window.__OFFLINE_DATA__.date;
-    if (!offlineDate) {
-        showError('无离线数据/请先运行管线');
-        return;
-    }
-    currentDate = offlineDate;
-    const isoDate = offlineDate.slice(0,4) + '-' + offlineDate.slice(4,6) + '-' + offlineDate.slice(6,8);
     const picker = document.getElementById('datePicker');
-    picker.value = isoDate;
-    picker.disabled = true;  // 离线模式下禁用日期切换
-    document.getElementById('dateLabel').textContent = formatDateLabel(isoDate);
-    document.getElementById('statusText').textContent = '离线快照';
-    document.getElementById('statusDot').className = 'w-1.5 h-1.5 rounded-full bg-sky-500';
+    picker.disabled = false;
+    picker.max = new Date().toISOString().split('T')[0];
 
-    const data = await loadData(currentDate);
-    if (data) {
-        renderAll(data);
-        if (_currentMainTab === '大V') loadXueqiuSummaries();
-        const hashMatch = window.location.hash.match(/^#kline=([^&]+)(?:&date=([^&]+))?$/);
-        if (hashMatch) {
-            const hashTsCode = decodeURIComponent(hashMatch[1]);
-            const hashDate = hashMatch[2] ? decodeURIComponent(hashMatch[2]) : null;
-            setTimeout(() => openKlineModal(hashTsCode, null, hashDate), 200);
-        }
+    const urlDate = new URLSearchParams(window.location.search).get('date');
+    const initialDate = (urlDate && /^\d{8}$/.test(urlDate)) ? urlDate : dates[0];
+
+    await selectDate(initialDate);
+
+    const hashMatch = window.location.hash.match(/^#kline=([^&]+)(?:&date=([^&]+))?$/);
+    if (hashMatch) {
+        const hashTsCode = decodeURIComponent(hashMatch[1]);
+        const hashDate = hashMatch[2] ? decodeURIComponent(hashMatch[2]) : null;
+        setTimeout(() => openKlineModal(hashTsCode, null, hashDate), 200);
     }
 }
 
