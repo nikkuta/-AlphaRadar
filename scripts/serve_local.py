@@ -36,7 +36,8 @@ for _p in [_SRC_DIR, _CONFIG_DIR, str(_PROJECT_ROOT)]:
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from core.db import get_connection, init_db  # noqa: E402
+from core.db import get_connection, init_db, load_recent_theme_stock_map  # noqa: E402
+from radar.gate_logic import compute_freezing_point_alert  # noqa: E402
 
 
 # ==============================================================================
@@ -265,6 +266,22 @@ def build_report_payload(date: str) -> dict:
         ma10_signals = _read_signals(conn, date, "ma10_golden_pit")
         xueqiu = _read_xueqiu_summaries(conn, date)
 
+        # 打通近 3 日主线雷达 -> 信号池（只读展示字段，不参与打分）
+        theme_map = load_recent_theme_stock_map(conn, date, lookback_days=3)
+        for sig_list in (signals, ma10_signals):
+            for s in sig_list:
+                code6 = str(s.get("ts_code") or "").split(".")[0]
+                s["theme_match"] = theme_map.get(code6)
+            # 同策略内：真主线命中优先，其次普通主线命中，再按成交额降序
+            sig_list.sort(
+                key=lambda x: (
+                    1 if (x.get("theme_match") and x["theme_match"].get("is_main_theme")) else 0,
+                    1 if x.get("theme_match") else 0,
+                    float(x.get("amount") or 0),
+                ),
+                reverse=True,
+            )
+
         signal_codes = list({s["ts_code"] for s in signals + ma10_signals})
         kline_data = _read_kline_data(conn, signal_codes, date)
         rs_data = _read_rs_data(conn, signal_codes, date)
@@ -279,6 +296,13 @@ def build_report_payload(date: str) -> dict:
         )
         has_data = bool(has_exact_macro or has_exact_breadth or indices or signals or ma10_signals)
 
+        recent_widths = [b.get("width_50") for b in breadth[-5:] if b.get("width_50") is not None]
+        freezing_alert = compute_freezing_point_alert(
+            macro.get("breadth_gate") if macro else None,
+            macro.get("width_50") if macro else None,
+            recent_widths=recent_widths,
+        )
+
         return {
             "date": date,
             "has_data": has_data,
@@ -289,6 +313,8 @@ def build_report_payload(date: str) -> dict:
                 "count_250y_ma10": macro.get("count_250y_ma10") if macro else None,
                 "width_50": macro.get("width_50") if macro else None,
                 "width_50_ma10": macro.get("width_50_ma10") if macro else None,
+                "width_50_extreme": macro.get("width_50_extreme") if macro else "",
+                "freezing_alert": freezing_alert,
                 "index_close": macro.get("index_close") if macro else 0,
                 "index_pct_chg": (csi_all or {}).get("pct_chg", 0)
                 if csi_all
@@ -333,7 +359,16 @@ def build_kline_payload(ts_code: str, date: str, days: int = 250) -> dict:
 #  HTTP Handler
 # ==============================================================================
 
-_INDEX_HTML_PATH = _PROJECT_ROOT / "frontend" / "index.html"
+_FRONTEND_DIR = (_PROJECT_ROOT / "frontend").resolve()
+_INDEX_HTML_PATH = _FRONTEND_DIR / "index.html"
+_STATIC_MIME = {
+    ".js": "application/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".ico": "image/x-icon",
+    ".json": "application/json; charset=utf-8",
+}
 
 
 class AlphaRadarHandler(BaseHTTPRequestHandler):
@@ -353,17 +388,20 @@ class AlphaRadarHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _send_html(self, html_path: Path) -> None:
-        if not html_path.exists():
-            self._send_json({"error": f"Frontend not found: {html_path}"}, HTTPStatus.NOT_FOUND)
+    def _send_static(self, file_path: Path, content_type: str) -> None:
+        if not file_path.exists() or not file_path.is_file():
+            self._send_json({"error": f"File not found: {file_path.name}"}, HTTPStatus.NOT_FOUND)
             return
-        body = html_path.read_bytes()
+        body = file_path.read_bytes()
         self.send_response(HTTPStatus.OK)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Type", content_type)
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def _send_html(self, html_path: Path) -> None:
+        self._send_static(html_path, "text/html; charset=utf-8")
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
@@ -373,6 +411,17 @@ class AlphaRadarHandler(BaseHTTPRequestHandler):
         try:
             if path in ("/", "/index.html"):
                 self._send_html(_INDEX_HTML_PATH)
+                return
+
+            if path.startswith(("/js/", "/vendor/", "/css/")):
+                rel = path.lstrip("/")
+                target = (_FRONTEND_DIR / rel).resolve()
+                # 防止路径穿越
+                if _FRONTEND_DIR in target.parents:
+                    mime = _STATIC_MIME.get(target.suffix.lower(), "application/octet-stream")
+                    self._send_static(target, mime)
+                    return
+                self._send_json({"error": "Forbidden"}, HTTPStatus.FORBIDDEN)
                 return
 
             if path == "/api/dates":

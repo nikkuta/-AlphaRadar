@@ -553,6 +553,12 @@ def upsert_market_macro_daily(conn: sqlite3.Connection, row: dict):
     max_position_pct），改写宽度闸门字段（breadth_gate/width_50_ma10）。
     旧字段列保留，ON CONFLICT 不再更新它们，历史数据不受影响。
     """
+    if not row or not row.get("date"):
+        return
+    # 防呆: 禁止写入核心字段全为空的空壳记录
+    key_fields = ("breadth_gate", "index_close", "count_250y", "width_50", "total_amount")
+    if all(row.get(k) is None for k in key_fields):
+        return
     conn.execute(
         """
         INSERT INTO market_macro_daily (
@@ -746,6 +752,79 @@ def upsert_xueqiu_summaries(conn: sqlite3.Connection, rows: list):
         """,
         rows,
     )
+
+
+def load_recent_theme_stock_map(
+    conn: sqlite3.Connection,
+    date: str,
+    lookback_days: int = 3,
+) -> dict[str, dict]:
+    """读取 date 及之前最近 lookback_days 个有主线数据的交易日，构建 6 位代码 -> 主线命中信息映射。
+
+    返回: {
+        "300502": {
+            "cluster_name": "北美AI光模块/算力硬件",
+            "cluster_type": "绝对主线",
+            "is_main_theme": True,
+            "days_hit": 2,
+            "latest_date": "20261203",
+        },
+        ...
+    }
+    """
+    rows = conn.execute(
+        "SELECT date, theme_clusters FROM ai_radar_reports "
+        "WHERE date <= ? AND theme_clusters IS NOT NULL "
+        "ORDER BY date DESC LIMIT ?",
+        (date, lookback_days),
+    ).fetchall()
+
+    stock_map: dict[str, dict] = {}
+    hit_dates_map: dict[str, set[str]] = {}
+
+    for r_date, raw_json in rows:
+        if not raw_json:
+            continue
+        try:
+            parsed = json.loads(raw_json) if isinstance(raw_json, str) else raw_json
+            clusters = parsed.get("clusters", []) if isinstance(parsed, dict) else parsed
+            if not isinstance(clusters, list):
+                continue
+        except Exception:
+            continue
+
+        for c in clusters:
+            if not isinstance(c, dict):
+                continue
+            cname = str(c.get("cluster_name") or c.get("name") or "").strip()
+            ctype = str(c.get("cluster_type") or "").strip()
+            is_main = (
+                any(k in ctype for k in ("主线", "共振", "强化"))
+                and not any(k in ctype for k in ("噪音", "诱多", "分歧"))
+            )
+            for s in (c.get("stocks") or []):
+                if not isinstance(s, dict):
+                    continue
+                raw_code = str(s.get("code") or s.get("ts_code") or "").strip()
+                code6 = raw_code.split(".")[0]
+                if len(code6) != 6 or not code6.isdigit():
+                    continue
+                hit_dates_map.setdefault(code6, set()).add(str(r_date))
+                prev = stock_map.get(code6)
+                # 优先保留真主线，其次保留最新日期（rows 已按 date DESC 排序）
+                if prev is None or (is_main and not prev["is_main_theme"]):
+                    stock_map[code6] = {
+                        "cluster_name": cname,
+                        "cluster_type": ctype,
+                        "is_main_theme": is_main,
+                        "days_hit": 1,
+                        "latest_date": str(r_date),
+                    }
+
+    for code6, info in stock_map.items():
+        info["days_hit"] = len(hit_dates_map.get(code6, set()))
+
+    return stock_map
 
 
 # ── 快速验证 ────────────────────────────────────────────────────────────────────
