@@ -22,11 +22,11 @@ Tushare / 雪球
 
 | 不变量 | 说明 |
 |--------|------|
-| 唯一行情源 | `ts.pro_bar(adj='qfq')` 前复权；禁止本地二次复权 |
+| 唯一行情源 | `ts.pro_bar(adj='qfq')` 前复权（冷启动与除权自愈全量重拉）；日常未除权单日增量允许走 `pro.daily(trade_date=)` + `pro.adj_factor(trade_date=)` 批量校验追加，禁止本地手工二次复权 |
 | RS 公式 | `RS1=CLOSE/INDEXC; RSS=SMA(RS1,20); RS=((RS1/RSS)-1)*10` |
 | 量比分母 | 前一日 MA5：`vol[-1] / vol_ma5[-2]` |
 | AI 不打分 | LLM 只做摘要/聚类/概念标签，不参与确定性打分 |
-| 无云依赖 | 不得依赖 Supabase/Vercel/公网服务（Tushare/DeepSeek/Embedding/飞书 webhook/雪球除外） |
+| 无云依赖 | 不得依赖 Supabase/Vercel/公网服务（Tushare/DeepSeek/飞书 webhook/雪球除外） |
 
 ---
 

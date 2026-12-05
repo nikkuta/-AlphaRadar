@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "alpharadar"
+version = "3.18.0"
+description = "AlphaRadar - A 股盘后量化复盘与动量雷达系统"
+requires-python = ">=3.11"
+dependencies = [
+    "pandas>=2.0.0,<3.0.0",
+    "numpy>=1.24.0",
+    "python-dateutil>=2.8.0",
+    "psutil>=5.9.0",
+    "tushare>=1.4.0",
+    "python-dotenv>=1.0.0",
+    "requests>=2.31.0",
+    "DrissionPage>=4.0.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]

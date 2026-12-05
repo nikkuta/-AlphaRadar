@@ -11,7 +11,6 @@ AlphaRadar V3.16 — 全自动管线 (Pipeline)
   Step 4: theme_radar.py           (主线雷达 TOP100+AI聚类)
   Step 4c: concept_only.py         (AI 概念聚类)
   Step 4d: signal_pool_summary.py  (信号池 AI 总结)
-  Step 8: generate_report_html.py  (生成本地离线 HTML 报告)
   Step 9: send_report.py           (飞书机器人推送)
 用法:
     python pipeline.py                          # 盘后全流程
@@ -19,8 +18,7 @@ AlphaRadar V3.16 — 全自动管线 (Pipeline)
     python pipeline.py --skip-radar             # 跳过趋势判定
     python pipeline.py --skip-theme             # 跳过主线雷达
     python pipeline.py --skip-signal-summary    # 跳过信号池 AI 总结
-    python pipeline.py --skip-report            # 跳过 HTML 生成和飞书推送
-    python pipeline.py --skip-feishu-push       # 只跳过飞书推送，保留 HTML
+    python pipeline.py --skip-feishu-push       # 跳过飞书推送 (兼容别名 --skip-report)
     python pipeline.py --skip-backfill          # 跳过 pending 历史回填
     python pipeline.py --backfill-days 5        # 只回填最近 5 个交易日的 pending
     python pipeline.py --scan-limit 100         # 调试: 只扫前100只
@@ -202,13 +200,15 @@ def _fill_pipeline_gaps(target_date: str, **skip_flags):
 
     from core.db import get_connection
     conn = get_connection()
-    # market_breadth 是管线每日必出产物，比 signals 更能代表“管线已跑完”
-    cursor = conn.execute(
-        "SELECT DISTINCT date FROM market_breadth WHERE date >= ? AND date < ? ORDER BY date",
-        (ANCHOR_DATE, target_date),
-    )
-    existing = set(row[0] for row in cursor.fetchall())
-    conn.close()
+    try:
+        # market_breadth 是管线每日必出产物，比 signals 更能代表“管线已跑完”
+        cursor = conn.execute(
+            "SELECT DISTINCT date FROM market_breadth WHERE date >= ? AND date < ? ORDER BY date",
+            (ANCHOR_DATE, target_date),
+        )
+        existing = set(row[0] for row in cursor.fetchall())
+    finally:
+        conn.close()
 
     missing = [d for d in past_days if d not in existing]
 
@@ -226,12 +226,13 @@ def _fill_pipeline_gaps(target_date: str, **skip_flags):
         print(f"\n[GAP-FILL] ======== 补跑 {gap_date} ({i}/{len(missing)}) ========")
         run_pipeline(
             date=gap_date,
-            skip_feishu=True,  # 历史日期无法拉取飞书消息
-            skip_chat=True,     # 缺口补跑不启动对话服务
+            skip_xueqiu=True,        # 历史日期不重复抓雪球
             skip_radar=skip_flags.get("skip_radar", False),
             skip_theme=skip_flags.get("skip_theme", False),
             skip_signal_summary=skip_flags.get("skip_signal_summary", False),
-            skip_sync=skip_flags.get("skip_sync", False),
+            skip_report=True,        # 缺口补跑不重复生成报告和推飞书
+            skip_feishu_push=True,
+            skip_preflight=True,
             _is_gap_fill=True,
         )
 
@@ -692,6 +693,15 @@ def run_pipeline(
         _log_pipeline_start(date, lock_acquired=True)
         atexit.register(release_pipeline_lock)
 
+        def _handle_term(signum, frame):
+            release_pipeline_lock()
+            sys.exit(128 + signum)
+
+        try:
+            signal.signal(signal.SIGTERM, _handle_term)
+        except (ValueError, OSError):
+            pass
+
     # ── 缺口检测与自动回填（仅主流程触发，缺口补跑时跳过以免递归）──
     if not _is_gap_fill:
         _fill_pipeline_gaps(
@@ -700,12 +710,6 @@ def run_pipeline(
             skip_theme=skip_theme,
             skip_signal_summary=skip_signal_summary,
         )
-
-    # 无显式日期且未指定 since_hours → 默认 24h 时间窗
-    if since_hours is None and not _is_gap_fill:
-        since_hours = 24
-    elif _is_gap_fill:
-        since_hours = 0  # 缺口补跑不等待 Tushare 数据就绪
 
     # ── 待补数据回填：补齐历史交易日缺失的 daily_indicators / rs_daily ──
     if not _is_gap_fill and not skip_backfill:
@@ -740,17 +744,25 @@ def run_pipeline(
     except Exception as e:
         print(f"[NOTIFY] 发送启动通知时出错: {e}")
 
-    # ── 数据就绪预检：确保 Tushare 今天日线已更新 ────────────────────────────
-    print(f"\n[PIPELINE] [WAIT] 等待 Tushare 日线数据就绪 ({date})...")
-    if not _wait_for_tushare_data(date):
-        print(f"[PIPELINE] [WARN] Tushare 数据尚未更新，仍将继续执行（可能使用前一日数据）")
-        # 不致命，继续跑——数据可能是非交易日延迟
+    # ── 数据就绪预检：确保 Tushare 今天日线已更新（缺口补跑跳过等待）────────
+    if not _is_gap_fill:
+        print(f"\n[PIPELINE] [WAIT] 等待 Tushare 日线数据就绪 ({date})...")
+        if not _wait_for_tushare_data(date):
+            print(f"[PIPELINE] [WARN] Tushare 数据尚未更新，仍将继续执行（可能使用前一日数据）")
+            # 不致命，继续跑——数据可能是非交易日延迟
 
     # Phase 4: 前置校验
     if not skip_preflight:
         print(f"\n[PIPELINE] [PREFLIGHT] 运行管线前置校验...")
         preflight_cmd = [sys.executable, "-u", "scripts/preflight.py", date]
-        preflight_result = subprocess.run(preflight_cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        preflight_result = subprocess.run(
+            preflight_cmd,
+            cwd=str(PROJECT_ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
         print(preflight_result.stdout)
         if preflight_result.returncode != 0:
             print("[PIPELINE] [PREFLIGHT] [FAIL] 前置校验失败，管线终止")
@@ -762,19 +774,60 @@ def run_pipeline(
     # ── WAL checkpoint: 确保前序 backfill/gap-fill 连接已完全释放 ──
     # 避免 scan 子进程在 Windows 下因 WAL 未刷盘而写库被锁 (database is locked)
     try:
-        import sqlite3 as _sqlite3
-        _wal_conn = _sqlite3.connect(str(PROJECT_ROOT / "cache" / "alpha_radar.db"))
-        _wal_conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
-        _wal_conn.close()
+        from core.db import get_connection, wal_checkpoint
+        _wal_conn = get_connection()
+        try:
+            wal_checkpoint(_wal_conn)
+        finally:
+            _wal_conn.close()
         print("[PIPELINE] [WAL] checkpoint 完成，DB 已刷新")
     except Exception as _e:
         print(f"[PIPELINE] [WAL] checkpoint 跳过: {_e}")
 
-    # ── Step 1: 全市场扫描 ────────────────────────────────
+    # ── Step 1（全市场扫描）与 Step 2/2c（雪球抓取+摘要）并行执行 ──────────────
+    # 运行 scan 前清理旧状态文件，避免 scan 提前 return 0 时误用历史 status 文件
+    scan_status_file = PROJECT_ROOT / "cache" / f"scan_status_{date}.json"
+    if scan_status_file.exists():
+        try:
+            scan_status_file.unlink()
+        except OSError:
+            pass
+
     scan_cmd = [sys.executable, "-u", "scripts/scan_market.py", date]
     if scan_limit > 0:
         scan_cmd.append(f"--scan-limit={scan_limit}")
-    results["scan"] = _run_step("Step 1: 全市场扫描 (Tushare)", scan_cmd)
+
+    def _run_xueqiu_branch() -> tuple[dict, dict]:
+        xueqiu_date = f"{date[:4]}-{date[4:6]}-{date[6:8]}"  # YYYYMMDD → YYYY-MM-DD
+        xueqiu_script = str(PROJECT_ROOT / "src" / "crawlers" / "xueqiu_adapter.py")
+        xq_res = _run_step_capture(
+            "Step 2: 雪球大V动态抓取",
+            [sys.executable, "-u", xueqiu_script, xueqiu_date],
+            timeout=300,
+        )
+        if not xq_res.get("success"):
+            xq_sum_res = {"success": True, "duration": 0, "message": "Skipped"}
+        else:
+            summary_script = str(PROJECT_ROOT / "src" / "ai" / "xueqiu_summarizer.py")
+            xq_sum_res = _run_step_capture(
+                "Step 2c: 雪球大V AI 摘要",
+                [sys.executable, "-u", summary_script, xueqiu_date],
+                timeout=300,
+            )
+        return xq_res, xq_sum_res
+
+    if skip_xueqiu:
+        results["scan"] = _run_step("Step 1: 全市场扫描 (Tushare)", scan_cmd)
+        print(f"\n[SKIP] Step 2: 雪球大V动态抓取 (--skip-xueqiu)")
+        results["xueqiu"] = {"success": True, "duration": 0, "message": "Skipped"}
+        print(f"\n[SKIP] Step 2c: 雪球大V AI 摘要 (--skip-xueqiu)")
+        results["xueqiu_summary"] = {"success": True, "duration": 0, "message": "Skipped"}
+    else:
+        print("\n[PIPELINE] 并行启动: Step 1 全市场扫描 + Step 2/2c 雪球大V抓取与摘要")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            xq_future = pool.submit(_run_xueqiu_branch)
+            results["scan"] = _run_step("Step 1: 全市场扫描 (Tushare)", scan_cmd)
+            results["xueqiu"], results["xueqiu_summary"] = xq_future.result()
 
     scan_ok = results["scan"]["success"]
 
@@ -782,7 +835,6 @@ def run_pipeline(
     # scan 子进程可能因超时/异常退出并留下部分数据，必须确认 scanned_count 达到预期
     MIN_SCAN_RATIO = float(os.getenv("MIN_SCAN_RATIO", "0.90"))
     if scan_ok:
-        scan_status_file = PROJECT_ROOT / "cache" / f"scan_status_{date}.json"
         if not scan_status_file.exists():
             print(f"[PIPELINE] [CRITICAL] 未找到 scan 完成标记: {scan_status_file}")
             scan_ok = False
@@ -806,29 +858,9 @@ def run_pipeline(
         print("[PIPELINE] [CRITICAL] 全市场扫描失败或未完成！")
         print("[PIPELINE] 下游步骤（market_radar / theme_radar / concept_only / signal_pool_summary）")
         print("[PIPELINE] 依赖 scan 产出的 snapshot_today.csv + signals + market_breadth，")
-        print("[PIPELINE] scan 失败时继续执行会使用陈旧数据，导致前端展示错误数据。")
+        print("[PIPELINE] scan 失败时继续执行会使用陈旧数据，导致报告展示错误数据。")
         print("[PIPELINE] 阻断所有依赖 scan 的下游步骤。")
         print()
-
-    # ── Step 2: 雪球大V动态抓取（不依赖 scan，与 scan 并行可节省时间）────────────
-    if skip_xueqiu:
-        print(f"\n[SKIP] Step 2: 雪球大V动态抓取 (--skip-xueqiu)")
-        results["xueqiu"] = {"success": True, "duration": 0, "message": "Skipped"}
-    else:
-        xueqiu_date = f"{date[:4]}-{date[4:6]}-{date[6:8]}"  # YYYYMMDD → YYYY-MM-DD
-        xueqiu_script = str(PROJECT_ROOT / "src" / "crawlers" / "xueqiu_adapter.py")
-        xueqiu_cmd = [sys.executable, "-u", xueqiu_script, xueqiu_date]
-        results["xueqiu"] = _run_step("Step 2: 雪球大V动态抓取", xueqiu_cmd, timeout=300)
-
-    # ── Step 2c: 雪球大V AI 摘要（依赖 Step 2，不依赖 scan）──────────────────
-    if skip_xueqiu or not results.get("xueqiu", {}).get("success"):
-        print(f"\n[SKIP] Step 2c: 雪球大V AI 摘要（抓取未执行或失败）")
-        results["xueqiu_summary"] = {"success": True, "duration": 0, "message": "Skipped"}
-    else:
-        xueqiu_date = f"{date[:4]}-{date[4:6]}-{date[6:8]}"  # YYYYMMDD → YYYY-MM-DD
-        summary_script = str(PROJECT_ROOT / "src" / "ai" / "xueqiu_summarizer.py")
-        summary_cmd = [sys.executable, "-u", summary_script, xueqiu_date]
-        results["xueqiu_summary"] = _run_step("Step 2c: 雪球大V AI 摘要", summary_cmd, timeout=300)
 
     # ── scan 失败阻断检查：以下步骤依赖 scan 产出 ───────────────────────────
     if not scan_ok:
@@ -841,7 +873,7 @@ def run_pipeline(
         print(f"[BLOCKED] Step 4: 主线雷达 — scan 失败，阻断")
         print(f"[BLOCKED] Step 4c: AI 概念聚类 — scan 失败，阻断")
         print(f"[BLOCKED] Step 4d: 信号池 AI 总结 — scan 失败，阻断")
-        print(f"[WARN] Step 8: HTML 报告 — scan 失败但继续执行，雪球等独立数据源仍可生成报告")
+        print(f"[WARN] Step 9: 飞书推送 — scan 失败但继续执行，雪球等独立数据源仍可推送")
     else:
         # ── Step 3: 大盘趋势 ──────────────────────────────────────────────────
         if skip_radar:
@@ -871,17 +903,10 @@ def run_pipeline(
             signal_summary_cmd = [sys.executable, "-u", "scripts/signal_pool_summary.py", date]
             results["signal_summary"] = _run_step("Step 4d: 信号池 AI 总结", signal_summary_cmd, timeout=300)
 
-    # ── Step 8: 生成本地离线 HTML 报告 ─────────────────────────────────────────
-    if skip_report:
-        print(f"\n[SKIP] Step 8: 生成本地离线 HTML 报告 (--skip-report)")
-        results["report"] = {"success": True, "duration": 0, "message": "Skipped"}
-    else:
-        report_cmd = [sys.executable, "-u", "scripts/generate_report_html.py", date]
-        results["report"] = _run_step("Step 8: 生成本地离线 HTML 报告", report_cmd, timeout=300)
-
-    # ── Step 9: 飞书机器人推送 ─────────────────────────────────────────────────
-    if skip_feishu_push:
-        print(f"\n[SKIP] Step 9: 飞书机器人推送 (--skip-feishu-push)")
+    # ── Step 9: 飞书机器人推送（保留 --skip-report 作为兼容别名）───────────
+    if skip_report or skip_feishu_push:
+        reason = "--skip-report" if skip_report else "--skip-feishu-push"
+        print(f"\n[SKIP] Step 9: 飞书机器人推送 ({reason})")
         results["feishu_push"] = {"success": True, "duration": 0, "message": "Skipped"}
     else:
         push_cmd = [sys.executable, "-u", "scripts/send_report.py", date]
@@ -891,7 +916,7 @@ def run_pipeline(
     total_duration = time.time() - total_start
 
     print(f"\n{'#'*60}")
-    print(f"#  AlphaRadar V1 — 管线执行报告")
+    print(f"#  AlphaRadar V3.16 — 管线执行报告")
     print(f"{'#'*60}")
     print(f"  日期: {date}")
     print(f"  总耗时: {total_duration:.1f}s ({total_duration/60:.1f}分钟)")
@@ -944,7 +969,6 @@ if __name__ == "__main__":
     args = sys.argv[1:]
 
     date = None
-    skip_feishu = "--skip-feishu" in args
     skip_xueqiu = "--skip-xueqiu" in args
     skip_radar = "--skip-radar" in args
     skip_theme = "--skip-theme" in args

@@ -6,13 +6,13 @@
 
 ## 1. 项目概述
 
-**AlphaRadar** 是一个 A 股盘后量化复盘系统，当前版本 **V3.16**，核心目标是从全市场日线中筛选出放量突破百日新高的动量股，围绕大盘雷达、主线雷达、概念等多维度复盘，产出**本地离线 HTML 报告**（`reports/YYYYMMDD.html`）并通过**飞书机器人分条推送**（大盘/主线/选股/大V 共 4 条卡片消息）。
+**AlphaRadar** 是一个 A 股盘后量化复盘系统，当前版本 **V3.17**，核心目标是从全市场日线中筛选出放量突破百日新高的动量股，围绕大盘雷达、主线雷达、概念等多维度复盘，提供**本地 Web 复盘界面**（`scripts/serve_local.py` + `frontend/index.html`）并通过**飞书机器人分条推送**（大盘/主线/选股/大V 共 4 条卡片消息）。
 
 系统强调**可审计、可回测、低幻觉**：核心金融逻辑全部用确定性公式实现，LLM 仅用于摘要与聚类，不参与任何打分。
 
-> 🆕 **V3.16 架构瘦身（2026-07-28）**：已删除前端公网部署（Vercel/Supabase/ECS）、飞书小作文爬虫（`feishu_spider/`、`feishu_adapter.py`）、情绪匹配（`sentiment_only.py`、`sentiment_summarizer.py`）与 AI 对话代理（`app.py`）；系统回归纯本地运行。详见 `docs/变更说明_V3.16_架构瘦身_20260728.md`。
+> 🆕 **V3.17 本地 Web 复盘升级**：移除每日静态 HTML 生成（`scripts/generate_report_html.py`、`reports/`）与命令行历史查询（`scripts/query_history.py`），改为极简本地 Web 服务（`scripts/serve_local.py`）直连 SQLite，前端单页动态加载并支持交易日切换。
 
-数据总线（🆕 V3.16）：
+数据总线（🆕 V3.17）：
 
 ```
 Tushare API
@@ -20,9 +20,8 @@ Tushare API
 CSV 本地缓存 (cache/daily/*.csv, cache/index_daily/*.csv)
     ↓
 SQLite (cache/alpha_radar.db)
-    ├──→ 本地离线 HTML 报告 (reports/YYYYMMDD.html)
-    ├──→ 飞书机器人推送 (4 条卡片：大盘/主线/选股/大V)
-    └──→ 本地历史查询 (scripts/query_history.py)
+    ├──→ 本地 Web 复盘服务 (scripts/serve_local.py -> frontend/index.html)
+    └──→ 飞书机器人推送 (4 条卡片：大盘/主线/选股/大V)
 ```
 
 ---
@@ -44,12 +43,12 @@ SQLite (cache/alpha_radar.db)
 
 > ~~Supabase / FastAPI / uvicorn / httpx~~ — 🆕 V3.16 已随云同步与 AI 对话代理一并删除，见 `requirements.txt` 末尾注释。
 
-### 2.2 离线报告模板（原前端）
+### 2.2 本地复盘前端
 
-- 🆕 V3.16：公网前端部署已删除（~~Vercel 托管、Supabase JS SDK、`vercel.json` rewrite~~）
-- `frontend/index.html` 保留为**离线报告模板**：`scripts/generate_report_html.py` 将当日 SQLite 数据注入模板，生成 `reports/YYYYMMDD.html`，双击即可离线打开
+- 🆕 V3.17：`scripts/serve_local.py` 基于 Python 标准库 `ThreadingHTTPServer` 提供本地 HTTP 服务（零新增依赖），直接查询 SQLite 暴露 `/api/dates`、`/api/report`、`/api/kline` 接口
+- `frontend/index.html` 直接通过本地 API 拉取当日及任意历史交易日数据，支持日历选择与上一/下一交易日快捷翻页
 - Tailwind CSS / ECharts（CDN）
-- 原生 JavaScript（约 3000 行内联逻辑）
+- 原生 JavaScript（内联逻辑）
 
 ### 2.3 外部服务
 
@@ -86,9 +85,7 @@ AlphaRadar/
 │   └── ...
 │
 ├── frontend/
-│   └── index.html                  # 离线报告模板（🆕 V3.16：不再公网部署，~~vercel.json~~ 已删除）
-│
-├── reports/                        # 🆕 V3.16 本地离线 HTML 报告输出目录（reports/YYYYMMDD.html）
+│   └── index.html                  # 本地 Web 复盘前端（🆕 V3.17：由 serve_local.py 提供动态数据）
 │
 │   ~~feishu_spider/~~              # ❌ V3.16 已删除（独立飞书爬虫）
 │
@@ -118,14 +115,13 @@ AlphaRadar/
 ├── scripts/                        # CLI 入口与运维脚本
 │   ├── pipeline.py                 # 每日盘后主流程编排
 │   ├── scan_market.py              # 全市场扫描
-│   ├── generate_report_html.py     # 🆕 V3.16 本地离线 HTML 报告生成
+│   ├── serve_local.py              # 🆕 V3.17 本地 Web 复盘服务（直连 SQLite）
 │   ├── send_report.py              # 🆕 V3.16 飞书机器人分条推送（4 条卡片）
-│   ├── query_history.py            # 🆕 V3.16 本地历史查询（控制台/临时 HTML）
 │   ├── preflight.py                # 管线前置校验
 │   ├── pre-commit                  # Git hook 模板
 │   └── ...                         # 回填、归档、导出等工具脚本
-│   ~~sync_to_supabase.py~~         # ❌ V3.16 已删除（SQLite → Supabase 同步）
-│   ~~audit_doc_drift.py~~          # ❌ V3.16 已删除（文档漂移检测）
+│   ~~generate_report_html.py~~     # ❌ V3.17 已删除（改由 serve_local.py 动态提供）
+│   ~~query_history.py~~            # ❌ V3.17 已删除（前端直接切换历史日期）
 │
 └── tests/
     ├── smoke_test.py               # SACRED 不变量冒烟测试
@@ -166,31 +162,24 @@ python scripts/pipeline.py 20260624 --skip-preflight
 # 全市场扫描
 python scripts/scan_market.py 20260624
 
-# 生成本地离线 HTML 报告（reports/YYYYMMDD.html）🆕 V3.16
-python scripts/generate_report_html.py 20260624
+# 启动本地 Web 复盘服务（默认 http://127.0.0.1:8765）🆕 V3.17
+python scripts/serve_local.py --open
 
 # 飞书机器人分条推送（4 条卡片：大盘/主线/选股/大V）🆕 V3.16
 python scripts/send_report.py 20260624
 python scripts/send_report.py 20260624 --dry   # 只打印不发送
 
-# 本地历史查询（控制台文本输出 / 生成临时 HTML 并打开浏览器）🆕 V3.16
-python scripts/query_history.py 20260624
-python scripts/query_history.py 20260624 --html
-
 # 修复历史日期主线雷达错配（重新生成并写入 SQLite）
 python scripts/repair_theme_radar.py 20260624
 
 # 雪球大 V 动态抓取（可独立运行）+ AI 摘要
-python src/crawlers/xueqiu_adapter.py 20260624
+python src/crawlers/xueqiu_adapter.py 2026-06-24
 ```
 
-### 4.4 本地报告与推送 🆕 V3.16
+### 4.4 本地复盘与推送 🆕 V3.17
 
-~~对话代理服务（`python app.py`）已删除。~~ V3.16 起复盘产出为两个本地出口：
-
-- **离线 HTML 报告**：`reports/YYYYMMDD.html`，由 `frontend/index.html` 模板 + 当日 SQLite 数据渲染，双击即可打开，无需网络与 Supabase；同日重复生成覆盖旧文件
-- **飞书分条推送**：`src/core/notify.py` 的 `send_daily_report()` 通过自定义机器人 webhook 发送 4 条卡片消息（大盘 / 主线 / 选股 / 大V），需配置 `FEISHU_WEBHOOK_URL`
-- 两者均由 `pipeline.py` 末尾步骤自动调用（Step 8 生成报告 → Step 9 推送）
+- **本地 Web 复盘**：运行 `python scripts/serve_local.py --open`，浏览器打开 `http://127.0.0.1:8765` 直接查看当日复盘并切换任意历史交易日，无需生成静态 HTML 文件
+- **飞书分条推送**：`src/core/notify.py` 的 `send_daily_report()` 通过自定义机器人 webhook 发送 4 条卡片消息（大盘 / 主线 / 选股 / 大V），由 `pipeline.py` Step 9 自动调用，需配置 `FEISHU_WEBHOOK_URL`
 
 ### 4.5 测试
 
@@ -347,8 +336,8 @@ V3.16 起系统不再有任何公网部署：~~前端 Vercel 托管（`deploy-fr
 | 规则 | 值 / 说明 |
 |------|-----------|
 | RS 公式 | `RS = ((CLOSE/INDEXC) / SMA(RS1,20) - 1) × 10` |
-| 唯一数据源 | `ts.pro_bar(adj='qfq')` 前复权；禁止本地二次复权 |
-| 市值前置过滤 | 总市值 ≥ 100亿参与五关粗筛；小盘股仍计算指标 |
+| 唯一数据源 | `ts.pro_bar(adj='qfq')` 前复权（冷启动/除权自愈）+ 日常未除权 `pro.daily`+`pro.adj_factor` 批量增量；禁止本地手工二次复权 |
+| 市值前置过滤 | 总市值 ≥ 100亿参与五关粗筛（≥ 300亿 + 非ST参与 MA10 黄金坑）；小盘股仍计算指标 |
 | 量比分母 | 前一日 MA5：`vol[-1] / vol_ma5[-2]` |
 
 ---
@@ -358,12 +347,11 @@ V3.16 起系统不再有任何公网部署：~~前端 Vercel 托管（`deploy-fr
 | 目标 | 命令 |
 |------|------|
 | 跑完当天完整流程 | `python scripts/pipeline.py 20260624` |
-| 生成离线 HTML 报告 | `python scripts/generate_report_html.py 20260624` |
+| 启动本地 Web 复盘服务 | `python scripts/serve_local.py --open` |
 | 飞书分条推送（4 条卡片） | `python scripts/send_report.py 20260624`（`--dry` 只打印） |
-| 查询历史复盘 | `python scripts/query_history.py 20260624`（`--html` 打开浏览器） |
 | 修复历史日期主线雷达错配 | `python scripts/repair_theme_radar.py 20260624` |
 | 回填历史指标 | `python scripts/backfill_historical_indicators.py` |
-| 回填 market_breadth | `python scripts/compute_historical_breadth.py` |
+| 导出历史 market_breadth | `python scripts/compute_historical_breadth.py` |
 | 清理旧数据 | `python cleanup_old_data.py` |
 | 验证不变量 | `python tests/smoke_test.py` |
 | 检查能否起飞 | `python scripts/preflight.py 20260624` |

@@ -52,6 +52,9 @@ def audit_file(csv_path: Path) -> dict:
 
     result["rows_before"] = len(df)
 
+    # 先按 trade_date 排序再计算掩码，避免排序后用旧索引误删正常交易日
+    df = df.sort_values("trade_date").reset_index(drop=True)
+
     # ── 检测 1: 非交易日行（周六 weekday=5, 周日 weekday=6）──
     weekend_mask = pd.to_datetime(df["trade_date"], format="%Y%m%d").dt.weekday >= 5
     if weekend_mask.any():
@@ -62,9 +65,6 @@ def audit_file(csv_path: Path) -> dict:
             result["weekend_rows"].append((d, weekday_names[wd]))
 
     # ── 检测 2: 相邻行 OHLC 全等 ──
-    # 按 trade_date 排序后逐行比较
-    df = df.sort_values("trade_date").reset_index(drop=True)
-
     dup_indices = []
     for i in range(1, len(df)):
         curr = df.iloc[i]

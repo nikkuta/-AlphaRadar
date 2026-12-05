@@ -220,11 +220,32 @@ def get_daily_data(
                             new_df = pd.DataFrame()  # 全部是假数据
 
                     if not new_df.empty:
-                        df = pd.concat([df, new_df], ignore_index=True)
-                        df.drop_duplicates(subset=["trade_date"], keep="last", inplace=True)
-                        df.sort_values("trade_date", ascending=True, inplace=True)
-                        df.reset_index(drop=True, inplace=True)
-                        df.to_csv(cache_file, index=False, encoding="utf-8-sig")
+                        # 除权自愈检测：新拉取首行的 pre_close 若与旧缓存末行 close 偏差 > 0.5%，
+                        # 说明期间发生分红/送股除权，增量拼接会导致前复权基准断裂，改为全量重拉。
+                        ex_div_detected = False
+                        if cache_last is not None and "pre_close" in new_df.columns:
+                            try:
+                                prev_c = float(cache_last["close"])
+                                first_pre_c = float(new_df.iloc[0]["pre_close"])
+                                if prev_c > 0 and first_pre_c > 0 and abs(first_pre_c - prev_c) / prev_c > 0.005:
+                                    ex_div_detected = True
+                            except (TypeError, ValueError):
+                                pass
+
+                        if ex_div_detected:
+                            print(f"[EX-DIV] {ts_code} 检测到除权断层，全量重拉 qfq ({start_date}~{end_date})")
+                            full_df = _fetch_pro_bar(start_date, end_date)
+                            if full_df is not None and not full_df.empty:
+                                full_df.sort_values("trade_date", ascending=True, inplace=True)
+                                full_df.reset_index(drop=True, inplace=True)
+                                full_df.to_csv(cache_file, index=False, encoding="utf-8-sig")
+                                return full_df
+                        else:
+                            df = pd.concat([df, new_df], ignore_index=True)
+                            df.drop_duplicates(subset=["trade_date"], keep="last", inplace=True)
+                            df.sort_values("trade_date", ascending=True, inplace=True)
+                            df.reset_index(drop=True, inplace=True)
+                            df.to_csv(cache_file, index=False, encoding="utf-8-sig")
 
             # 按日期范围过滤
             df = df[(df["trade_date"] >= start_date) & (df["trade_date"] <= end_date)]
@@ -247,13 +268,157 @@ def get_daily_data(
     return df
 
 
+try:
+    from core.ex_div_logic import is_ex_dividend_event  # noqa: E402
+except ImportError:
+    from ex_div_logic import is_ex_dividend_event  # noqa: E402
+
+
+def fetch_daily_batch_snapshot(trade_date: str, prev_trade_date: str | None = None) -> dict | None:
+    """盘后批量拉取全市场当日日线与复权因子（仅 2~3 次 API 调用）。
+
+    用途：
+      为全市场日常增量扫描提供零逐股 API 调用的数据源；
+      配合 adj_factor 变化检测，未除权个股直接追加当日行，除权/缺失个股回退 pro_bar(adj='qfq') 全量重拉。
+
+    失败时返回 None，调用方自动降级回逐只 get_daily_data()。
+    """
+    try:
+        df_daily = pro.daily(trade_date=trade_date)
+        time.sleep(TUSHARE_API_SLEEP)
+        if df_daily is None or df_daily.empty:
+            print(f"[BATCH-FETCH] pro.daily({trade_date}) 返回空数据，降级为逐股模式")
+            return None
+
+        df_adj_today = pro.adj_factor(trade_date=trade_date, fields="ts_code,trade_date,adj_factor")
+        time.sleep(TUSHARE_API_SLEEP)
+        adj_today = (
+            dict(zip(df_adj_today["ts_code"].astype(str), df_adj_today["adj_factor"].astype(float)))
+            if df_adj_today is not None and not df_adj_today.empty
+            else {}
+        )
+
+        adj_prev = {}
+        if prev_trade_date:
+            df_adj_prev = pro.adj_factor(trade_date=prev_trade_date, fields="ts_code,trade_date,adj_factor")
+            time.sleep(TUSHARE_API_SLEEP)
+            if df_adj_prev is not None and not df_adj_prev.empty:
+                adj_prev = dict(zip(df_adj_prev["ts_code"].astype(str), df_adj_prev["adj_factor"].astype(float)))
+
+        df_daily["ts_code"] = df_daily["ts_code"].astype(str)
+        df_daily["trade_date"] = df_daily["trade_date"].astype(str)
+        daily_map = {row["ts_code"]: row for row in df_daily.to_dict("records")}
+
+        print(
+            f"[BATCH-FETCH] [OK] 批量拉取完成 ({trade_date}): "
+            f"daily={len(daily_map)} 只, adj_today={len(adj_today)} 只, adj_prev={len(adj_prev)} 只"
+        )
+        return {
+            "trade_date": trade_date,
+            "prev_trade_date": prev_trade_date,
+            "daily": daily_map,
+            "adj_today": adj_today,
+            "adj_prev": adj_prev,
+        }
+    except Exception as e:
+        print(f"[BATCH-FETCH] [WARN] 批量拉取失败 ({trade_date}): {e}，降级为逐股模式")
+        return None
+
+
+def get_daily_data_fast(
+    ts_code: str,
+    start_date: str,
+    end_date: str,
+    batch_ctx: dict | None = None,
+) -> pd.DataFrame:
+    """支持全市场批量增量与除权自愈的日线获取函数。
+
+    当 batch_ctx 可用、缓存恰好滞后 1 个交易日（cache_max == prev_trade_date）且未除权时，
+    直接将 batch_ctx 中的当日行追加写入缓存（0 次额外 API 调用）；
+    其余场景（除权、缺多日、无缓存）自动走 ts.pro_bar(adj='qfq') 全量重拉或增量补齐。
+    """
+    if not batch_ctx or batch_ctx.get("trade_date") != end_date:
+        return get_daily_data(ts_code, start_date, end_date)
+
+    cache_file = DAILY_CACHE_DIR / f"{ts_code}.csv"
+    prev_trade_date = batch_ctx.get("prev_trade_date")
+    daily_row = batch_ctx.get("daily", {}).get(ts_code)
+
+    if cache_file.exists():
+        try:
+            df = pd.read_csv(cache_file, dtype={"ts_code": str, "trade_date": str})
+            if df.empty:
+                raise ValueError("empty cache")
+            df.sort_values("trade_date", ascending=True, inplace=True)
+            df.reset_index(drop=True, inplace=True)
+            cache_max = str(df["trade_date"].iloc[-1])
+        except (pd.errors.EmptyDataError, pd.errors.ParserError, ValueError, OSError):
+            return get_daily_data(ts_code, start_date, end_date)
+
+        # 缓存已覆盖 end_date，直接切片返回
+        if cache_max >= end_date:
+            out = df[(df["trade_date"] >= start_date) & (df["trade_date"] <= end_date)].reset_index(drop=True)
+            return out
+
+        # 缓存恰好覆盖到前一交易日：优先走零 API 批量追加或除权全量自愈
+        if prev_trade_date and cache_max == prev_trade_date:
+            if daily_row is None:
+                # 当日停牌/无成交，直接返回缓存（调用方会据此标记 pending/跳过）
+                return df[(df["trade_date"] >= start_date) & (df["trade_date"] <= end_date)].reset_index(drop=True)
+
+            cache_last = df.iloc[-1]
+            if is_ex_dividend_event(
+                ts_code,
+                float(cache_last["close"]),
+                daily_row,
+                batch_ctx.get("adj_today", {}),
+                batch_ctx.get("adj_prev", {}),
+            ):
+                # 当日发生除权：删除旧缓存并全量重拉 qfq，保证历史复权基准完全一致
+                print(f"[EX-DIV] {ts_code} ({end_date}) 发生除权，全量重拉 qfq")
+                try:
+                    cache_file.unlink()
+                except OSError:
+                    pass
+                return get_daily_data(ts_code, start_date, end_date)
+
+            # OHLC 假数据拦截
+            prev_ohlc = (
+                float(cache_last["open"]),
+                float(cache_last["high"]),
+                float(cache_last["low"]),
+                float(cache_last["close"]),
+            )
+            curr_ohlc = (
+                float(daily_row["open"]),
+                float(daily_row["high"]),
+                float(daily_row["low"]),
+                float(daily_row["close"]),
+            )
+            if all(abs(c - p) < 0.001 for c, p in zip(curr_ohlc, prev_ohlc)):
+                print(f"[CACHE-GUARD] {ts_code} {end_date} OHLC 与前一日全等，丢弃假数据行")
+                return df[(df["trade_date"] >= start_date) & (df["trade_date"] <= end_date)].reset_index(drop=True)
+
+            # 按现有 CSV 列对齐追加当日行
+            aligned_row = {col: daily_row.get(col) for col in df.columns}
+            df = pd.concat([df, pd.DataFrame([aligned_row])], ignore_index=True)
+            df.drop_duplicates(subset=["trade_date"], keep="last", inplace=True)
+            df.sort_values("trade_date", ascending=True, inplace=True)
+            df.reset_index(drop=True, inplace=True)
+            df.to_csv(cache_file, index=False, encoding="utf-8-sig")
+            return df[(df["trade_date"] >= start_date) & (df["trade_date"] <= end_date)].reset_index(drop=True)
+
+    # 无缓存或缺多日：回退原有 pro_bar(adj='qfq') 拉取
+    return get_daily_data(ts_code, start_date, end_date)
+
+
 def get_index_data(
     ts_code: str,
     start_date: str,
     end_date: str,
 ) -> pd.DataFrame:
     """
-    获取单只指数的日线行情数据（含本地缓存）。
+    获取单只指数的日线行情数据（含本地缓存、坏缓存恢复与限流重试）。
 
     缓存策略：
       - 每只指数一个 CSV：cache/index_daily/{ts_code}.csv
@@ -262,19 +427,42 @@ def get_index_data(
     """
     cache_file = INDEX_CACHE_DIR / f"{ts_code}.csv"
 
+    def _fetch_index_daily(start: str, end: str, max_retries: int = 3) -> pd.DataFrame:
+        for attempt in range(1, max_retries + 1):
+            try:
+                res = pro.index_daily(ts_code=ts_code, start_date=start, end_date=end)
+                time.sleep(TUSHARE_API_SLEEP)
+                return res if res is not None else pd.DataFrame()
+            except Exception as e:
+                err_msg = str(e)
+                if "频次" in err_msg or "频率" in err_msg or "rate" in err_msg.lower():
+                    wait = 60 * attempt
+                    print(f"[RATE LIMIT] INDEX {ts_code} 触发限流，{wait}秒后第{attempt}次重试...")
+                    time.sleep(wait)
+                else:
+                    print(f"[WARN] index_daily({ts_code}, {start}~{end}) 调用失败: {e}")
+                    return pd.DataFrame()
+        print(f"[WARN] INDEX {ts_code} 重试次数耗尽")
+        return pd.DataFrame()
+
     # Step 1: 缓存命中
     if cache_file.exists():
-        df = pd.read_csv(cache_file, dtype={"ts_code": str, "trade_date": str})
-        cache_max = df["trade_date"].max()
-
-        # 缓存未覆盖 end_date → 增量拉取缺失日期
-        if cache_max < end_date:
+        try:
+            df = pd.read_csv(cache_file, dtype={"ts_code": str, "trade_date": str})
+            if df.empty:
+                raise ValueError("empty index cache")
+            cache_max = df["trade_date"].max()
+        except (pd.errors.EmptyDataError, pd.errors.ParserError, ValueError, OSError) as e:
+            print(f"[CACHE EMPTY/INVALID] {cache_file}: {e}，删除后重新全量拉取")
             try:
-                new_df = pro.index_daily(
-                    ts_code=ts_code,
-                    start_date=(pd.to_datetime(cache_max) + pd.Timedelta(days=1)).strftime("%Y%m%d"),
-                    end_date=end_date,
-                )
+                cache_file.unlink()
+            except OSError:
+                pass
+        else:
+            # 缓存未覆盖 end_date → 增量拉取缺失日期
+            if cache_max < end_date:
+                next_date = (pd.to_datetime(cache_max) + pd.Timedelta(days=1)).strftime("%Y%m%d")
+                new_df = _fetch_index_daily(next_date, end_date)
                 if new_df is not None and not new_df.empty:
                     new_df.sort_values("trade_date", ascending=True, inplace=True)
                     new_df.reset_index(drop=True, inplace=True)
@@ -313,20 +501,13 @@ def get_index_data(
                         df.sort_values("trade_date", ascending=True, inplace=True)
                         df.reset_index(drop=True, inplace=True)
                         df.to_csv(cache_file, index=False, encoding="utf-8-sig")
-            except Exception:
-                pass  # 增量失败不阻塞
 
-        df = df[(df["trade_date"] >= start_date) & (df["trade_date"] <= end_date)]
-        df.reset_index(drop=True, inplace=True)
-        return df
+            df = df[(df["trade_date"] >= start_date) & (df["trade_date"] <= end_date)]
+            df.reset_index(drop=True, inplace=True)
+            return df
 
     # Step 2: API 调用
-    try:
-        df = pro.index_daily(ts_code=ts_code, start_date=start_date, end_date=end_date)
-    except Exception as e:
-        print(f"[ERROR] index_daily({ts_code}) API 调用失败：{e}")
-        return pd.DataFrame()
-
+    df = _fetch_index_daily(start_date, end_date)
     if df is None or df.empty:
         return pd.DataFrame()
 

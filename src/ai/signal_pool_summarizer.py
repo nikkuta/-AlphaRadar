@@ -191,7 +191,8 @@ def _format_daily_signals(signal_map: Dict[str, List[Dict[str, Any]]]) -> str:
         stocks = signal_map[date]
         lines.append(f"===== {date} 信号池（共 {len(stocks)} 只）=====")
         for i, s in enumerate(stocks, 1):
-            amount_yi = s["amount"] / 1e8  # 转为亿
+            # Tushare amount 单位为千元，1e5 千元 = 1 亿元
+            amount_yi = s["amount"] / 1e5
             pct_str = f"{s['pct_chg']:+.1f}%"
             lines.append(
                 f"#{i} {s['name']}({s['ts_code']}) "
@@ -213,7 +214,7 @@ def _clean_summary(summary: str) -> str:
 
     # 删除 "今日新出现板块：无"、"今日加强板块无" 等表述（含中文冒号、分号、句号）
     summary = re.sub(
-        r"今日(?:新出现|加强|减弱|消失)板块[：:]?无[；;。\\.]?",
+        r"今日(?:新出现|加强|减弱|消失)板块[：:]?无[；;。\.]?",
         "",
         summary,
     )
@@ -223,7 +224,7 @@ def _clean_summary(summary: str) -> str:
     summary = re.sub(r"；\s*；", "；", summary)
     summary = re.sub(r"今日变化：\s*；", "今日变化：", summary)
     summary = re.sub(r"；\s*$", "", summary)
-    summary = re.sub(r"；\s*(\\n\\n|$)", r"\1", summary)
+    summary = re.sub(r"；\s*(\n\n|$)", r"\1", summary)
 
     # 将分号统一转为逗号（LLM 常把顿号列表写成分号）
     summary = summary.replace('；', '，')

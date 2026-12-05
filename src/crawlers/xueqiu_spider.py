@@ -77,11 +77,13 @@ def strip_html(text: str) -> str:
     """去除 API 返回 text 中的 HTML 标签，保留纯文本。"""
     if not text:
         return ""
-    text = text.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&").replace("&quot;", '"')
+    import html as _html
     text = re.sub(r"<br\s*/?>", "\n", text, flags=re.IGNORECASE)
     text = re.sub(r'<a\s[^>]*>(.*?)</a>', r'\1', text, flags=re.DOTALL)
     text = re.sub(r'<img[^>]*>', '[图片]', text)
     text = re.sub(r'<[^>]+>', '', text)
+    # 去标签后再反转义实体，避免把正文里的 "PE < 20 且 ROE > 15%" 误当 HTML 标签删掉
+    text = _html.unescape(text)
     text = re.sub(r'\n{3,}', '\n\n', text)
     return text.strip()
 
@@ -138,7 +140,7 @@ def normalize_status(status: dict, user_id: str, user_name: str) -> dict:
     else:
         post_type = "original"
 
-    content_for_hash = content or str(status_id)
+    content_for_hash = f"{user_id}:{content or status_id}"
     content_hash = hashlib.md5(content_for_hash.encode("utf-8")).hexdigest()
 
     time_before = status.get("timeBefore", "")

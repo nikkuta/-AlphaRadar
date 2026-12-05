@@ -31,3 +31,56 @@ def compute_breadth_gate(count_250y, count_250y_ma10, width_50, width_50_ma10) -
     if not c250_strong and not w50_strong:
         return {"gate": "CLOSED", "broken_leg": "both"}
     return {"gate": "CLOSED", "broken_leg": "c250" if not c250_strong else "w50"}
+
+
+def compute_freezing_point_alert(
+    breadth_gate: str | None,
+    width_50: float | None,
+    recent_widths: list[float] | None = None,
+) -> dict:
+    """熊市情绪冰点左侧观察提示（纯展示，不改变 breadth_gate 开仓规则）。
+
+    规则:
+      - 仅在 breadth_gate == "CLOSED" 时评估
+      - width_50 <= 15%                    -> deep_freeze (深度冰点观察区)
+      - 近 5 日最低 width_50 <= 15% 且回升 -> rebound_watch (冰点回升观察期)
+      - width_50 <= 30%                    -> cold (弱市低位区)
+    """
+    if breadth_gate != "CLOSED" or width_50 is None:
+        return {"active": False, "level": "none", "label": "", "hint": ""}
+
+    w = float(width_50)
+    if w <= 15.0:
+        return {
+            "active": True,
+            "level": "deep_freeze",
+            "label": "深度冰点观察区",
+            "hint": (
+                f"50日线上占比 {w:.1f}% 已落入 <=15% 极端冰点；"
+                "仍禁止追突破，重点观察宽度底背离与逆势抗跌主线"
+            ),
+        }
+
+    valid_recent = [float(x) for x in (recent_widths or []) if x is not None]
+    if valid_recent:
+        min_recent = min(valid_recent[-5:])
+        if min_recent <= 15.0 and w > min_recent:
+            return {
+                "active": True,
+                "level": "rebound_watch",
+                "label": "冰点回升观察期",
+                "hint": (
+                    f"宽度由近5日低点 {min_recent:.1f}% 回升至 {w:.1f}%，但闸门仍 CLOSED；"
+                    "禁止提前追高，等待新高家数同步站上 MA10"
+                ),
+            }
+
+    if w <= 30.0:
+        return {
+            "active": True,
+            "level": "cold",
+            "label": "弱市低位区",
+            "hint": f"宽度 {w:.1f}% 处于 30% 以下且闸门关闭，保持空仓/轻仓耐心等待",
+        }
+
+    return {"active": False, "level": "none", "label": "", "hint": ""}

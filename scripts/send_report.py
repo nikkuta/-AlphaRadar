@@ -22,8 +22,9 @@ for _p in [_SRC_DIR, _CONFIG_DIR, str(_PROJECT_ROOT)]:
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from core.db import get_connection, init_db  # noqa: E402
+from core.db import get_connection, init_db, load_recent_theme_stock_map  # noqa: E402
 from core.notify import send_daily_report  # noqa: E402
+from radar.gate_logic import compute_freezing_point_alert  # noqa: E402
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -40,13 +41,24 @@ def _read_macro(conn, date: str) -> dict | None:
 
 def _read_prev_macro(conn, date: str) -> dict | None:
     row = conn.execute(
-        "SELECT * FROM market_macro_daily WHERE date < ? ORDER BY date DESC LIMIT 1",
+        "SELECT * FROM market_macro_daily "
+        "WHERE date < ? AND (breadth_gate IS NOT NULL OR index_close IS NOT NULL) "
+        "ORDER BY date DESC LIMIT 1",
         (date,)
     ).fetchone()
     if not row:
         return None
     cols = [d[1] for d in conn.execute("PRAGMA table_info(market_macro_daily)").fetchall()]
     return dict(zip(cols, row))
+
+
+def _read_recent_widths(conn, date: str, limit: int = 5) -> list[float]:
+    rows = conn.execute(
+        "SELECT width_50 FROM market_breadth WHERE date <= ? AND width_50 IS NOT NULL "
+        "ORDER BY date DESC LIMIT ?",
+        (date, limit),
+    ).fetchall()
+    return [float(r[0]) for r in reversed(rows)]
 
 
 def _read_indices(conn, date: str) -> list:
@@ -94,14 +106,12 @@ def _count_signals(conn, date: str, strategy: str = "MomentumCoarseFilter") -> i
 
 
 def _read_xueqiu_summaries(conn, date: str) -> list:
-    # 注意: xueqiu_summaries.date 存的是 ISO 格式 (YYYY-MM-DD)，而本函数入参是
-    # YYYYMMDD（与其它表一致）。必须先归一化，否则恒查不到数据 → 大V卡片永远空白。
-    # 归一化写法与 scripts/preflight.py 保持一致。
+    # xueqiu_summaries.date 存储为 YYYY-MM-DD，兼容传入 YYYYMMDD
     iso_date = f"{date[:4]}-{date[4:6]}-{date[6:8]}" if len(date) == 8 and date.isdigit() else date
     rows = conn.execute(
         "SELECT user_name, summary, key_points, post_count "
-        "FROM xueqiu_summaries WHERE date = ? ORDER BY user_name",
-        (iso_date,)
+        "FROM xueqiu_summaries WHERE date IN (?, ?) ORDER BY user_name",
+        (iso_date, date)
     ).fetchall()
     return [
         {
@@ -135,7 +145,13 @@ def _format_amount(amount_yi: float | None) -> str:
     return f"{amount_yi:.0f}亿"
 
 
-def _build_market_section(date: str, macro: dict | None, prev_macro: dict | None, indices: list) -> str:
+def _build_market_section(
+    date: str,
+    macro: dict | None,
+    prev_macro: dict | None,
+    indices: list,
+    freezing_alert: dict | None = None,
+) -> str:
     if not macro:
         return "今日无大盘数据"
 
@@ -163,11 +179,23 @@ def _build_market_section(date: str, macro: dict | None, prev_macro: dict | None
 
     idx_lines = []
     for idx in indices:
-        sign = "+" if idx["pct_chg"] and idx["pct_chg"] >= 0 else ""
-        idx_lines.append(f"{idx['name']} {idx['close']:.2f} {sign}{idx['pct_chg']:.2f}%")
+        close_v = idx.get("close")
+        pct_v = idx.get("pct_chg")
+        close_str = f"{float(close_v):.2f}" if close_v is not None else "—"
+        if pct_v is not None:
+            pct_f = float(pct_v)
+            sign = "+" if pct_f >= 0 else ""
+            pct_str = f"{sign}{pct_f:.2f}%"
+        else:
+            pct_str = "—"
+        idx_lines.append(f"{idx.get('name', '—')} {close_str} {pct_str}")
     idx_text = " | ".join(idx_lines[:4]) if idx_lines else "—"
 
-    return f"""**闸门状态**: {gate}
+    freeze_line = ""
+    if freezing_alert and freezing_alert.get("active"):
+        freeze_line = f"\n**观察提示**: [{freezing_alert['label']}] {freezing_alert['hint']}"
+
+    return f"""**闸门状态**: {gate}{freeze_line}
 
 **新高家数**: {_format_number(c250)} 只 (昨日 {_format_number(prev_c250)}, MA10 {_format_number(c250ma)}){_arrow(c250, prev_c250)}
 **50日线上**: {_format_number(w50, 1)}% (昨日 {_format_number(prev_w50, 1)}%, MA10 {_format_number(w50ma, 1)}%){_arrow(w50, prev_w50)}
@@ -204,20 +232,33 @@ def _build_theme_section(date: str, ai_radar: dict) -> str:
     cluster_blocks = []
     for c in clusters[:6]:
         ctype = c.get("cluster_type", "—")
-        # theme_radar 写入的键是 cluster_name（cluster_type/core_logic/stocks），
-        # 而 signal_pool_summarizer 的概念簇用的是 name。两者都要兼容，
-        # 否则主线卡片会渲染成「[今日绝对主线] —」（聚类名丢失）。
         name = c.get("cluster_name") or c.get("name") or "—"
-        stocks = c.get("stocks", [])
-        stock_names = [f"{s.get('name', '')}({s.get('code', '')})" for s in stocks[:5]]
-        tags = c.get("tags", [])
+        core_logic = (c.get("core_logic") or "").strip()
+        stocks = c.get("stocks") or []
+        stock_names = []
+        stock_tags = []
+        for s in stocks[:5]:
+            if isinstance(s, dict):
+                s_name = s.get("name", "")
+                s_code = s.get("code", "")
+                pct_v = s.get("pct_chg")
+                pct_part = f" {float(pct_v):+.1f}%" if pct_v is not None else ""
+                stock_names.append(f"{s_name}({s_code}){pct_part}")
+                for t in (s.get("tags") or []):
+                    if t and t not in stock_tags:
+                        stock_tags.append(str(t))
+            else:
+                stock_names.append(str(s))
+        tags = c.get("tags") or stock_tags
 
         block = f"**[{ctype}] {name}**\n"
+        if core_logic:
+            block += f"逻辑: {core_logic}\n"
         if stock_names:
             block += "  ".join(stock_names) + "\n"
         if tags:
-            block += f"标签: {', '.join(tags[:3])}"
-        cluster_blocks.append(block)
+            block += f"标签: {', '.join(tags[:4])}"
+        cluster_blocks.append(block.rstrip())
 
     clusters_md = "\n\n".join(cluster_blocks)
 
@@ -230,8 +271,18 @@ def _build_theme_section(date: str, ai_radar: dict) -> str:
 
 def _build_signals_section(date: str, signals: list, ma10_signals: list,
                             total_signals: int, total_ma10: int,
-                            signal_pool_summary: str) -> str:
+                            signal_pool_summary: str,
+                            theme_map: dict | None = None) -> str:
     summary_text = signal_pool_summary
+    theme_map = theme_map or {}
+
+    def _theme_badge(ts_code: str) -> str:
+        code6 = str(ts_code or "").split(".")[0]
+        tm = theme_map.get(code6)
+        if not tm:
+            return ""
+        tag = "主线" if tm.get("is_main_theme") else "雷达"
+        return f" [{tag}:{tm['cluster_name']}]"
 
     signal_lines = []
     for i, s in enumerate(signals, 1):
@@ -239,27 +290,41 @@ def _build_signals_section(date: str, signals: list, ma10_signals: list,
         if s.get("scoring_json"):
             try:
                 sj = json.loads(s["scoring_json"]) if isinstance(s["scoring_json"], str) else s["scoring_json"]
-                concepts = " / ".join(sj.get("scoring_engine", {}).get("ai_concepts_text", "").split(",")[:2])
+                raw_text = (sj.get("scoring_engine") or {}).get("ai_concepts_text") or ""
+                if raw_text:
+                    # concept_only.py 使用 " / " 拼接，兼容旧逗号格式
+                    parts = [p.strip() for p in raw_text.replace(" / ", ",").split(",") if p.strip()]
+                    concepts = " / ".join(parts[:3])
             except Exception:
                 pass
+        pct_v = s.get("pct_chg")
+        pct_str = f"{float(pct_v):+.2f}%" if pct_v is not None else "—"
         signal_lines.append(
-            f"{i}. {s['ts_code']} {s['name']} {s['pct_chg']:+.2f}% | {s.get('industry', '—')} | {concepts or '—'}"
+            f"{i}. {s['ts_code']} {s['name']} {pct_str}{_theme_badge(s['ts_code'])} | {s.get('industry') or '—'} | {concepts or '—'}"
         )
 
     signals_text = "\n".join(signal_lines) if signal_lines else "今日无信号"
     if total_signals > len(signals):
-        signals_text += f"\n...等 {total_signals} 只，详见本地 HTML"
+        signals_text += f"\n...等 {total_signals} 只，详见本地 Web"
 
     ma10_lines = []
     for i, s in enumerate(ma10_signals, 1):
+        pct_v = s.get("pct_chg")
+        pct_str = f"{float(pct_v):+.2f}%" if pct_v is not None else "—"
+        ma10_r = s.get("ma10_ratio")
+        fg = s.get("flagpole_gain")
+        vr = s.get("vol_ratio_to_ma5")
+        badge = _theme_badge(s["ts_code"])
         ma10_lines.append(
-            f"{i}. {s['ts_code']} {s['name']} {s['pct_chg']:+.2f}% | "
-            f"MA10比值 {s.get('ma10_ratio', 0):.2f} | 旗杆 {s.get('flagpole_gain', 0):.1f}% | "
-            f"量比 {s.get('vol_ratio_to_ma5', 0):.2f}"
+            f"{i}. {s['ts_code']} {s['name']} {pct_str}{badge} | "
+            f"MA10比值 {float(ma10_r):.2f} | 旗杆 {float(fg):.1f}% | "
+            f"量比 {float(vr):.2f}"
+            if (ma10_r is not None and fg is not None and vr is not None)
+            else f"{i}. {s['ts_code']} {s['name']} {pct_str}{badge}"
         )
     ma10_text = "\n".join(ma10_lines) if ma10_lines else "今日无 MA10 黄金坑候选"
     if total_ma10 > len(ma10_signals):
-        ma10_text += f"\n...等 {total_ma10} 只，详见本地 HTML"
+        ma10_text += f"\n...等 {total_ma10} 只，详见本地 Web"
 
     return f"""**信号池 AI 总结**
 {summary_text}
@@ -303,11 +368,21 @@ def build_report_data(date: str) -> dict:
         total_signals = _count_signals(conn, date, "MomentumCoarseFilter")
         total_ma10 = _count_signals(conn, date, "ma10_golden_pit")
         xueqiu = _read_xueqiu_summaries(conn, date)
+        theme_map = load_recent_theme_stock_map(conn, date, lookback_days=3)
+        recent_widths = _read_recent_widths(conn, date, limit=5)
+        freezing_alert = compute_freezing_point_alert(
+            macro.get("breadth_gate") if macro else None,
+            macro.get("width_50") if macro else None,
+            recent_widths=recent_widths,
+        )
 
         return {
-            "market": _build_market_section(date, macro, prev_macro, indices),
+            "market": _build_market_section(date, macro, prev_macro, indices, freezing_alert=freezing_alert),
             "theme": _build_theme_section(date, ai_radar),
-            "signals": _build_signals_section(date, signals, ma10_signals, total_signals, total_ma10, signal_pool_summary),
+            "signals": _build_signals_section(
+                date, signals, ma10_signals, total_signals, total_ma10,
+                signal_pool_summary, theme_map=theme_map
+            ),
             "xueqiu": _build_xueqiu_section(date, xueqiu),
         }
     finally:

@@ -53,7 +53,7 @@ def send_feishu_card(webhook_url: str, title: str, content: str, template: str =
         webhook_url: Feishu custom bot webhook URL
         title: card header title
         content: markdown content in card body
-        template: card header color template (blue/green/red/orange/grey)
+        template: card header color template (blue/green/red/orange/purple/grey)
     """
     if not webhook_url:
         return False
@@ -121,9 +121,12 @@ def send_daily_report(date: str, report_data: dict) -> bool:
         ("xueqiu",   f"[AlphaRadar] {date} 大V动态", "orange"),
     ]
 
+    non_empty = [
+        (key, title, template, report_data.get(key, "").strip())
+        for key, title, template in sections
+    ]
     all_ok = True
-    for key, title, template in sections:
-        content = report_data.get(key, "").strip()
+    for idx, (key, title, template, content) in enumerate(non_empty):
         if not content:
             print(f"[NOTIFY] {key} section empty, skipping")
             continue
@@ -132,7 +135,8 @@ def send_daily_report(date: str, report_data: dict) -> bool:
         if not ok:
             print(f"[NOTIFY] Failed to send {key} section")
             all_ok = False
-        time.sleep(1.5)  # 避免触发飞书频率限制
+        if idx < len(non_empty) - 1:
+            time.sleep(1.5)  # 避免触发飞书频率限制
 
     return all_ok
 

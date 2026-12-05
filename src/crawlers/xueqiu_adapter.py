@@ -288,6 +288,8 @@ def fetch_xueqiu_posts(
     Returns:
         list[dict] 动态列表
     """
+    if target_date and len(target_date) == 8 and target_date.isdigit():
+        target_date = f"{target_date[:4]}-{target_date[4:6]}-{target_date[6:8]}"
     target_date = target_date or date.today().isoformat()
     print(f"\n{'─'*50}")
     print(f"[XUEQIU] 雪球大V动态拉取")
@@ -335,8 +337,8 @@ def fetch_xueqiu_posts(
         _save_daily_cache(target_date, posts)
         _merge_to_all(posts)
         _store_posts_to_sqlite(posts, target_date)
-    else:
-        # 空结果也写入缓存，避免反复请求；但 force 不重写已有缓存
+    elif not force:
+        # 空结果也写入缓存，避免反复请求；但 force 失败时不覆写已有缓存
         _save_daily_cache(target_date, [])
 
     _log_fetch_summary(posts, target_date, "FETCH")

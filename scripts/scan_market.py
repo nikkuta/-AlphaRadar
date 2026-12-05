@@ -34,9 +34,16 @@ if _SRC_DIR not in sys.path:
     sys.path.insert(0, _SRC_DIR)
 
 from config.settings import LOCAL_DATA_START_DATE  # noqa: E402
-from core.data_fetcher import get_stock_basic, get_daily_data, fetch_all_indices, get_index_data  # noqa: E402
+from core.data_fetcher import (  # noqa: E402
+    get_stock_basic,
+    get_daily_data,
+    get_daily_data_fast,
+    fetch_daily_batch_snapshot,
+    fetch_all_indices,
+    get_index_data,
+)
 from engine.strategies import MomentumCoarseFilter  # noqa: E402
-from engine.strategy_ma10_pit import MA10GoldenPitFilter  # noqa: E402
+from engine.strategy_ma10_pit import MA10GoldenPitFilter, MIN_MARKET_CAP as MA10_MIN_MARKET_CAP  # noqa: E402
 from engine.indicators import compute_indicators, compute_market_breadth, calculate_original_rs  # noqa: E402
 from engine.feature_extractor import extract_vcp_features  # noqa: E402
 from core.db import init_db, get_connection, upsert_market_breadth, upsert_signals, upsert_index_summary, upsert_daily_indicators, upsert_rs_daily  # noqa: E402
@@ -84,15 +91,10 @@ MIN_MARKET_CAP = 1_000_000  # 万元
 # SACRED: 市值门槛 ≥ 100亿（total_mv >= 1,000,000 万元）
 # 数据源: Tushare daily_basic.total_mv
 # 设计意图: 不满足门槛仅跳过五关筛选，K线/MA/RS/宽度计算照常
-# 降级: API 失败返回 None → 全线放行，不阻断管线
+# 降级: API 失败返回 (None, None) → 全线放行，不阻断管线
 
-def _fetch_large_cap_set(date: str) -> set | None:
-    """从 Tushare daily_basic 拉取当日市值 >= 100亿 的股票集合。
-
-    Returns:
-        set of ts_code — 满足市值门槛的股票代码集合
-        None — API 调用失败，调用方应跳过过滤（全线放行）
-    """
+def _fetch_cap_sets(date: str) -> tuple[set | None, set | None]:
+    """从 Tushare daily_basic 一次性拉取当日 >=100亿（五关）和 >=300亿（MA10黄金坑）股票集合。"""
     try:
         import tushare as ts
         from config.settings import TUSHARE_TOKEN
@@ -101,14 +103,14 @@ def _fetch_large_cap_set(date: str) -> set | None:
         df = pro.daily_basic(trade_date=date, fields='ts_code,total_mv')
         if df is None or df.empty:
             print("[CAP-FILTER] daily_basic 返回空数据，跳过市值过滤")
-            return None
-        large = df[df['total_mv'] >= MIN_MARKET_CAP]['ts_code'].tolist()
-        print(f"[CAP-FILTER] 全市场: {len(df)} 只,  >=100亿: {len(large)} 只  "
-              f"(过滤 {len(df) - len(large)} 只小盘股)")
-        return set(large)
+            return None, None
+        cap_100 = set(df[df['total_mv'] >= MIN_MARKET_CAP]['ts_code'].tolist())
+        cap_300 = set(df[df['total_mv'] >= MA10_MIN_MARKET_CAP]['ts_code'].tolist())
+        print(f"[CAP-FILTER] 全市场: {len(df)} 只 | >=100亿: {len(cap_100)} 只 | >=300亿: {len(cap_300)} 只")
+        return cap_100, cap_300
     except Exception as e:
         print(f"[CAP-FILTER] daily_basic API 失败: {e}，跳过市值过滤（全线放行）")
-        return None
+        return None, None
 
 
 def is_stale_ohlc(curr: dict, prev: dict, tolerance: float = 0.001) -> bool:
@@ -165,17 +167,28 @@ def main():
     total = len(scan_list)
     print(f"[INFO] 本次扫描 {total} 只股票 (offset={OFFSET}, limit={SCAN_LIMIT})\n")
 
-    # ── 提前拉取上证指数（用于通达信 RS 指标计算） ───────────────────────────
+    # ── 提前拉取上证指数（用于通达信 RS 指标计算与交易日历基准） ───────────────
     print("[INDEX] 拉取上证指数 (000001.SH) 用于 RS 计算...")
     sh_index_df = get_index_data("000001.SH", START_DATE, END_DATE)
+    prev_trade_date = None
+    sh_index_tail = pd.DataFrame()
     if not sh_index_df.empty:
         sh_index_df = sh_index_df.sort_values("trade_date", ascending=True).reset_index(drop=True)
-        print(f"  [OK] {len(sh_index_df)} 天\n")
+        sh_index_tail = sh_index_df.tail(35).reset_index(drop=True)
+        prior_dates = sh_index_df[sh_index_df["trade_date"] < END_DATE]["trade_date"].tolist()
+        if prior_dates:
+            prev_trade_date = str(prior_dates[-1])
+        print(f"  [OK] {len(sh_index_df)} 天 (前一交易日: {prev_trade_date or 'N/A'})\n")
     else:
         print(f"  [WARN] 上证指数数据为空，RS 指标将跳过\n")
 
-    # ── 市值过滤：拉取当日市值 >= 100亿 的股票集合 ─────────────────────────
-    large_cap_set = _fetch_large_cap_set(END_DATE)
+    # ── 批量快照拉取：全市场 2~3 次 API 替代 5300 次逐股 pro_bar ─────────────
+    batch_ctx = None
+    if SCAN_LIMIT <= 0:
+        batch_ctx = fetch_daily_batch_snapshot(END_DATE, prev_trade_date)
+
+    # ── 市值过滤：一次性拉取 >=100亿（五关）和 >=300亿（MA10黄金坑）集合 ─────
+    large_cap_set, ma10_cap_set = _fetch_cap_sets(END_DATE)
 
     # ── 统计容器 ──────────────────────────────────────────────────────────────
     vcp_hits = []
@@ -183,11 +196,12 @@ def main():
     layer_fail_count = Counter()
     no_data_count = 0
     scanned_count = 0
-    cap_filtered = 0         # 🆕 市值过滤跳过的小盘股
+    cap_filtered = 0         # 市值过滤跳过的小盘股
     pending_stocks = []       # 当日无数据的股票, 记录到 cache/pending/ 供次日回填
 
     # 收集全量数据用于温度计/板块计算
     all_stock_data = []       # list of (ts_code, df) — 所有有效股票
+    stock_df_map = {}         # ts_code -> df（供 MA10 二次筛选复用，避免重复读盘）
     signal_rows = []          # 命中股的完整信号记录
     daily_rows = []           # 全市场每日指标 (合并到第一遍)
     rs_rows = []              # 全市场 RS 相对强度 (合并到第一遍)
@@ -202,9 +216,9 @@ def main():
             pct = round(i / total * 100, 1)
             print(f"--- 进度: {i}/{total} ({pct}%) | VCP: {len(vcp_hits)} | 突破: {len(breakout_hits)} ---")
 
-        # ── 拉取日 K 线 ──
+        # ── 拉取日 K 线（优先走批量增量 + 除权自愈）──
         try:
-            df = get_daily_data(ts_code, start_date=START_DATE, end_date=END_DATE)
+            df = get_daily_data_fast(ts_code, start_date=START_DATE, end_date=END_DATE, batch_ctx=batch_ctx)
         except Exception as e:
             print(f"[FATAL] {ts_code} {name}: get_daily_data 异常: {e}")
             raise
@@ -241,17 +255,19 @@ def main():
 
         # 保存全量数据（用于温度计/板块计算）
         all_stock_data.append((ts_code, df))
+        stock_df_map[ts_code] = df
 
-        # ── 全市场每日指标 + RS（原第二遍循环，合并到第一遍）──
-        if len(df) >= 5:
+        # ── 全市场每日指标 + RS（尾切片计算，避免 5300 次全序列 rolling/merge）──
+        n_rows = len(df)
+        if n_rows >= 5:
             close_s = df["close"]
             vol_s = df["vol"]
             last = df.iloc[-1]
 
-            ma5_v = close_s.rolling(5, min_periods=5).mean().iloc[-1]
-            ma10_v = close_s.rolling(10, min_periods=10).mean().iloc[-1]
-            ma20_v = close_s.rolling(20, min_periods=20).mean().iloc[-1]
-            vol_ma5_v = vol_s.rolling(5, min_periods=5).mean().iloc[-1]
+            ma5_v = float(close_s.iloc[-5:].mean())
+            ma10_v = float(close_s.iloc[-10:].mean()) if n_rows >= 10 else None
+            ma20_v = float(close_s.iloc[-20:].mean()) if n_rows >= 20 else None
+            vol_ma5_v = float(vol_s.iloc[-5:].mean())
 
             daily_rows.append({
                 "date": END_DATE,
@@ -261,15 +277,15 @@ def main():
                 "low": round(float(last.get("low", 0)), 2),
                 "close": round(float(last.get("close", 0)), 2),
                 "vol": round(float(last.get("vol", 0)), 2),
-                "vol_ma5": round(float(vol_ma5_v), 2) if pd.notna(vol_ma5_v) else None,
-                "ma5": round(float(ma5_v), 2) if pd.notna(ma5_v) else None,
-                "ma10": round(float(ma10_v), 2) if pd.notna(ma10_v) else None,
-                "ma20": round(float(ma20_v), 2) if pd.notna(ma20_v) else None,
+                "vol_ma5": round(vol_ma5_v, 2) if pd.notna(vol_ma5_v) else None,
+                "ma5": round(ma5_v, 2) if pd.notna(ma5_v) else None,
+                "ma10": round(ma10_v, 2) if (ma10_v is not None and pd.notna(ma10_v)) else None,
+                "ma20": round(ma20_v, 2) if (ma20_v is not None and pd.notna(ma20_v)) else None,
             })
 
-            # RS 计算（需 20 天数据）— 只写入当天，历史由 backfill_historical_indicators.py 负责
-            if not sh_index_df.empty and len(df) >= 21:
-                rs_result = calculate_original_rs(df, sh_index_df)
+            # RS 计算（需 20 天窗口，仅切末尾 30 行与指数尾部对齐即可精确计算当日 RS）
+            if not sh_index_tail.empty and n_rows >= 21:
+                rs_result = calculate_original_rs(df.tail(30), sh_index_tail)
                 if not rs_result.empty:
                     latest = rs_result[rs_result["date"] == END_DATE]
                     if not latest.empty and pd.notna(latest["rs"].iloc[0]):
@@ -325,39 +341,67 @@ def main():
                 )
 
     # ── MA10 黄金坑二次筛选（盘后候选版）─────────────────────────────────────
-    # 设计意图：只筛最近 15 个交易日内被五关 breakout 选中的股票，
+    # 设计意图：只筛最近 15 个交易日内被五关 breakout 选中、市值 >=300亿、非 ST 的股票，
     # 找出缩量回踩 MA10 附近的低吸候选，strategy='ma10_golden_pit'。
     ma10_pit_hits = []
     if SCAN_LIMIT <= 0 and large_cap_set is not None:
-        print("\n[MA10-PIT] 开始黄金坑二次筛选（最近 15 天 breakout 信号池）...")
+        print("\n[MA10-PIT] 开始黄金坑二次筛选（最近 15 个交易日 breakout 信号池）...")
         try:
+            # 用上证指数精确确定最近 15 个交易日的起始日（退化时按 25 自然日估算）
+            if not sh_index_df.empty:
+                prior_15 = sh_index_df[sh_index_df["trade_date"] < END_DATE]["trade_date"].tolist()[-15:]
+                pit_start_date = str(prior_15[0]) if prior_15 else (
+                    datetime.strptime(END_DATE, "%Y%m%d") - timedelta(days=25)
+                ).strftime("%Y%m%d")
+            else:
+                pit_start_date = (datetime.strptime(END_DATE, "%Y%m%d") - timedelta(days=25)).strftime("%Y%m%d")
+
             conn = get_connection()
-            cursor = conn.execute(
-                """
-                SELECT DISTINCT ts_code FROM signals
-                WHERE strategy = 'MomentumCoarseFilter'
-                  AND date >= ?
-                  AND date < ?
-                """,
-                ((datetime.strptime(END_DATE, "%Y%m%d") - timedelta(days=15)).strftime("%Y%m%d"), END_DATE),
-            )
-            pit_candidates = {row[0] for row in cursor.fetchall()}
-            conn.close()
+            try:
+                cursor = conn.execute(
+                    """
+                    SELECT DISTINCT ts_code FROM signals
+                    WHERE strategy = 'MomentumCoarseFilter'
+                      AND date >= ?
+                      AND date < ?
+                    """,
+                    (pit_start_date, END_DATE),
+                )
+                pit_candidates = {row[0] for row in cursor.fetchall()}
+            finally:
+                conn.close()
 
             # 排除今天已经出信号的票，避免 (date, ts_code) 主键冲突
             today_signal_codes = {row["ts_code"] for row in signal_rows}
             pit_candidates -= today_signal_codes
 
-            print(f"[MA10-PIT] 候选池: {len(pit_candidates)} 只（已排除今日 breakout 信号）")
-
+            # 强制执行 300亿市值门槛 + 非 ST 过滤
+            filtered_candidates = []
             for ts_code in sorted(pit_candidates):
-                try:
-                    df = get_daily_data(ts_code, start_date=START_DATE, end_date=END_DATE)
-                except Exception as e:
-                    print(f"[MA10-PIT] [WARN] {ts_code} 拉取 K 线失败: {e}")
+                if ma10_cap_set is not None and ts_code not in ma10_cap_set:
                     continue
+                sname = stock_name.get(ts_code, "")
+                if "ST" in sname.upper() or "ST" in ts_code.upper():
+                    continue
+                filtered_candidates.append(ts_code)
+
+            print(
+                f"[MA10-PIT] 候选池: {len(pit_candidates)} 只 → "
+                f"300亿+非ST过滤后: {len(filtered_candidates)} 只（回望起点 {pit_start_date}）"
+            )
+
+            for ts_code in filtered_candidates:
+                df = stock_df_map.get(ts_code)
+                if df is None:
+                    try:
+                        df = get_daily_data_fast(ts_code, start_date=START_DATE, end_date=END_DATE, batch_ctx=batch_ctx)
+                    except Exception as e:
+                        print(f"[MA10-PIT] [WARN] {ts_code} 拉取 K 线失败: {e}")
+                        continue
 
                 if df.empty or df.iloc[-1]["trade_date"] != END_DATE:
+                    continue
+                if len(df) >= 2 and is_stale_ohlc(df.iloc[-1], df.iloc[-2]):
                     continue
 
                 result = MA10GoldenPitFilter.scan(df)
@@ -430,7 +474,7 @@ def main():
         if SCAN_LIMIT <= 0:
             print("[DB] 计算市场温度计 + 宽度指标...")
 
-            # ── 自动回溯：检测 market_breadth 缺口的交易日并补算 ──
+            # ── 自动回溯：检测 market_breadth 缺口的交易日并补算（不含 END_DATE 避免重复计算）──
             cursor = conn.execute("SELECT MAX(date) FROM market_breadth")
             last_breadth_date = cursor.fetchone()[0]
             if last_breadth_date and last_breadth_date < END_DATE:
@@ -443,7 +487,7 @@ def main():
                     for _ts, _df in all_stock_data[:20]:
                         _union.update(_df["trade_date"].astype(str).tolist())
                     sample_dates = sorted(_union)
-                missing_dates = [d for d in sample_dates if last_breadth_date < d <= END_DATE]
+                missing_dates = [d for d in sample_dates if last_breadth_date < d < END_DATE]
                 if missing_dates:
                     print(f"  [AUTO-FILL] 检测到 {len(missing_dates)} 个缺口: {missing_dates[0]} ~ {missing_dates[-1]}")
                     for fd in missing_dates:
