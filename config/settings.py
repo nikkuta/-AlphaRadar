@@ -89,6 +89,9 @@ FEISHU_WEBHOOK_URL: str = os.getenv("FEISHU_WEBHOOK_URL", "").strip()
 # 2024-05-01 起保留，覆盖 2024-09-24 大行情及之后走势
 LOCAL_DATA_START_DATE: str = "20240501"
 
+# 宽度闸门流动性门槛：两市成交额最低要求（单位：亿元，默认 20000 亿 = 2 万亿；设为 0 可关闭）
+GATE_MIN_TOTAL_AMOUNT: float = float(os.getenv("GATE_MIN_TOTAL_AMOUNT", "20000"))
+
 # ── 路径配置 ────────────────────────────────────────────────────────────────────
 
 # 项目根目录

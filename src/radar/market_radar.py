@@ -45,7 +45,7 @@ for _p in [_SRC_DIR, _CONFIG_DIR, str(_PROJECT_ROOT)]:
 import pandas as pd
 from core.db import get_connection, upsert_market_macro_daily
 from core.data_fetcher import get_index_data, INDEX_CACHE_DIR, pro, TUSHARE_API_SLEEP
-from config.settings import LOCAL_DATA_START_DATE
+from config.settings import LOCAL_DATA_START_DATE, GATE_MIN_TOTAL_AMOUNT
 
 # 默认交易日期
 if len(sys.argv) > 1 and len(sys.argv[1]) == 8 and sys.argv[1].isdigit():
@@ -520,12 +520,15 @@ def run_market_radar(trade_date: str = None, dry_run: bool = False):
         gate = compute_breadth_gate(
             breadth["count_250y"], count_250y_ma10,
             breadth["width_50"], width_50_ma10,
+            total_amount=today_amount,
+            min_total_amount=GATE_MIN_TOTAL_AMOUNT,
         )
         leg_text = {
-            "none": "双强",
+            "none": "双强且量能达标",
             "c250": "新高家数破MA10",
             "w50": "50日线占比破MA10",
             "both": "双弱",
+            "amount": f"两市成交额不足{GATE_MIN_TOTAL_AMOUNT/10000:.1f}万亿",
             "insufficient": "宽度历史不足",
         }.get(gate["broken_leg"], gate["broken_leg"])
         print(f"  [*] 闸门: {gate['gate']} ({leg_text})")

@@ -346,7 +346,7 @@ else:
 │  ┌─────────────────────────────────────────────┐        │
 │  │ 📅 2026-06-25                               │        │
 │  │ 摘要生成于 2026-06-26 08:31                 │        │
-│  │  [Joshua_ss] [Veget] [慢就是快sj] ...       │        │
+│  │  [Joshua_ss] [直到一万点] [慢就是快sj] ...   │        │
 │  │  ...                                        │        │
 │  └─────────────────────────────────────────────┘        │
 │                                                         │
@@ -647,7 +647,7 @@ else:
   {"user_id": "6644712356", "name": "Joshua_ss", "fetch_limit": 10, "lookback_days": 3},
   {"user_id": "1877851541", "name": "冲向流动性", "fetch_limit": 15, "lookback_days": 3},
   {"user_id": "1881623904", "name": "慢就是快sj", "fetch_limit": 5, "lookback_days": 3},
-  {"user_id": "6286594726", "name": "Veget", "fetch_limit": 10, "lookback_days": 3}
+  {"user_id": "7845696728", "name": "直到一万点", "fetch_limit": 10, "lookback_days": 3}
 ]
 ```
 

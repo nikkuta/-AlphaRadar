@@ -5,19 +5,27 @@ AlphaRadar V1 — 宽度闸门纯逻辑
 """
 
 
-def compute_breadth_gate(count_250y, count_250y_ma10, width_50, width_50_ma10) -> dict:
+def compute_breadth_gate(
+    count_250y,
+    count_250y_ma10,
+    width_50,
+    width_50_ma10,
+    total_amount: float | None = None,
+    min_total_amount: float = 0.0,
+) -> dict:
     """宽度闸门判定（纯函数）。
 
     规则:
       c250_strong = count_250y >= count_250y_ma10  (含当日 MA10, 等价于前 9 日均值)
       w50_strong  = width_50  >= width_50_ma10     (同口径)
-      双强 → OPEN (允许开新仓)
-      其余 → CLOSED (禁止开新仓, 一强一弱也关门 — 退潮初期死亡陷阱)
-      MA10 为 0/None (无历史) → CLOSED, broken_leg="insufficient"
+      amount_ok   = min_total_amount <= 0 或 total_amount 缺失/0(接口降级) 或 total_amount >= min_total_amount
+      双强且流动性达标 -> OPEN (允许开新仓)
+      其余 -> CLOSED (禁止开新仓, 一强一弱或缩量均关门)
+      MA10 为 0/None (无历史) -> CLOSED, broken_leg="insufficient"
 
     返回: {
         "gate": "OPEN" | "CLOSED",
-        "broken_leg": "none" | "c250" | "w50" | "both" | "insufficient",
+        "broken_leg": "none" | "c250" | "w50" | "both" | "amount" | "insufficient",
     }
     """
     if not count_250y_ma10 or not width_50_ma10:
@@ -26,11 +34,16 @@ def compute_breadth_gate(count_250y, count_250y_ma10, width_50, width_50_ma10) -
     c250_strong = (count_250y or 0) >= count_250y_ma10
     w50_strong = (width_50 or 0) >= width_50_ma10
 
-    if c250_strong and w50_strong:
-        return {"gate": "OPEN", "broken_leg": "none"}
     if not c250_strong and not w50_strong:
         return {"gate": "CLOSED", "broken_leg": "both"}
-    return {"gate": "CLOSED", "broken_leg": "c250" if not c250_strong else "w50"}
+    if not c250_strong or not w50_strong:
+        return {"gate": "CLOSED", "broken_leg": "c250" if not c250_strong else "w50"}
+
+    if min_total_amount and min_total_amount > 0:
+        if total_amount is not None and total_amount > 0 and float(total_amount) < float(min_total_amount):
+            return {"gate": "CLOSED", "broken_leg": "amount"}
+
+    return {"gate": "OPEN", "broken_leg": "none"}
 
 
 def compute_freezing_point_alert(
@@ -63,8 +76,12 @@ def compute_freezing_point_alert(
 
     valid_recent = [float(x) for x in (recent_widths or []) if x is not None]
     if valid_recent:
-        min_recent = min(valid_recent[-5:])
-        if min_recent <= 15.0 and w > min_recent:
+        window = valid_recent[-5:]
+        min_recent = min(window)
+        # 要求当日宽度较前一交易日确实在回升，避免二次探底日误判为“冰点回升”
+        prev_day = window[-2] if len(window) >= 2 else None
+        rising_today = prev_day is None or w > prev_day
+        if min_recent <= 15.0 and w > min_recent and rising_today:
             return {
                 "active": True,
                 "level": "rebound_watch",

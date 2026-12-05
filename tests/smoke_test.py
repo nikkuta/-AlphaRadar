@@ -26,7 +26,7 @@ for _p in [_SRC_DIR, str(_PROJECT_ROOT), _SCRIPTS_DIR]:
 # ── 导入被测对象 ──────────────────────────────────────────────────────
 from engine.indicators import calculate_original_rs
 from engine.feature_extractor import extract_vcp_features
-from radar.gate_logic import compute_breadth_gate
+from radar.gate_logic import compute_breadth_gate, compute_freezing_point_alert
 from scan_market import is_stale_ohlc
 
 
@@ -159,6 +159,34 @@ class TestBreadthGate(unittest.TestCase):
         result = compute_breadth_gate(100, 100, 50.0, 50.0)
         self.assertEqual(result["gate"], "OPEN")
         self.assertEqual(result["broken_leg"], "none")
+
+    def test_low_amount_closes_even_when_breadth_strong(self):
+        """双强但两市成交额低于门槛 -> CLOSED/amount"""
+        result = compute_breadth_gate(
+            120, 100, 55.0, 50.0, total_amount=18500.0, min_total_amount=20000.0
+        )
+        self.assertEqual(result["gate"], "CLOSED")
+        self.assertEqual(result["broken_leg"], "amount")
+
+    def test_sufficient_amount_opens(self):
+        """双强且两市成交额达标 -> OPEN/none"""
+        result = compute_breadth_gate(
+            120, 100, 55.0, 50.0, total_amount=21000.0, min_total_amount=20000.0
+        )
+        self.assertEqual(result["gate"], "OPEN")
+        self.assertEqual(result["broken_leg"], "none")
+
+    def test_freezing_rebound_requires_rising_today(self):
+        """二次探底回落日(21.24 -> 15.01)不应误判为冰点回升"""
+        alert_dip = compute_freezing_point_alert(
+            "CLOSED", 15.01, recent_widths=[13.42, 19.73, 17.20, 21.24, 15.01]
+        )
+        self.assertEqual(alert_dip["level"], "cold")
+
+        alert_rebound = compute_freezing_point_alert(
+            "CLOSED", 17.50, recent_widths=[19.73, 13.42, 14.80, 16.00, 17.50]
+        )
+        self.assertEqual(alert_rebound["level"], "rebound_watch")
 
 
 class TestFeatureExtractorInvariants(unittest.TestCase):

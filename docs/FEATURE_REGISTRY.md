@@ -1,7 +1,7 @@
-# AlphaRadar V3.16 — 功能清单与模块地图
+# AlphaRadar V3.18 — 功能清单与模块地图
 
 > **用途**：AI 修改代码前必须先查阅此文档，确认功能已存在及对应文件位置，避免重复开发或误改。
-> **版本**: V3.16 | **更新**: 2026-07-28 — 🆕 架构瘦身：删除前端公网部署（Vercel/Supabase/ECS）、飞书小作文爬虫、情绪匹配（`sentiment_only.py`）与 AI 对话（`app.py`）；新增本地离线 HTML 报告（`reports/YYYYMMDD.html`）、飞书机器人分条推送（4 条卡片）、本地历史查询（`scripts/query_history.py`）；大V（雪球）功能保留
+> **版本**: V3.18 | **更新**: 2026-12-05 — 🆕 V3.17 本地 Web 复盘服务（`scripts/serve_local.py`）替代静态 HTML 与历史查询脚本；🆕 V3.18 T+1 真实口径回测（`scripts/backtest_signals.py`）、熊市冰点提示（`compute_freezing_point_alert`）、宽度闸门新增两市成交额流动性门槛（`GATE_MIN_TOTAL_AMOUNT`，默认 20000 亿）
 
 ---
 
@@ -204,24 +204,27 @@ result = compute_market_breadth(all_stock_data, target_date)
 
 ---
 
-## 七、大盘趋势 (V3.16 双指标宽度闸门)
+## 七、大盘趋势 (V3.18 宽度 + 流动性闸门)
 
-**文件**: `src/radar/market_radar.py`
+**文件**: `src/radar/market_radar.py` / `src/radar/gate_logic.py`
 
-**核心逻辑** (V3.16 重构):
+**核心逻辑** (V3.18 更新):
 1. 读取市场宽度 `count_250y` 及其滚动 MA10 → 判断强势股动能是否处于扩张
 2. 读取市场宽度 `width_50` 及其滚动 MA10 → 判断市场宽度是否处于扩张
-3. 双强则 `breadth_gate = OPEN`，允许开新仓；否则 `CLOSED`，禁止开新仓（含一强一弱）
-4. 风格 Delta（科创创业50 vs 国证2000）继续保留，作为大小盘风格提示
-5. 写入 `market_macro_daily` 表
+3. 读取两市成交额 `total_amount`，校验是否达到流动性底线 `GATE_MIN_TOTAL_AMOUNT`（`config/.env` 可配，默认 `20000` 亿 = 2 万亿；设为 `0` 关闭；接口异常返回 0 时自动降级不误拦）
+4. 双强且流动性达标则 `breadth_gate = OPEN`，允许开新仓；否则 `CLOSED`，禁止开新仓（含一强一弱或缩量市）
+5. `CLOSED` 时由 `compute_freezing_point_alert()` 输出熊市情绪冰点提示（纯展示，不改闸门）：`<=15%` 为深度冰点；近 5 日曾 `<=15%` 且当日较昨日确实回升为冰点回升观察期；`<=30%` 为弱市低位区
+6. 风格 Delta（科创创业50 vs 国证2000）继续保留，作为大小盘风格提示
+7. 写入 `market_macro_daily` 表
 
 **闸门规则**:
 | 条件 | breadth_gate | 说明 |
 |------|--------------|------|
-| count_250y ≥ MA10 ∧ width_50 ≥ MA10 | OPEN | 强势股动能 + 市场宽度双扩张，允许开新仓 |
+| count_250y ≥ MA10 ∧ width_50 ≥ MA10 ∧ total_amount ≥ 门槛 | OPEN | 宽度双强 + 流动性达标，允许开新仓 |
 | count_250y < MA10 | CLOSED/c250 | 强势股动能退潮，回避 |
 | width_50 < MA10 | CLOSED/w50 | 市场宽度退潮，回避 |
 | 双破 | CLOSED/both | 系统性退潮 |
+| 双强但 0 < total_amount < 门槛 | CLOSED/amount | 缩量市场流动性不足，回避 |
 | MA10 为 0/None | CLOSED/insufficient | 数据不足 |
 
 > 注：V3.8-L 及更早的红绿灯二级状态机已移除；旧字段 `traffic_climate`、`momentum_state`、`action_instruction`、`max_position_pct` 在 `market_macro_daily` 表中保留以兼容历史数据，但新数据不再写入。
