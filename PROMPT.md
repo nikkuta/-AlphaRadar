@@ -1,4 +1,4 @@
-# AlphaRadar V3.16 — 新会话启动提示词
+# AlphaRadar V3.18 — 新会话启动提示词
 
 > 复制以下内容，新开对话时粘贴发送。
 
@@ -6,7 +6,7 @@
 
 ## 0. 必读文档（请先读完再回复"已就绪"）
 
-你面前是一个量化交易项目 AlphaRadar V3.16（纯本地：离线 HTML 报告 + 飞书机器人推送，无 Supabase/Vercel/对话代理）。在动手之前，请务必完整阅读以下 **Source of Truth**：
+你面前是一个量化交易项目 AlphaRadar V3.18（纯本地：本地 Web 复盘服务 + 飞书机器人推送，无 Supabase/Vercel/对话代理）。在动手之前，请务必完整阅读以下 **Source of Truth**：
 
 1. `docs/核心金融业务逻辑与量化算子白皮书.md` — 公式、参数、业务逻辑
 2. `docs/FEATURE_REGISTRY.md` — 模块地图、文件路径、表结构
@@ -23,8 +23,8 @@
 - 不要引用 `docs/archive/` 中的过时方案/审计，也不要恢复 CONVENTIONS「删除清单」中的模块。
 
 ### 1.2 开发阶段
-- 🆕 V3.16 架构瘦身：前端公网部署（Vercel/Supabase/ECS）已删除，`frontend/index.html` 仅作为离线报告模板保留（由 `generate_report_html.py` 注入数据生成 `reports/YYYYMMDD.html`）
-- 后端管线：全市场扫描（scan_market）、大盘雷达（market_radar）、主线雷达（theme_radar）、概念标签（concept_only）、信号池总结（signal_pool_summary）、离线报告（generate_report_html）、飞书推送（send_report）
+- 🆕 V3.17+ 本地 Web 复盘升级：移除每日静态 HTML 生成（`generate_report_html.py`）与命令行历史查询（`query_history.py`），改为 `scripts/serve_local.py` 直连 SQLite 提供 `/api/*` 动态接口，`frontend/index.html` + `frontend/js/` 单页加载并支持交易日切换
+- 后端管线：全市场扫描（scan_market）、大盘雷达（market_radar）、主线雷达（theme_radar）、概念标签（concept_only）、信号池总结（signal_pool_summary）、飞书推送（send_report）
 - ~~情绪标签（sentiment_only）、同步云端（sync_to_supabase）~~：V3.16 已删除
 - V3.13 已删除：三维打分、三维诊断、AI 看图 / Visual Scorer；`scoring_json` 字段由 concept_only 复用，存储 AI 概念标签
 - ~~股票 AI 深度对话 V3.7（app.py FastAPI SSE 代理 + 前端浮动对话面板）~~：V3.16 已删除
@@ -64,6 +64,11 @@
 - 当前 A 股 2-3 万亿成交额常态 → TOP100 聚类范围合理
 - "新主线发车" Prompt 条款为新兴主线兜底 → 霸榜标签 3 天门槛非硬断链
 
+### 1.8 全市场数据接入模式（已知最优架构，禁止默认逐股循环）
+1. **按 `trade_date` 截面批量拉取**：凡涉及全市场日频/截面数据（日线、`adj_factor`、`daily_basic`、资金流等），优先按交易日一次拉全市场（1~3 次 API），禁止新写 `for ts_code in 5500` 逐股请求循环。
+2. **轻量变更检测 + 异常个体回退**：用低成本指纹识别少数变更/异常个体（如 `src/core/ex_div_logic.py` 用 `adj_factor` 变化 + `pre_close` 偏差检出除权股），仅对异常个体回退单票全量接口（如 `pro_bar(adj='qfq')`）自愈，其余直接增量追加，禁止本地手工乘除复权。
+3. **判定逻辑纯函数化 + 单测兜底**：把“是否需要回退重拉”的判定抽成无 I/O 纯函数并写入 `tests/smoke_test.py`，消除对静默失真的担忧。
+
 ---
 
 ## 2. 运行环境
@@ -76,9 +81,9 @@
 | 已安装包 | `python-dotenv`、`pandas`、`tushare`、`psutil`、`requests`、`DrissionPage`（🆕 V3.16 已移除 ~~`supabase`~~ / ~~`fastapi`~~ / ~~`uvicorn`~~ / ~~`httpx`~~） |
 | Git | `C:\Program Files\Git\bin\git.exe` |
 | 项目根 | `C:\project\AlphaRadar` |
-| 离线报告 | `python scripts/generate_report_html.py <date>` → `reports/YYYYMMDD.html` 🆕 V3.16 |
+| 本地复盘 | `python scripts/serve_local.py --open` → `http://127.0.0.1:8765` 🆕 V3.17 |
 | 飞书推送 | `python scripts/send_report.py <date>`（4 条卡片：大盘/主线/选股/大V）🆕 V3.16 |
-| 历史查询 | `python scripts/query_history.py <date> [--html]` 🆕 V3.16 |
+| 信号回测 | `python scripts/backtest_signals.py`（T+1 真实口径）🆕 V3.18 |
 | ~~对话代理~~ | ~~`python app.py`~~ ❌ V3.16 已删除 |
 
 ---
@@ -102,9 +107,8 @@ Tushare API → CSV 缓存 (cache/daily/*.csv)
            concept_only.py   (概念标签)
            signal_pool_summary.py (信号池 AI 总结)
                     ↓
-           generate_report_html.py → reports/YYYYMMDD.html (本地离线报告)
+           serve_local.py          → http://127.0.0.1:8765 (本地 Web 复盘服务)
            send_report.py          → 飞书机器人 4 条卡片推送 (大盘/主线/选股/大V)
-           query_history.py        → 本地历史查询 (控制台 / 临时 HTML)
 ```
 
 ~~`sentiment_only.py`（情绪标签）与 `sync_to_supabase.py → Supabase → 前端` 已于 V3.16 删除。~~
