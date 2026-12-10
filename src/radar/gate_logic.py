@@ -39,11 +39,14 @@ def compute_breadth_gate(
     if not c250_strong or not w50_strong:
         return {"gate": "CLOSED", "broken_leg": "c250" if not c250_strong else "w50"}
 
+    amount_degraded = False
     if min_total_amount and min_total_amount > 0:
-        if total_amount is not None and total_amount > 0 and float(total_amount) < float(min_total_amount):
-            return {"gate": "CLOSED", "broken_leg": "amount"}
+        if total_amount is None or float(total_amount) <= 0:
+            amount_degraded = True
+        elif float(total_amount) < float(min_total_amount):
+            return {"gate": "CLOSED", "broken_leg": "amount", "amount_degraded": False}
 
-    return {"gate": "OPEN", "broken_leg": "none"}
+    return {"gate": "OPEN", "broken_leg": "none", "amount_degraded": amount_degraded}
 
 
 def compute_freezing_point_alert(

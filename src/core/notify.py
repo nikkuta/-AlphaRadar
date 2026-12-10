@@ -21,6 +21,11 @@ def send_feishu_message(webhook_url: str, content: str) -> bool:
     if not webhook_url:
         return False
 
+    # 飞书卡片 lark_md 长度安全截断，防止超限返回 400 丢弃整张卡片
+    max_len = 8000
+    if len(content) > max_len:
+        content = content[:max_len] + "\n\n...（内容过长已截断，详见本地 Web 复盘页面）"
+
     payload = {
         "msg_type": "text",
         "content": {"text": content},
@@ -37,7 +42,7 @@ def send_feishu_message(webhook_url: str, content: str) -> bool:
             print(f"[NOTIFY] Feishu returned non-200: {resp.status_code} {resp.text}")
             return False
         data = resp.json()
-        if data.get("code") != 0:
+        if data.get("code", data.get("StatusCode")) != 0:
             print(f"[NOTIFY] Feishu returned error: {data}")
             return False
         return True
@@ -57,6 +62,11 @@ def send_feishu_card(webhook_url: str, title: str, content: str, template: str =
     """
     if not webhook_url:
         return False
+
+    # 飞书卡片 lark_md 长度安全截断，防止超限返回 400 丢弃整张卡片
+    max_len = 8000
+    if len(content) > max_len:
+        content = content[:max_len] + "\n\n...（内容过长已截断，详见本地 Web 复盘页面）"
 
     payload = {
         "msg_type": "interactive",
@@ -86,7 +96,7 @@ def send_feishu_card(webhook_url: str, title: str, content: str, template: str =
             print(f"[NOTIFY] Feishu card returned non-200: {resp.status_code} {resp.text}")
             return False
         data = resp.json()
-        if data.get("code") != 0:
+        if data.get("code", data.get("StatusCode")) != 0:
             print(f"[NOTIFY] Feishu card returned error: {data}")
             return False
         return True
@@ -110,6 +120,14 @@ def send_daily_report(date: str, report_data: dict) -> bool:
         True if all 4 messages sent successfully, False otherwise.
     """
     webhook_url = os.getenv("FEISHU_WEBHOOK_URL", "").strip()
+    if not webhook_url:
+        try:
+            from dotenv import load_dotenv
+            from pathlib import Path
+            load_dotenv(Path(__file__).resolve().parent.parent.parent / "config" / ".env")
+            webhook_url = os.getenv("FEISHU_WEBHOOK_URL", "").strip()
+        except Exception:
+            pass
     if not webhook_url:
         print("[NOTIFY] FEISHU_WEBHOOK_URL not configured, skipping daily report")
         return False

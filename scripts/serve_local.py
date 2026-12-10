@@ -243,7 +243,6 @@ def _read_rs_data(conn, ts_codes: list[str], date: str, days: int = 250) -> dict
 
 def get_available_dates() -> list[str]:
     """返回 SQLite 中已有数据的全部交易日列表（降序）。"""
-    init_db()
     conn = get_connection()
     try:
         return _read_available_dates(conn)
@@ -253,7 +252,6 @@ def get_available_dates() -> list[str]:
 
 def build_report_payload(date: str) -> dict:
     """从 SQLite 读取指定日期的全部复盘数据。"""
-    init_db()
     conn = get_connection()
     try:
         macro = _read_macro(conn, date)
@@ -268,16 +266,16 @@ def build_report_payload(date: str) -> dict:
 
         # 打通近 3 日主线雷达 -> 信号池（只读展示字段，不参与打分）
         theme_map = load_recent_theme_stock_map(conn, date, lookback_days=3)
-        for sig_list in (signals, ma10_signals):
+        for sig_list, is_ma10 in ((signals, False), (ma10_signals, True)):
             for s in sig_list:
                 code6 = str(s.get("ts_code") or "").split(".")[0]
                 s["theme_match"] = theme_map.get(code6)
-            # 同策略内：真主线命中优先，其次普通主线命中，再按成交额降序
+            # 同策略内：真主线命中优先，其次普通主线命中；五关按成交额降序，MA10 按旗杆涨幅降序
             sig_list.sort(
                 key=lambda x: (
                     1 if (x.get("theme_match") and x["theme_match"].get("is_main_theme")) else 0,
                     1 if x.get("theme_match") else 0,
-                    float(x.get("amount") or 0),
+                    float(x.get("flagpole_gain") or 0) if is_ma10 else float(x.get("amount") or 0),
                 ),
                 reverse=True,
             )
@@ -316,9 +314,7 @@ def build_report_payload(date: str) -> dict:
                 "width_50_extreme": macro.get("width_50_extreme") if macro else "",
                 "freezing_alert": freezing_alert,
                 "index_close": macro.get("index_close") if macro else 0,
-                "index_pct_chg": (csi_all or {}).get("pct_chg", 0)
-                if csi_all
-                else (macro.get("index_pct_chg", 0) if macro else 0),
+                "index_pct_chg": (csi_all or {}).get("pct_chg", 0) if csi_all else 0,
             },
             "indices": indices,
             "breadth": breadth,
@@ -345,7 +341,6 @@ def build_report_payload(date: str) -> dict:
 
 def build_kline_payload(ts_code: str, date: str, days: int = 250) -> dict:
     """按需读取单只股票的 K 线与 RS 数据。"""
-    init_db()
     conn = get_connection()
     try:
         kline = _read_kline_data(conn, [ts_code], date, days=days).get(ts_code, [])

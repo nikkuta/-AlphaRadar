@@ -261,15 +261,13 @@ function renderPipelineInfo(data) {
 
     if (!data._isExact) {
         statusDot.className = 'w-1.5 h-1.5 rounded-full bg-amber-500 pulse-dot';
-        // 判断选中日期是否为周末
-        const selY = currentDate.slice(0,4), selM = currentDate.slice(4,6), selD = currentDate.slice(6,8);
+        const selY = currentDate.slice(0, 4), selM = currentDate.slice(4, 6), selD = currentDate.slice(6, 8);
         const selDate = new Date(selY, selM - 1, selD);
         const isWeekend = selDate.getDay() === 0 || selDate.getDay() === 6;
         const selLabel = selM + '/' + selD;
-        const nearLabel = data._nearestDate.slice(4,6) + '/' + data._nearestDate.slice(6,8);
         statusText.textContent = isWeekend
-            ? selLabel + ' 周末无数据 · 显示最近交易日 ' + nearLabel
-            : selLabel + ' 无数据 · 显示最近交易日 ' + nearLabel;
+            ? selLabel + ' 周末休市（无复盘数据）'
+            : selLabel + ' 该日暂无复盘数据';
         statusText.className = 'text-amber-400 text-xs';
     } else {
         statusDot.className = 'w-1.5 h-1.5 rounded-full bg-emerald-500';
@@ -305,21 +303,25 @@ function renderCockpit(traffic, indices, style) {
     ];
 
     document.getElementById('cockpitIndices').innerHTML = displayIndices.map(d => {
-        let close, pct_chg = 0;
+        let close = null, pct_chg = null;
         if (d.ts_code === '__CSI__') {
-            close = traffic.index_close || 0;
-            pct_chg = traffic.index_pct_chg || 0;
+            close = traffic.index_close;
+            pct_chg = traffic.index_pct_chg;
         } else {
-            const idx = indices.find(i => i.ts_code === d.ts_code) || { close: 0, pct_chg: 0 };
-            close = idx.close;
-            pct_chg = idx.pct_chg;
+            const idx = indices.find(i => i.ts_code === d.ts_code);
+            if (idx) {
+                close = idx.close;
+                pct_chg = idx.pct_chg;
+            }
         }
-        const colorClass = pct_chg >= 0 ? 'text-red-400' : 'text-green-400';
-        const sign = pct_chg >= 0 ? '+' : '';
+        const pctNum = Number(pct_chg);
+        const hasPct = pct_chg != null && Number.isFinite(pctNum);
+        const colorClass = hasPct ? (pctNum >= 0 ? 'text-red-400' : 'text-green-400') : 'text-slate-500';
+        const sign = hasPct && pctNum >= 0 ? '+' : '';
         return `<div class="bg-slate-800/50 rounded-lg px-1.5 py-1 sm:px-2 sm:py-1.5 text-center border border-slate-700/50">
-            <div class="text-[9px] sm:text-[10px] text-slate-500 truncate">${d.name}</div>
-            <div class="text-[11px] sm:text-xs font-mono font-bold truncate">${close.toFixed(2)}</div>
-            <div class="text-[9px] sm:text-[10px] font-mono ${colorClass}">${sign}${pct_chg.toFixed(2)}%</div>
+            <div class="text-[9px] sm:text-[10px] text-slate-500 truncate">${escapeHtml(d.name)}</div>
+            <div class="text-[11px] sm:text-xs font-mono font-bold truncate">${fmtNum(close, 2)}</div>
+            <div class="text-[9px] sm:text-[10px] font-mono ${colorClass}">${hasPct ? sign + pctNum.toFixed(2) + '%' : '—'}</div>
         </div>`;
     }).join('');
 
@@ -341,8 +343,8 @@ function renderCockpit(traffic, indices, style) {
     // 闸门数值段
     const c250 = traffic.count_250y, c250ma = traffic.count_250y_ma10;
     const w50 = traffic.width_50, w50ma = traffic.width_50_ma10;
-    const c250Txt = c250 != null ? `${c250}/${c250ma}` : '—';
-    const w50Txt = w50 != null ? `${w50}%/${w50ma}%` : '—';
+    const c250Txt = c250 != null ? `${fmtNum(c250, 0)}/${fmtNum(c250ma, 1)}` : '—';
+    const w50Txt = w50 != null ? `${fmtNum(w50, 1)}%/${w50ma != null ? fmtNum(w50ma, 1) + '%' : '—'}` : '—';
 
     document.getElementById('cockpitStatus').innerHTML = `
         <span class="inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs font-bold border ${gateBadge}">
@@ -474,15 +476,16 @@ function renderClusterCards(clusters, container) {
                 if (sig) { pct = sig.pct_chg; cls = sig.close; }
             }
             let chgHtml = '';
-            if (pct != null && cls != null) {
-                const prev = cls / (1 + pct / 100);
-                const amt = cls - prev;
-                const clr = pct >= 0 ? 'text-up' : 'text-down';
-                const sgn = pct >= 0 ? '+' : '';
-                chgHtml = `<span class="font-mono text-[11px] ${clr}">${sgn}${amt.toFixed(2)} ${sgn}${pct.toFixed(2)}%</span>`;
+            if (pct != null && cls != null && Number.isFinite(Number(pct)) && Number.isFinite(Number(cls))) {
+                const pctN = Number(pct), clsN = Number(cls);
+                const denom = 1 + pctN / 100;
+                const amt = Math.abs(denom) > 1e-6 ? (clsN - clsN / denom) : 0;
+                const clr = pctN >= 0 ? 'text-up' : 'text-down';
+                const sgn = pctN >= 0 ? '+' : '';
+                chgHtml = `<span class="font-mono text-[11px] ${clr}">${sgn}${amt.toFixed(2)} ${sgn}${pctN.toFixed(2)}%</span>`;
             }
             return `<div class="flex items-center gap-1.5 text-xs whitespace-nowrap" style="height:1.8em">
-                <span class="text-slate-300 w-12 shrink-0">${s.name}</span>
+                <span class="text-slate-300 w-12 shrink-0">${escapeHtml(s.name)}</span>
                 ${chgHtml}
             </div>`;
         }).join('');
@@ -490,18 +493,18 @@ function renderClusterCards(clusters, container) {
         // 右列：所有标签统一滑动（一个卡片一个滑动区，空白也能滑）
         const rightCols = c.stocks.map(s => {
             const tagsHtml = (s.tags || []).map(t =>
-                `<span class="${tagLabelMap[t] || 'bg-slate-700 text-slate-400 text-[10px] px-1.5 py-0.5 rounded'}">${t}</span>`
+                `<span class="${tagLabelMap[t] || 'bg-slate-700 text-slate-400 text-[10px] px-1.5 py-0.5 rounded'}">${escapeHtml(t)}</span>`
             ).join(' ');
             return `<div class="flex items-center gap-1 text-xs whitespace-nowrap" style="height:1.8em">${tagsHtml}</div>`;
         }).join('');
 
         return `<div class="glass-card rounded-lg p-3 ${borderCls}">
             <div class="flex items-center gap-2 mb-1.5">
-                <span class="text-xs font-bold px-2 py-0.5 rounded ${typeCls}">${c.cluster_type}</span>
-                <span class="text-sm font-semibold text-slate-200 flex-1">${c.cluster_name}</span>
+                <span class="text-xs font-bold px-2 py-0.5 rounded ${typeCls}">${escapeHtml(c.cluster_type)}</span>
+                <span class="text-sm font-semibold text-slate-200 flex-1">${escapeHtml(c.cluster_name)}</span>
                 <span class="cluster-toggle" onclick="toggleClusterStocks(this)" title="折叠/展开">▾</span>
             </div>
-            <p class="text-xs text-slate-400 mb-2 leading-relaxed">${c.core_logic}</p>
+            <p class="text-xs text-slate-400 mb-2 leading-relaxed">${escapeHtml(c.core_logic)}</p>
             <div class="cluster-stocks mt-2 pt-2 border-t border-slate-700/40">
                 <div class="flex">
                     <div class="shrink-0 space-y-1">${leftCols}</div>
@@ -636,39 +639,27 @@ function applySignalFilter(signals) {
         if (s.is_big_yang && !s.is_limit_up) badges.push('<span class="text-[10px] bg-orange-500/20 text-orange-400 px-1 rounded">大阳</span>');
         if (s.theme_match) badges.push(buildThemeMatchBadge(s.theme_match));
 
-        const detailId = `detail-${i}`;
         const rowId = `row-${i}`;
+        const pctNum = Number(s.pct_chg);
+        const hasPct = s.pct_chg != null && Number.isFinite(pctNum);
+        const pctText = hasPct ? `${pctSign}${pctNum.toFixed(2)}%` : '—';
 
-        const hasSummary = !!(s.private_sentiment || matchedEssays.length > 0);
-
-        return `<tbody class="signal-group">
-            <tr class="signal-row border-b border-slate-700/30" id="${rowId}" onclick="_klineSource='signals'; ${hasSummary ? `toggleSignalDetail('${detailId}','${rowId}');` : ''} openKlineModal('${s.ts_code}', null, '${s.date}')">
-                <td class="px-2 sm:px-3 py-3 font-mono text-slate-400 text-[10px] sm:text-xs">${(s.ts_code || '').replace('.SZ','').replace('.SH','')}</td>
-                <td class="px-2 sm:px-3 py-3 font-medium text-slate-200 whitespace-nowrap">${s.name} ${badges.join('')}</td>
-                <td class="px-2 sm:px-3 py-3 text-right font-mono ${pctCls}">${pctSign}${(s.pct_chg || 0).toFixed(2)}%</td>
-                <td class="px-2 sm:px-3 py-3 text-slate-400 text-[10px] sm:text-xs whitespace-nowrap">${s.industry || '—'}</td>
-                <td class="px-2 sm:px-3 py-3 text-violet-300 text-[10px] sm:text-xs whitespace-nowrap">${s.ai_concepts || '—'}</td>
-            </tr>
-            ${hasSummary ? `
-            <tr id="${detailId}" class="expand-detail">
-                <td colspan="5" class="px-3 sm:px-4 py-0 border-b border-slate-700/30">
-                    <div class="py-2 sm:py-3 space-y-2">
-                        <div class="bg-violet-500/5 border border-violet-500/15 rounded p-2">
-                            <span class="text-[10px] text-violet-400 font-semibold uppercase tracking-wider">${matchedEssays.length > 0 ? 'Agent D · 私域摘要' : 'Agent D · 暂无小作文'}</span>
-                            ${s.private_sentiment ? `<p class="text-xs text-slate-400 mt-0.5 leading-relaxed">${s.private_sentiment}</p>` : '<p class="text-xs text-slate-500 mt-0.5">暂无摘要</p>'}
-                        </div>
-                    </div>
-                </td>
-            </tr>` : ''}
-        </tbody>`;
+        return `<tr class="signal-row border-b border-slate-700/30" id="${rowId}" onclick="_klineSource='signals'; openKlineModal('${escapeHtml(s.ts_code)}', null, '${escapeHtml(s.date)}')">
+            <td class="px-2 sm:px-3 py-3 font-mono text-slate-400 text-[10px] sm:text-xs">${escapeHtml((s.ts_code || '').replace('.SZ','').replace('.SH',''))}</td>
+            <td class="px-2 sm:px-3 py-3 font-medium text-slate-200 whitespace-nowrap">${escapeHtml(s.name)} ${badges.join('')}</td>
+            <td class="px-2 sm:px-3 py-3 text-right font-mono ${pctCls}">${pctText}</td>
+            <td class="px-2 sm:px-3 py-3 text-slate-400 text-[10px] sm:text-xs whitespace-nowrap">${escapeHtml(s.industry || '—')}</td>
+            <td class="px-2 sm:px-3 py-3 text-violet-300 text-[10px] sm:text-xs whitespace-nowrap">${escapeHtml(s.ai_concepts || '—')}</td>
+        </tr>`;
     }).join('');
 }
 
-// ── MA10 黄金坑候选池渲染 ──
+// ── MA10 黄金坑候选池渲染（与五关池统一主线置顶 + 联动主线过滤）──
 function renderMa10SignalPool(signals) {
     const tbody = document.getElementById('ma10SignalTableBody');
     const emptyDiv = document.getElementById('ma10SignalEmpty');
     const countEl = document.getElementById('ma10SignalCount');
+    const themeOnlyEl = document.getElementById('themeOnlyToggle');
 
     if (!signals || signals.length === 0) {
         tbody.innerHTML = '';
@@ -676,37 +667,48 @@ function renderMa10SignalPool(signals) {
         countEl.textContent = '(0 条)';
         return;
     }
+
+    let filtered = signals;
+    if (themeOnlyEl && themeOnlyEl.checked) {
+        filtered = filtered.filter(s => !!s.theme_match);
+    }
+    if (filtered.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6" class="text-center text-slate-500 py-8 text-xs">无匹配信号</td></tr>';
+        emptyDiv.classList.add('hidden');
+        countEl.textContent = '(0 条)';
+        return;
+    }
     emptyDiv.classList.add('hidden');
 
-    // 按旗杆涨幅降序
-    const sorted = [...signals].sort((a, b) => {
-        const ga = parseFloat(a.flagpole_gain || 0);
-        const gb = parseFloat(b.flagpole_gain || 0);
-        return gb - ga;
+    // 真主线置顶 > 雷达置顶 > 旗杆涨幅降序
+    const sorted = [...filtered].sort((a, b) => {
+        const am = a.theme_match?.is_main_theme ? 2 : (a.theme_match ? 1 : 0);
+        const bm = b.theme_match?.is_main_theme ? 2 : (b.theme_match ? 1 : 0);
+        if (bm !== am) return bm - am;
+        return (Number(b.flagpole_gain) || 0) - (Number(a.flagpole_gain) || 0);
     });
 
     countEl.textContent = `(${sorted.length} 条)`;
 
     tbody.innerHTML = sorted.map((s, i) => {
-        const pctCls = s.pct_chg >= 0 ? 'text-up' : 'text-down';
-        const pctSign = s.pct_chg >= 0 ? '+' : '';
-        const ma10Ratio = s.ma10_ratio ? parseFloat(s.ma10_ratio).toFixed(3) : '—';
-        const flagpoleGain = s.flagpole_gain ? parseFloat(s.flagpole_gain).toFixed(1) + '%' : '—';
-        const volRatio = s.vol_ratio_to_ma5 ? parseFloat(s.vol_ratio_to_ma5).toFixed(2) : '—';
+        const pctNum = Number(s.pct_chg);
+        const hasPct = s.pct_chg != null && Number.isFinite(pctNum);
+        const pctCls = hasPct && pctNum >= 0 ? 'text-up' : 'text-down';
+        const pctSign = hasPct && pctNum >= 0 ? '+' : '';
+        const ma10Ratio = fmtNum(s.ma10_ratio, 3);
+        const flagpoleGain = s.flagpole_gain != null && Number.isFinite(Number(s.flagpole_gain)) ? Number(s.flagpole_gain).toFixed(1) + '%' : '—';
+        const volRatio = fmtNum(s.vol_ratio_to_ma5, 2);
 
-        const detailId = `ma10-detail-${i}`;
         const rowId = `ma10-row-${i}`;
 
-        return `<tbody class="signal-group">
-            <tr class="signal-row border-b border-slate-700/30" id="${rowId}" onclick="_klineSource='ma10'; openKlineModal('${s.ts_code}', null, '${s.date}')">
-                <td class="px-2 sm:px-3 py-3 font-mono text-slate-400 text-[10px] sm:text-xs">${(s.ts_code || '').replace('.SZ','').replace('.SH','')}</td>
-                <td class="px-2 sm:px-3 py-3 font-medium text-slate-200 whitespace-nowrap">${s.name} <span class="text-[10px] bg-emerald-500/20 text-emerald-400 px-1 rounded">MA10</span>${buildThemeMatchBadge(s.theme_match)}</td>
-                <td class="px-2 sm:px-3 py-3 text-right font-mono ${pctCls}">${pctSign}${(s.pct_chg || 0).toFixed(2)}%</td>
-                <td class="px-2 sm:px-3 py-3 text-right font-mono text-emerald-300 text-[10px] sm:text-xs">${ma10Ratio}</td>
-                <td class="px-2 sm:px-3 py-3 text-right font-mono text-amber-300 text-[10px] sm:text-xs">${flagpoleGain}</td>
-                <td class="px-2 sm:px-3 py-3 text-right font-mono text-slate-400 text-[10px] sm:text-xs">${volRatio}</td>
-            </tr>
-        </tbody>`;
+        return `<tr class="signal-row border-b border-slate-700/30" id="${rowId}" onclick="_klineSource='ma10'; openKlineModal('${escapeHtml(s.ts_code)}', null, '${escapeHtml(s.date)}')">
+            <td class="px-2 sm:px-3 py-3 font-mono text-slate-400 text-[10px] sm:text-xs">${escapeHtml((s.ts_code || '').replace('.SZ','').replace('.SH',''))}</td>
+            <td class="px-2 sm:px-3 py-3 font-medium text-slate-200 whitespace-nowrap">${escapeHtml(s.name)} <span class="text-[10px] bg-emerald-500/20 text-emerald-400 px-1 rounded">MA10</span>${buildThemeMatchBadge(s.theme_match)}</td>
+            <td class="px-2 sm:px-3 py-3 text-right font-mono ${pctCls}">${hasPct ? pctSign + pctNum.toFixed(2) + '%' : '—'}</td>
+            <td class="px-2 sm:px-3 py-3 text-right font-mono text-emerald-300 text-[10px] sm:text-xs">${ma10Ratio}</td>
+            <td class="px-2 sm:px-3 py-3 text-right font-mono text-amber-300 text-[10px] sm:text-xs">${flagpoleGain}</td>
+            <td class="px-2 sm:px-3 py-3 text-right font-mono text-slate-400 text-[10px] sm:text-xs">${volRatio}</td>
+        </tr>`;
     }).join('');
 }
 
@@ -815,7 +817,9 @@ function setupFilterEvents() {
     if (themeOnlyEl) {
         themeOnlyEl.addEventListener('change', () => {
             const breakoutSignals = (_allSignals || []).filter(s => s.strategy !== 'ma10_golden_pit');
+            const ma10Signals = (_allSignals || []).filter(s => s.strategy === 'ma10_golden_pit');
             applySignalFilter(breakoutSignals);
+            renderMa10SignalPool(ma10Signals);
         });
     }
 }
@@ -920,8 +924,8 @@ document.getElementById('nextDateBtn').addEventListener('click', function() {
 document.getElementById('datePicker').addEventListener('change', async function() {
     const date = this.value.replace(/-/g, '');
     if (!date) return;
-    // 未来日期二次拦截（兜底：max 属性已阻止原生选择器，但防直接输入/脚本绕过）
-    const today = new Date().toISOString().split('T')[0].replace(/-/g, '');
+    // 未来日期二次拦截（按本地时区避免 UTC+8 凌晨 00:00~07:59 误拦截当天）
+    const today = getLocalTodayIso().replace(/-/g, '');
     if (date > today) {
         document.getElementById('statusText').textContent = '不可选择未来日期';
         document.getElementById('statusText').className = 'text-red-400 text-xs';
@@ -943,7 +947,7 @@ async function init() {
 
     const picker = document.getElementById('datePicker');
     picker.disabled = false;
-    picker.max = new Date().toISOString().split('T')[0];
+    picker.max = getLocalTodayIso();
 
     const urlDate = new URLSearchParams(window.location.search).get('date');
     const initialDate = (urlDate && /^\d{8}$/.test(urlDate)) ? urlDate : dates[0];

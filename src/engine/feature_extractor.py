@@ -95,7 +95,12 @@ def extract_vcp_features(df: pd.DataFrame) -> dict:
     lookback_20d = df.iloc[-21:-1]  # 排除突破当天
     up_days_vol = lookback_20d[lookback_20d["close"] > lookback_20d["open"]]["vol"].sum()
     down_days_vol = lookback_20d[lookback_20d["close"] < lookback_20d["open"]]["vol"].sum()
-    wyckoff_ratio = up_days_vol / down_days_vol if down_days_vol > 0 else 99.9
+    if down_days_vol > 0:
+        wyckoff_ratio = up_days_vol / down_days_vol
+    elif up_days_vol > 0:
+        wyckoff_ratio = 99.9
+    else:
+        wyckoff_ratio = 1.0
 
     # ═══════════════════════════════════════════════════════════════════════════
     #  3. 形态基底 (Base Structure) — 阻力位、深度、底部抬高
@@ -139,16 +144,22 @@ def extract_vcp_features(df: pd.DataFrame) -> dict:
     range_t0 = d0["high"] - d0["low"]
 
     # A 股一字涨停板修复: High = Low 时分母为 0
-    if range_t0 == 0:
+    if range_t0 <= 0:
         # 判断是否停牌/一字板
-        ts_code = d0.get("ts_code", "")
-        limit_threshold = 19.5 if str(ts_code).startswith(("30", "68")) else 9.8
-        if d0["pct_chg"] >= limit_threshold * 0.95:
+        try:
+            from engine.indicators import get_limit_up_threshold
+        except ImportError:
+            from indicators import get_limit_up_threshold
+        ts_code = str(d0.get("ts_code") or "")
+        sname = str(d0.get("name") or "")
+        limit_threshold = get_limit_up_threshold(ts_code, sname)
+        if pd.notna(d0.get("pct_chg")) and d0["pct_chg"] >= limit_threshold * 0.95:
             closing_range_pct = 100.0  # 一字涨停 = 最强收盘
         else:
             closing_range_pct = 0.0    # 停牌或异常
     else:
-        closing_range_pct = (d0["close"] - d0["low"]) / range_t0 * 100
+        raw_cr = (d0["close"] - d0["low"]) / range_t0 * 100
+        closing_range_pct = max(0.0, min(100.0, float(raw_cr)))
 
     # ═══════════════════════════════════════════════════════════════════════════
     #  6. 构建输出 dict

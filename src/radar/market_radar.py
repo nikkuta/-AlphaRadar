@@ -176,34 +176,36 @@ def get_today_breadth(conn) -> dict:
             "advance": 0, "decline": 0}
 
 
-def get_count_250y_ma10(conn, days: int = 10, trade_date: str = None) -> float:
-    """从 SQLite market_breadth 表读取截止 trade_date 近 N 天 count_250y 的 MA10。"""
+def get_count_250y_ma10(conn, days: int = 10, trade_date: str = None) -> float | None:
+    """从 SQLite market_breadth 表读取截止 trade_date 近 N 天 count_250y 的 MA10。
+    样本不足 days 天时返回 None，防止冷启动第 1 天出现 x >= x 误判 OPEN。
+    """
     cutoff = trade_date or TRADE_DATE
     rows = conn.execute(
         "SELECT count_250y FROM market_breadth WHERE date <= ? ORDER BY date DESC LIMIT ?",
         (cutoff, days),
     ).fetchall()
 
-    if not rows:
-        return 0
-
     values = [r[0] for r in rows if r[0] is not None]
-    return round(sum(values) / len(values), 1) if values else 0
+    if len(values) < days:
+        return None
+    return round(sum(values) / len(values), 1)
 
 
-def get_width_50_ma10(conn, days: int = 10, trade_date: str = None) -> float:
-    """从 SQLite market_breadth 表读取截止 trade_date 近 N 天 width_50 的 MA10（与 count_250y_ma10 同口径）。"""
+def get_width_50_ma10(conn, days: int = 10, trade_date: str = None) -> float | None:
+    """从 SQLite market_breadth 表读取截止 trade_date 近 N 天 width_50 的 MA10（与 count_250y_ma10 同口径）。
+    样本不足 days 天时返回 None，防止冷启动第 1 天出现 x >= x 误判 OPEN。
+    """
     cutoff = trade_date or TRADE_DATE
     rows = conn.execute(
         "SELECT width_50 FROM market_breadth WHERE date <= ? ORDER BY date DESC LIMIT ?",
         (cutoff, days),
     ).fetchall()
 
-    if not rows:
-        return 0
-
     values = [r[0] for r in rows if r[0] is not None]
-    return round(sum(values) / len(values), 1) if values else 0
+    if len(values) < days:
+        return None
+    return round(sum(values) / len(values), 1)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -245,42 +247,52 @@ def compute_style_delta(trade_date: str) -> dict:
     csi2000_code = "399303.SZ"  # 国证2000 (代理中证2000)
 
     def _get_recent_return(code, days=3):
-        """从缓存读近 N 日累计涨幅 (含今日)。"""
+        """从缓存读近 N 日累计涨幅 (含今日)；严格校验最新日期与非 NaN。"""
         cache_file = INDEX_CACHE_DIR / f"{code}.csv"
         if not cache_file.exists():
-            return 0, 0  # cum_return, last_close
-
+            return None, None
         df = pd.read_csv(cache_file, dtype={"trade_date": str})
         df = df[df["trade_date"] <= trade_date].sort_values("trade_date")
-        if len(df) < days + 1:
-            return 0, 0
-
+        if len(df) < days + 1 or str(df["trade_date"].iloc[-1]) != str(trade_date):
+            return None, None
         base_close = df["close"].iloc[-(days + 1)]
         last_close = df["close"].iloc[-1]
-        cum_ret = round((last_close / base_close - 1) * 100, 2) if base_close > 0 else 0
-        return cum_ret, last_close
+        if pd.isna(base_close) or pd.isna(last_close) or base_close <= 0:
+            return None, None
+        cum_ret = round((float(last_close) / float(base_close) - 1) * 100, 2)
+        return cum_ret, float(last_close)
 
     def _get_today_pct(code):
-        """从 Tushare 缓存读今日涨跌幅。"""
+        """从 Tushare 缓存读今日涨跌幅；缺失或 NaN 返回 None。"""
         cache_file = INDEX_CACHE_DIR / f"{code}.csv"
         if not cache_file.exists():
-            return 0
+            return None
         df = pd.read_csv(cache_file, dtype={"trade_date": str})
         today = df[df["trade_date"] == trade_date]
-        if today.empty:
-            return 0
+        if today.empty or pd.isna(today["pct_chg"].iloc[0]):
+            return None
         return float(today["pct_chg"].iloc[0])
 
     cum_cy50, _ = _get_recent_return(cy50_code, 3)
     cum_2000, _ = _get_recent_return(csi2000_code, 3)
-
-    result["cum_return_cy50_3d"] = cum_cy50
-    result["cum_return_2000_3d"] = cum_2000
-
-    # ── 今日涨跌幅 (Tushare 盘后缓存) ──
     today_cy50 = _get_today_pct(cy50_code)
     today_2000 = _get_today_pct(csi2000_code)
 
+    if today_cy50 is None or today_2000 is None:
+        print(f"[RADAR] [WARN] 风格指数缓存缺失当日数据 ({trade_date})，标记为数据缺失")
+        return {
+            "style": "数据缺失", "delta": None, "stable": False,
+            "cum_return_cy50_3d": cum_cy50 or 0.0,
+            "cum_return_2000_3d": cum_2000 or 0.0,
+            "today_cy50": round(today_cy50, 2) if today_cy50 is not None else 0.0,
+            "today_2000": round(today_2000, 2) if today_2000 is not None else 0.0,
+        }
+
+    cum_cy50 = cum_cy50 if cum_cy50 is not None else 0.0
+    cum_2000 = cum_2000 if cum_2000 is not None else 0.0
+
+    result["cum_return_cy50_3d"] = cum_cy50
+    result["cum_return_2000_3d"] = cum_2000
     result["today_cy50"] = round(today_cy50, 2)
     result["today_2000"] = round(today_2000, 2)
 
@@ -301,7 +313,7 @@ def compute_style_delta(trade_date: str) -> dict:
     elif today_2000 > today_cy50 + 0.5:
         result["style"] = "中小盘"
     else:
-        result["style"] = "撕裂" if delta >= 1.5 else "均衡"
+        result["style"] = "均衡"
 
     return result
 
@@ -353,9 +365,10 @@ def _backfill_amount_history(conn, trade_date: str):
     """
     from datetime import datetime as dt, timedelta
 
-    # 检查已有数据量
+    # 检查截止 trade_date 的已有数据量（防止补跑早期历史被未来记录误导）
     existing = conn.execute(
-        "SELECT COUNT(*) FROM market_macro_daily WHERE total_amount IS NOT NULL"
+        "SELECT COUNT(*) FROM market_macro_daily WHERE date < ? AND total_amount IS NOT NULL",
+        (trade_date,),
     ).fetchone()[0]
     if existing >= 60:
         print(f"[RADAR] total_amount 历史充足 ({existing} 天)，跳过回填")
@@ -363,10 +376,7 @@ def _backfill_amount_history(conn, trade_date: str):
 
     print(f"[RADAR] total_amount 历史不足 ({existing} 天)，启动首次回填...")
     end_dt = dt.strptime(trade_date, "%Y%m%d")
-    start_dt = end_dt - timedelta(days=100)
-
-    from dateutil import rrule
-    import tushare as ts
+    start_dt = end_dt - timedelta(days=120)
 
     # 获取 Tushare 交易日历
     try:
@@ -428,7 +438,7 @@ def _compute_ratio(conn, trade_date: str, today_amount: float) -> float:
     """
     rows = conn.execute(
         "SELECT total_amount FROM market_macro_daily "
-        "WHERE date <= ? AND total_amount IS NOT NULL "
+        "WHERE date < ? AND total_amount IS NOT NULL "
         "ORDER BY date DESC LIMIT 60",
         (trade_date,),
     ).fetchall()
@@ -436,10 +446,10 @@ def _compute_ratio(conn, trade_date: str, today_amount: float) -> float:
     if len(rows) < 60:
         print(f"[RADAR] SMA60 数据不足 ({len(rows)}/60)，触发回填...")
         _backfill_amount_history(conn, trade_date)
-        # 回填后重读
+        # 回填后重读（严格取 trade_date 之前 60 个交易日，保证首次跑与重跑完全幂等）
         rows = conn.execute(
             "SELECT total_amount FROM market_macro_daily "
-            "WHERE date <= ? AND total_amount IS NOT NULL "
+            "WHERE date < ? AND total_amount IS NOT NULL "
             "ORDER BY date DESC LIMIT 60",
             (trade_date,),
         ).fetchall()
@@ -466,12 +476,10 @@ def _compute_ratio(conn, trade_date: str, today_amount: float) -> float:
 
 def run_market_radar(trade_date: str = None, dry_run: bool = False):
     """大盘趋势判定主流程。"""
+    global TRADE_DATE, DRY_RUN
     if trade_date:
-        global TRADE_DATE
         TRADE_DATE = trade_date
-    if dry_run:
-        global DRY_RUN
-        DRY_RUN = True
+    DRY_RUN = bool(dry_run)
 
     print(f"\n{'='*60}")
     print(f"AlphaRadar V1 — 大盘趋势  [{TRADE_DATE}]")

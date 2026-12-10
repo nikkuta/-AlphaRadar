@@ -56,21 +56,52 @@ PIPELINE_LOCK_FILE = PROJECT_ROOT / "cache" / ".pipeline.lock"
 PIPELINE_LOCK_MAX_AGE_SECONDS = 4 * 3600  # 4 小时，超过视为僵尸锁
 
 
-def _read_lock() -> tuple[int, float] | None:
-    """读取锁文件，返回 (pid, timestamp)，不存在或格式错误返回 None。"""
+def _read_lock() -> tuple[int, float, float | None] | None:
+    """读取锁文件，返回 (pid, timestamp, create_time)，不存在或格式错误返回 None。"""
     if not PIPELINE_LOCK_FILE.exists():
         return None
     try:
         content = PIPELINE_LOCK_FILE.read_text(encoding="utf-8").strip()
-        pid_str, ts_str = content.split(",")
-        return int(pid_str), float(ts_str)
+        parts = content.split(",")
+        if len(parts) == 3:
+            return int(parts[0]), float(parts[1]), float(parts[2])
+        if len(parts) == 2:
+            return int(parts[0]), float(parts[1]), None
+        return None
     except Exception:
         return None
 
 
-def _write_lock() -> None:
-    """写入当前进程 PID 和时间戳。"""
-    PIPELINE_LOCK_FILE.write_text(f"{os.getpid()},{time.time()}", encoding="utf-8")
+def _is_lock_owner_alive(pid: int, recorded_create_time: float | None) -> bool:
+    """检查锁持有进程是否仍存活且未被 PID 复用。"""
+    if not psutil.pid_exists(pid):
+        return False
+    if recorded_create_time is None:
+        return True
+    try:
+        actual_ct = psutil.Process(pid).create_time()
+        return abs(actual_ct - recorded_create_time) < 2.0
+    except (psutil.NoSuchProcess, psutil.AccessDenied):
+        return False
+
+
+def _try_create_lock_atomic() -> bool:
+    """使用 O_CREAT | O_EXCL 原子创建锁文件，防止并发 TOCTOU 竞态。"""
+    PIPELINE_LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        ct = psutil.Process(os.getpid()).create_time()
+    except Exception:
+        ct = 0.0
+    payload = f"{os.getpid()},{time.time()},{ct}".encode("utf-8")
+    try:
+        fd = os.open(str(PIPELINE_LOCK_FILE), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        try:
+            os.write(fd, payload)
+        finally:
+            os.close(fd)
+        return True
+    except FileExistsError:
+        return False
 
 
 def _clear_lock() -> None:
@@ -84,18 +115,27 @@ def _clear_lock() -> None:
 
 def acquire_pipeline_lock() -> bool:
     """尝试获取管线锁。若已有实例在运行，返回 False。"""
+    if _try_create_lock_atomic():
+        print(f"[PIPELINE] [LOCK] 已获取管线锁 (PID={os.getpid()})")
+        return True
+
     lock = _read_lock()
     if lock is not None:
-        pid, ts = lock
+        pid, ts, recorded_ct = lock
         age = time.time() - ts
-        if age < PIPELINE_LOCK_MAX_AGE_SECONDS and psutil.pid_exists(pid):
+        if age < PIPELINE_LOCK_MAX_AGE_SECONDS and _is_lock_owner_alive(pid, recorded_ct):
             print(f"[PIPELINE] [LOCK] 已有管线实例在运行 (PID={pid}), 本次启动被拒绝")
             return False
-        print(f"[PIPELINE] [LOCK] 发现僵尸锁 (PID={pid}, age={age:.0f}s), 清理后继续")
+        print(f"[PIPELINE] [LOCK] 发现僵尸锁 (PID={pid}, age={age:.0f}s), 清理后重试")
         _clear_lock()
-    _write_lock()
-    print(f"[PIPELINE] [LOCK] 已获取管线锁 (PID={os.getpid()})")
-    return True
+    else:
+        _clear_lock()
+
+    if _try_create_lock_atomic():
+        print(f"[PIPELINE] [LOCK] 已获取管线锁 (PID={os.getpid()})")
+        return True
+    print("[PIPELINE] [LOCK] 并发抢锁失败，已有新实例启动")
+    return False
 
 
 def release_pipeline_lock() -> None:
@@ -103,7 +143,7 @@ def release_pipeline_lock() -> None:
     lock = _read_lock()
     if lock is None:
         return
-    pid, _ = lock
+    pid = lock[0]
     if pid == os.getpid():
         _clear_lock()
         print("[PIPELINE] [LOCK] 已释放管线锁")
@@ -169,7 +209,26 @@ ANCHOR_DATE = "20260610"  # 数据完整性锚点：只补 0610 之后的数据
 
 
 def _get_trading_days_from_cache(end_date: str) -> list:
-    """从样本股票 CSV 中提取 [ANCHOR_DATE, end_date] 范围内的交易日列表。"""
+    """获取 [ANCHOR_DATE, end_date] 范围内的权威交易日列表。
+
+    优先调用 Tushare pro.trade_cal(exchange='SSE', is_open='1')，避免因漏跑多日导致
+    本地 000001.SZ.csv 未更新而漏检缺口；仅在 API 异常时降级读取本地缓存。
+    """
+    try:
+        from core.data_fetcher import pro
+        cal_df = pro.trade_cal(
+            exchange="SSE",
+            start_date=ANCHOR_DATE,
+            end_date=end_date,
+            is_open="1",
+            fields="cal_date",
+        )
+        if cal_df is not None and not cal_df.empty:
+            dates = sorted(set(cal_df["cal_date"].astype(str).tolist()))
+            return [d for d in dates if ANCHOR_DATE <= d <= end_date]
+    except Exception as e:
+        print(f"[GAP-FILL] [WARN] trade_cal 获取失败，降级使用本地缓存日历: {e}")
+
     sample_csv = PROJECT_ROOT / "cache" / "daily" / "000001.SZ.csv"
     if not sample_csv.exists():
         return []
@@ -180,16 +239,15 @@ def _get_trading_days_from_cache(end_date: str) -> list:
 
 
 def _fill_pipeline_gaps(target_date: str, **skip_flags):
-    """检测 0610 以来 market_breadth 表的交易日缺口，自动补跑完整管线。
+    """检测 0610 以来核心表的交易日缺口，自动补跑完整管线。
 
-    以 market_breadth 为准判断管线是否已跑完（该表每日必产出，不因无信号而缺失），
-    避免无信号日被误判为缺口而反复补跑。
-    只补 target_date 之前缺失的日期，target_date 本身由主流程处理。
-    历史日期自动跳过飞书拉取（无法回溯拉取历史消息）。
+    使用多表联合完整性校验（market_breadth + index_summary + daily_indicators
+    + market_macro_daily），避免 scan_market 单独补写 market_breadth 后造成
+    其他表永久缺失的“半补全锁死”断层。
     """
     trading_days = _get_trading_days_from_cache(target_date)
     if not trading_days:
-        print("[GAP-FILL] 无样本 CSV 缓存，跳过缺口检测")
+        print("[GAP-FILL] 无可用交易日历，跳过缺口检测")
         return
 
     # 去掉 target_date 本身
@@ -201,12 +259,19 @@ def _fill_pipeline_gaps(target_date: str, **skip_flags):
     from core.db import get_connection
     conn = get_connection()
     try:
-        # market_breadth 是管线每日必出产物，比 signals 更能代表“管线已跑完”
-        cursor = conn.execute(
-            "SELECT DISTINCT date FROM market_breadth WHERE date >= ? AND date < ? ORDER BY date",
-            (ANCHOR_DATE, target_date),
-        )
-        existing = set(row[0] for row in cursor.fetchall())
+        required_tables = ["market_breadth", "index_summary", "daily_indicators"]
+        if not skip_flags.get("skip_radar", False):
+            required_tables.append("market_macro_daily")
+
+        table_date_sets = []
+        for tbl in required_tables:
+            cursor = conn.execute(
+                f"SELECT DISTINCT date FROM {tbl} WHERE date >= ? AND date < ? ORDER BY date",
+                (ANCHOR_DATE, target_date),
+            )
+            table_date_sets.append(set(row[0] for row in cursor.fetchall()))
+
+        existing = set.intersection(*table_date_sets) if table_date_sets else set()
     finally:
         conn.close()
 
@@ -379,7 +444,7 @@ def _backfill_pending_indicators(target_date: str, max_age_days: int = None, max
         if age_days > max_age_days:
             archive_name = f"{pending_date}_age_{age_days}d_v{meta.get('version', 2)}.json"
             archive_path = archive_dir / archive_name
-            pf.rename(archive_path)
+            pf.replace(archive_path)
             print(f"\n[PENDING-BACKFILL] {pending_date}: 超期 {age_days} 个交易日, "
                   f"已归档到 {archive_path.name}")
             continue
@@ -422,7 +487,7 @@ def _backfill_pending_indicators(target_date: str, max_age_days: int = None, max
                 # 只取 pending_date 及之前数据
                 df = df[df["trade_date"] <= pending_date]
                 if len(df) < 5:
-                    still_pending.append(ts_code)
+                    # 此时已校验末行日期 == pending_date，属于正常次新股上市不足 5 天，不再反复入 pending
                     continue
 
                 last = df.iloc[-1]
@@ -702,6 +767,26 @@ def run_pipeline(
         except (ValueError, OSError):
             pass
 
+    # Phase 0: 前置校验（优先拦截非交易日/环境/schema 异常，避免先空等或误跑回填）
+    if not skip_preflight:
+        print(f"\n[PIPELINE] [PREFLIGHT] 运行管线前置校验...")
+        preflight_cmd = [sys.executable, "-u", "scripts/preflight.py", date]
+        preflight_result = subprocess.run(
+            preflight_cmd,
+            cwd=str(PROJECT_ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        print(preflight_result.stdout)
+        if preflight_result.returncode != 0:
+            print("[PIPELINE] [PREFLIGHT] [FAIL] 前置校验失败，管线终止")
+            if preflight_result.stderr:
+                print(preflight_result.stderr)
+            return False
+        print("[PIPELINE] [PREFLIGHT] [OK] 前置校验通过，继续执行\n")
+
     # ── 缺口检测与自动回填（仅主流程触发，缺口补跑时跳过以免递归）──
     if not _is_gap_fill:
         _fill_pipeline_gaps(
@@ -721,7 +806,7 @@ def run_pipeline(
     results = {}
 
     print(f"\n{'#'*60}")
-    print(f"#  AlphaRadar V3.16 — 盘后全自动管线")
+    print(f"#  AlphaRadar V3.18 — 盘后全自动管线")
     print(f"#  日期: {date}")
     print(f"#  选项: skip_xueqiu={skip_xueqiu} skip_radar={skip_radar} "
           f"skip_theme={skip_theme} skip_signal_summary={skip_signal_summary} "
@@ -750,26 +835,6 @@ def run_pipeline(
         if not _wait_for_tushare_data(date):
             print(f"[PIPELINE] [WARN] Tushare 数据尚未更新，仍将继续执行（可能使用前一日数据）")
             # 不致命，继续跑——数据可能是非交易日延迟
-
-    # Phase 4: 前置校验
-    if not skip_preflight:
-        print(f"\n[PIPELINE] [PREFLIGHT] 运行管线前置校验...")
-        preflight_cmd = [sys.executable, "-u", "scripts/preflight.py", date]
-        preflight_result = subprocess.run(
-            preflight_cmd,
-            cwd=str(PROJECT_ROOT),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
-        print(preflight_result.stdout)
-        if preflight_result.returncode != 0:
-            print("[PIPELINE] [PREFLIGHT] [FAIL] 前置校验失败，管线终止")
-            if preflight_result.stderr:
-                print(preflight_result.stderr)
-            return False
-        print("[PIPELINE] [PREFLIGHT] [OK] 前置校验通过，继续执行\n")
 
     # ── WAL checkpoint: 确保前序 backfill/gap-fill 连接已完全释放 ──
     # 避免 scan 子进程在 Windows 下因 WAL 未刷盘而写库被锁 (database is locked)

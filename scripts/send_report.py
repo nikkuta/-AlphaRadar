@@ -22,6 +22,7 @@ for _p in [_SRC_DIR, _CONFIG_DIR, str(_PROJECT_ROOT)]:
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+import config.settings  # noqa: F401, E402  确保独立运行时加载 config/.env
 from core.db import get_connection, init_db, load_recent_theme_stock_map  # noqa: E402
 from core.notify import send_daily_report  # noqa: E402
 from radar.gate_logic import compute_freezing_point_alert  # noqa: E402
@@ -61,12 +62,24 @@ def _read_recent_widths(conn, date: str, limit: int = 5) -> list[float]:
     return [float(r[0]) for r in reversed(rows)]
 
 
+_INDEX_DISPLAY_ORDER = {
+    "000985.CSI": 0,  # 中证全指
+    "000001.SH": 1,   # 上证指数
+    "399006.SZ": 2,   # 创业板指
+    "000688.SH": 3,   # 科创50
+    "399303.SZ": 4,   # 国证2000
+    "931643.CSI": 5,  # 科创创业50
+}
+
+
 def _read_indices(conn, date: str) -> list:
     rows = conn.execute(
         "SELECT ts_code, name, close, pct_chg FROM index_summary WHERE date = ?",
         (date,)
     ).fetchall()
-    return [{"ts_code": r[0], "name": r[1], "close": r[2], "pct_chg": r[3]} for r in rows]
+    items = [{"ts_code": r[0], "name": r[1], "close": r[2], "pct_chg": r[3]} for r in rows]
+    items.sort(key=lambda x: _INDEX_DISPLAY_ORDER.get(x["ts_code"], 99))
+    return items
 
 
 def _read_ai_radar(conn, date: str) -> dict:
@@ -84,17 +97,35 @@ def _read_signal_pool_summary(conn, date: str) -> str:
     return row[0] if row else "信号池 AI 总结暂未生成"
 
 
-def _read_signals(conn, date: str, strategy: str = "MomentumCoarseFilter", limit: int = 15) -> list:
+def _read_signals(
+    conn,
+    date: str,
+    strategy: str = "MomentumCoarseFilter",
+    limit: int = 15,
+    theme_map: dict | None = None,
+) -> list:
     rows = conn.execute(
         "SELECT ts_code, name, industry, close, pct_chg, amount, strategy, "
         "       flagpole_gain, ma10_ratio, vol_ratio_to_ma5, scoring_json "
         "FROM signals WHERE date = ? AND strategy = ? AND is_hidden = 0 "
-        "ORDER BY amount DESC LIMIT ?",
-        (date, strategy, limit)
+        "ORDER BY amount DESC",
+        (date, strategy),
     ).fetchall()
     cols = ["ts_code", "name", "industry", "close", "pct_chg", "amount", "strategy",
             "flagpole_gain", "ma10_ratio", "vol_ratio_to_ma5", "scoring_json"]
-    return [dict(zip(cols, r)) for r in rows]
+    items = [dict(zip(cols, r)) for r in rows]
+    # 与 Web 端保持一致：先按近 3 日主线优先级排序（真主线 > 雷达 > 其余），再按成交额/旗杆涨幅降序，最后截断
+    if theme_map:
+        def _sort_key(s):
+            code6 = str(s.get("ts_code") or "").split(".")[0]
+            tm = theme_map.get(code6)
+            tier = 0 if (tm and tm.get("is_main_theme")) else (1 if tm else 2)
+            secondary = -(float(s.get("flagpole_gain") or 0)) if strategy == "ma10_golden_pit" else -(float(s.get("amount") or 0))
+            return (tier, secondary)
+        items.sort(key=_sort_key)
+    elif strategy == "ma10_golden_pit":
+        items.sort(key=lambda s: -(float(s.get("flagpole_gain") or 0)))
+    return items[:limit]
 
 
 def _count_signals(conn, date: str, strategy: str = "MomentumCoarseFilter") -> int:
@@ -363,12 +394,12 @@ def build_report_data(date: str) -> dict:
         indices = _read_indices(conn, date)
         ai_radar = _read_ai_radar(conn, date)
         signal_pool_summary = _read_signal_pool_summary(conn, date)
-        signals = _read_signals(conn, date, "MomentumCoarseFilter", limit=15)
-        ma10_signals = _read_signals(conn, date, "ma10_golden_pit", limit=15)
+        theme_map = load_recent_theme_stock_map(conn, date, lookback_days=3)
+        signals = _read_signals(conn, date, "MomentumCoarseFilter", limit=15, theme_map=theme_map)
+        ma10_signals = _read_signals(conn, date, "ma10_golden_pit", limit=15, theme_map=theme_map)
         total_signals = _count_signals(conn, date, "MomentumCoarseFilter")
         total_ma10 = _count_signals(conn, date, "ma10_golden_pit")
         xueqiu = _read_xueqiu_summaries(conn, date)
-        theme_map = load_recent_theme_stock_map(conn, date, lookback_days=3)
         recent_widths = _read_recent_widths(conn, date, limit=5)
         freezing_alert = compute_freezing_point_alert(
             macro.get("breadth_gate") if macro else None,

@@ -41,6 +41,9 @@ from core.data_fetcher import (  # noqa: E402
     fetch_daily_batch_snapshot,
     fetch_all_indices,
     get_index_data,
+    save_adj_meta,
+    atomic_write_csv,
+    atomic_write_json,
 )
 from engine.strategies import MomentumCoarseFilter  # noqa: E402
 from engine.strategy_ma10_pit import MA10GoldenPitFilter, MIN_MARKET_CAP as MA10_MIN_MARKET_CAP  # noqa: E402
@@ -113,18 +116,15 @@ def _fetch_cap_sets(date: str) -> tuple[set | None, set | None]:
         return None, None
 
 
+from core.ex_div_logic import is_stale_ohlc_row  # noqa: E402
+
+
 def is_stale_ohlc(curr: dict, prev: dict, tolerance: float = 0.001) -> bool:
-    """检测 Tushare 返回的假数据：当日 OHLC 与前一日完全一致。
+    """检测 Tushare 返回的假数据（委托至统一纯函数 is_stale_ohlc_row）。
 
     SACRED: 这是 Tushare 跨周末假数据拦截的二级防御（一级为 trade_cal 校验）。
-    容忍度 < 0.001（0.1分）而非严格 ==，防止浮点误差误判。
     """
-    return (
-        abs(float(curr["open"]) - float(prev["open"])) < tolerance
-        and abs(float(curr["high"]) - float(prev["high"])) < tolerance
-        and abs(float(curr["low"]) - float(prev["low"])) < tolerance
-        and abs(float(curr["close"]) - float(prev["close"])) < tolerance
-    )
+    return is_stale_ohlc_row(curr, prev, tolerance=tolerance)
 
 
 def main():
@@ -283,9 +283,12 @@ def main():
                 "ma20": round(ma20_v, 2) if (ma20_v is not None and pd.notna(ma20_v)) else None,
             })
 
-            # RS 计算（需 20 天窗口，仅切末尾 30 行与指数尾部对齐即可精确计算当日 RS）
-            if not sh_index_tail.empty and n_rows >= 21:
-                rs_result = calculate_original_rs(df.tail(30), sh_index_tail)
+            # RS 计算（需 20 天窗口，按个股近 30 行最早日期动态切片指数，避免长停牌复牌股交集不足 20 天漏算）
+            if not sh_index_df.empty and n_rows >= 21:
+                stock_tail = df.tail(30)
+                min_dt = str(stock_tail["trade_date"].iloc[0])
+                idx_slice = sh_index_df[sh_index_df["trade_date"] >= min_dt]
+                rs_result = calculate_original_rs(stock_tail, idx_slice)
                 if not rs_result.empty:
                     latest = rs_result[rs_result["date"] == END_DATE]
                     if not latest.empty and pd.notna(latest["rs"].iloc[0]):
@@ -344,6 +347,8 @@ def main():
     # 设计意图：只筛最近 15 个交易日内被五关 breakout 选中、市值 >=300亿、非 ST 的股票，
     # 找出缩量回踩 MA10 附近的低吸候选，strategy='ma10_golden_pit'。
     ma10_pit_hits = []
+    if SCAN_LIMIT <= 0 and large_cap_set is None:
+        print("\n[MA10-PIT] [WARN] daily_basic 市值数据不可用，跳过 MA10 黄金坑二次筛选")
     if SCAN_LIMIT <= 0 and large_cap_set is not None:
         print("\n[MA10-PIT] 开始黄金坑二次筛选（最近 15 个交易日 breakout 信号池）...")
         try:
@@ -500,6 +505,47 @@ def main():
             print(f"  width_50={breadth['width_50']}% | count_250y={breadth['count_250y']}")
 
         # 3b: 全市场每日指标 (daily_indicators + rs_daily) — 已在第一遍循环中计算
+        # 除权自愈联动：若当日有股票触发前复权全量重拉，同步重算并回写其历史 daily_indicators，
+        # 防止 SQLite 中除权日前后出现新旧复权基准断层（K 线伪暴跌跳空 / 主线回退涨幅失真）。
+        ex_div_codes = batch_ctx.get("ex_div_codes", set()) if isinstance(batch_ctx, dict) else set()
+        if ex_div_codes:
+            ex_div_hist_rows = []
+            for ex_code in sorted(ex_div_codes):
+                ex_df = stock_df_map.get(ex_code)
+                if ex_df is None or len(ex_df) < 5:
+                    continue
+                ex_df = ex_df.sort_values("trade_date", ascending=True).reset_index(drop=True)
+                c_s = ex_df["close"]
+                v_s = ex_df["vol"]
+                ma5_s = c_s.rolling(5, min_periods=5).mean()
+                ma10_s = c_s.rolling(10, min_periods=10).mean()
+                ma20_s = c_s.rolling(20, min_periods=20).mean()
+                vma5_s = v_s.rolling(5, min_periods=5).mean()
+                # 只回写 END_DATE 之前的历史行（END_DATE 当日行已在 daily_rows 中）
+                hist_slice = ex_df[ex_df["trade_date"] < END_DATE].tail(260)
+                for r_idx, r in hist_slice.iterrows():
+                    if pd.isna(ma5_s.iloc[r_idx]):
+                        continue
+                    ex_div_hist_rows.append({
+                        "date": str(r["trade_date"]),
+                        "ts_code": ex_code,
+                        "open": round(float(r.get("open", 0)), 2),
+                        "high": round(float(r.get("high", 0)), 2),
+                        "low": round(float(r.get("low", 0)), 2),
+                        "close": round(float(r.get("close", 0)), 2),
+                        "vol": round(float(r.get("vol", 0)), 2),
+                        "vol_ma5": round(float(vma5_s.iloc[r_idx]), 2) if pd.notna(vma5_s.iloc[r_idx]) else None,
+                        "ma5": round(float(ma5_s.iloc[r_idx]), 2) if pd.notna(ma5_s.iloc[r_idx]) else None,
+                        "ma10": round(float(ma10_s.iloc[r_idx]), 2) if pd.notna(ma10_s.iloc[r_idx]) else None,
+                        "ma20": round(float(ma20_s.iloc[r_idx]), 2) if pd.notna(ma20_s.iloc[r_idx]) else None,
+                    })
+            if ex_div_hist_rows:
+                upsert_daily_indicators(conn, ex_div_hist_rows)
+                print(
+                    f"  [EX-DIV-SYNC] {len(ex_div_codes)} 只除权股已同步回写 "
+                    f"{len(ex_div_hist_rows)} 条历史 daily_indicators"
+                )
+
         upsert_daily_indicators(conn, daily_rows)
         upsert_rs_daily(conn, rs_rows)
         print(f"  daily_indicators: {len(daily_rows)} 行")
@@ -514,8 +560,18 @@ def main():
             print("[DB] 拉取核心指数...")
             index_data = fetch_all_indices(START_DATE, END_DATE)
             index_rows = []
+            _KEY_INDICES = {"000985.CSI": "中证全指", "399303.SZ": "国证2000", "931643.CSI": "科创创业50"}
             for ts_code, idf in index_data.items():
                 if idf.empty:
+                    continue
+                idf = idf.sort_values("trade_date", ascending=True).reset_index(drop=True)
+                latest_idx_date = str(idf["trade_date"].iloc[-1])
+                if latest_idx_date != END_DATE:
+                    tag = "[KEY-INDEX] " if ts_code in _KEY_INDICES else ""
+                    print(
+                        f"  [WARN] {tag}{_INDEX_NAMES.get(ts_code, ts_code)} ({ts_code}) "
+                        f"最新数据日期为 {latest_idx_date} != {END_DATE}，跳过写入 index_summary"
+                    )
                     continue
                 ind = compute_indicators(idf)
                 if ind is None:
@@ -531,7 +587,6 @@ def main():
                 print(f"  {len(index_rows)} 条指数摘要已写入")
 
             # 3e: 打印关键指数摘要
-            _KEY_INDICES = {"000985.CSI": "中证全指", "399303.SZ": "国证2000", "931643.CSI": "科创创业50"}
             for row in index_rows:
                 if row["ts_code"] in _KEY_INDICES:
                     print(f"  [*] {row['name']}: {row.get('close', 0):.2f} | MA60={row.get('ma60', 'N/A')}")
@@ -540,6 +595,7 @@ def main():
         print("[DB] SQLite 写入完成。")
     finally:
         conn.close()
+    save_adj_meta()
 
     # ── 保存 TOP100 快照文件（仅在 DB commit 成功之后）────────────────────────
     # 设计意图：snapshot_today.csv 是 theme_radar 的数据源。
@@ -547,9 +603,9 @@ def main():
     # 下游 theme_radar 会读到不一致的数据。
     # 放在 DB commit 之后确保 snapshot 和 DB 始终一致。
     if SCAN_LIMIT <= 0 and snap_df is not None:
-        snap_df.to_csv(SNAPSHOT_FILE, index=False, encoding="utf-8-sig")
+        atomic_write_csv(snap_df, SNAPSHOT_FILE)
         dated_snapshot_file = get_snapshot_file_for_date(END_DATE)
-        snap_df.to_csv(dated_snapshot_file, index=False, encoding="utf-8-sig")
+        atomic_write_csv(snap_df, dated_snapshot_file)
         stale_in_top = snap_df["is_stale"].sum()
         print(f"[SNAP] TOP100 快照已保存: {SNAPSHOT_FILE} ({snap_df['amount'].iloc[-1]:.0f} 千元门槛)")
         print(f"[SNAP] 日期化快照已保存: {dated_snapshot_file}")
@@ -575,8 +631,7 @@ def main():
         "complete": True,
         "completed_at": datetime.now().isoformat(),
     }
-    with open(scan_status_file, "w", encoding="utf-8") as f:
-        json.dump(scan_status, f, ensure_ascii=False, indent=2)
+    atomic_write_json(scan_status, scan_status_file)
     print(f"\n[STATUS] 扫描状态已写入: {scan_status_file}")
 
     # ── Step 5: 汇总报告 ─────────────────────────────────────────────────────

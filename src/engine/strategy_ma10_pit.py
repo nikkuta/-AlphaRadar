@@ -15,6 +15,11 @@ AlphaRadar V1 — MA10 极致缩量黄金坑（稳健低吸版）
 
 import pandas as pd
 
+try:
+    from engine.indicators import get_limit_up_threshold
+except ImportError:
+    from indicators import get_limit_up_threshold
+
 
 # ── 阈值配置 ──────────────────────────────────────────────────────────────────
 FLAGPOLE_LOOKBACK = 15          # 旗杆回望天数
@@ -25,10 +30,12 @@ VOLUME_MA5_FACTOR = 0.9         # 缩量因子
 MIN_MARKET_CAP = 3_000_000      # 300 亿（万元）
 
 
-def _is_limit_up(ts_code: str, pct_chg: float) -> bool:
-    """判断是否涨停（主板 9.8%，创业/科创 19.5%）。"""
-    threshold = 19.5 if str(ts_code).startswith(("30", "68")) else 9.8
-    return pct_chg >= threshold
+def _is_limit_up(ts_code: str, pct_chg: float, name: str = "") -> bool:
+    """判断是否涨停（统一板块/ST 阈值）。"""
+    if pd.isna(pct_chg):
+        return True
+    threshold = get_limit_up_threshold(ts_code, name)
+    return float(pct_chg) >= threshold
 
 
 class MA10GoldenPitFilter:
@@ -67,25 +74,44 @@ class MA10GoldenPitFilter:
         pct_chg = df["pct_chg"]
 
         d0 = df.iloc[-1]
-        ts_code = str(d0.get("ts_code", ""))
+        ts_code = str(d0.get("ts_code") or "")
+        sname = str(d0.get("name") or "")
+
+        if pd.isna(d0.get("close")) or pd.isna(d0.get("vol")) or pd.isna(d0.get("pct_chg")):
+            result["details"] = {
+                "step_failed": "Data Integrity",
+                "reason": "Latest row contains NaN",
+            }
+            return result
 
         ma10 = close.rolling(window=10).mean()
         vol_ma5 = vol.rolling(window=5).mean()
 
-        # ── 1. 旗杆前置：近 15 日最大累计涨幅（要求先低后高，排除暴跌形态）──
+        # ── 1. 旗杆前置：近 15 日时间正序最大先低后高涨幅（cummin 算法）──
         lookback = min(FLAGPOLE_LOOKBACK, len(df))
-        recent_close = close.iloc[-lookback:]
-        min_idx = recent_close.idxmin()
-        max_idx = recent_close.idxmax()
-        min_val = float(recent_close.loc[min_idx])
-        max_val = float(recent_close.loc[max_idx])
-        if min_val <= 0 or max_idx <= min_idx:
+        recent_close = close.iloc[-lookback:].dropna()
+        if len(recent_close) < 2:
             result["details"] = {
                 "step_failed": "Flagpole",
                 "reason": "No valid upward flagpole in recent 15d",
             }
             return result
-        flagpole_gain = (max_val / min_val - 1) * 100
+        running_min = recent_close.cummin()
+        valid_mask = running_min > 0
+        if not valid_mask.any():
+            result["details"] = {
+                "step_failed": "Flagpole",
+                "reason": "No valid upward flagpole in recent 15d",
+            }
+            return result
+        gains = (recent_close[valid_mask] / running_min[valid_mask] - 1.0) * 100.0
+        flagpole_gain = float(gains.max()) if not gains.empty else 0.0
+        if not (pd.notna(flagpole_gain) and flagpole_gain > 0):
+            result["details"] = {
+                "step_failed": "Flagpole",
+                "reason": "No valid upward flagpole in recent 15d",
+            }
+            return result
         gain_threshold = FLAGPOLE_GAIN_CHINEXT if ts_code.startswith(("30", "68")) else FLAGPOLE_GAIN_MAIN
         if flagpole_gain < gain_threshold:
             result["details"] = {
@@ -119,10 +145,10 @@ class MA10GoldenPitFilter:
             }
             return result
 
-        if vol.iloc[-1] >= VOLUME_MA5_FACTOR * vol_ma5.iloc[-2]:
+        if pd.isna(vol.iloc[-1]) or vol.iloc[-1] <= 0 or vol.iloc[-1] >= VOLUME_MA5_FACTOR * vol_ma5.iloc[-2]:
             result["details"] = {
                 "step_failed": "Volume",
-                "reason": f"vol {vol.iloc[-1]:.0f} >= {VOLUME_MA5_FACTOR}*prev_MA5 {vol_ma5.iloc[-2]:.0f}",
+                "reason": f"vol {vol.iloc[-1]} invalid or >= {VOLUME_MA5_FACTOR}*prev_MA5 {vol_ma5.iloc[-2]:.0f}",
             }
             return result
 
@@ -136,7 +162,7 @@ class MA10GoldenPitFilter:
 
         # ── 5. 非涨停（涨停说明仍在主升浪，不是回踩）─────────────────────────
         today_pct = float(d0["pct_chg"])
-        if _is_limit_up(ts_code, today_pct):
+        if _is_limit_up(ts_code, today_pct, sname):
             result["details"] = {
                 "step_failed": "Brake",
                 "reason": "Limit-up today (still in flagpole, not pullback)",

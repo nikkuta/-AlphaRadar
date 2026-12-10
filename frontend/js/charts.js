@@ -18,30 +18,34 @@ function renderBreadthCharts(breadth, selectedDate) {
     const count250y = breadth.map(d => d.count_250y);
     const width50 = breadth.map(d => d.width_50);
 
-    // 计算 MA10
+    // 计算 MA10（窗口内含 null/非有限值时返回 null，避免按 0 累加拉低均线）
     const calcMA10 = (arr) => {
         const result = [];
         for (let i = 0; i < arr.length; i++) {
             if (i < 9) { result.push(null); continue; }
-            let sum = 0;
-            for (let j = i - 9; j <= i; j++) sum += arr[j];
-            result.push(+(sum / 10).toFixed(1));
+            let sum = 0, valid = true;
+            for (let j = i - 9; j <= i; j++) {
+                if (arr[j] == null || !Number.isFinite(Number(arr[j]))) { valid = false; break; }
+                sum += Number(arr[j]);
+            }
+            result.push(valid ? +(sum / 10).toFixed(1) : null);
         }
         return result;
     };
     const ma10 = calcMA10(count250y);
     const widthMa10 = calcMA10(width50);
 
-    // 找到选中日期在 breadth 数组中的位置
+    // 找到选中日期在 breadth 数组中的位置；标题日期始终使用实际渲染数据点的日期
     const selIdx = dates.indexOf(selectedDate);
     const dispIdx = selIdx >= 0 ? selIdx : dates.length - 1;
+    const actualDate = dates[dispIdx] || selectedDate || '';
     const todayCount = count250y[dispIdx];
     const todayWidth = width50[dispIdx];
     const dispMA10 = ma10[dispIdx];
     const dispWidthMA10 = widthMa10[dispIdx];
-    const dateLabel = selectedDate ? (selectedDate.slice(4,6) + '/' + selectedDate.slice(6,8)) : '今日';
-    document.getElementById('count250yToday').textContent = dateLabel + ': ' + todayCount + ' 家' + (dispMA10 != null ? '  MA10: ' + dispMA10 : '');
-    document.getElementById('width50Today').textContent = dateLabel + ': ' + todayWidth.toFixed(1) + '%' + (dispWidthMA10 != null ? '  MA10: ' + dispWidthMA10.toFixed(1) + '%' : '');
+    const dateLabel = actualDate ? (actualDate.slice(4, 6) + '/' + actualDate.slice(6, 8)) : '今日';
+    document.getElementById('count250yToday').textContent = dateLabel + ': ' + fmtNum(todayCount, 0) + ' 家' + (dispMA10 != null ? '  MA10: ' + fmtNum(dispMA10, 1) : '');
+    document.getElementById('width50Today').textContent = dateLabel + ': ' + fmtNum(todayWidth, 1) + '%' + (dispWidthMA10 != null ? '  MA10: ' + fmtNum(dispWidthMA10, 1) + '%' : '');
 
     // Chart option factory
     const dataLen = dates.length;
@@ -213,9 +217,10 @@ function renderAmountChart(amountHistory, selectedDate) {
     const lastIdx = amounts.length - 1;
     const todayAmt = amounts[lastIdx];
     const todayMA10 = ma10[lastIdx];
+    const actualDate = dates[lastIdx] || selectedDate || '';
     // 格式化成交额：万/万亿
-    const fmtAmt = (v) => v >= 10000 ? (v/10000).toFixed(1) + '万亿' : v + '亿';
-    const dateLabel = selectedDate ? (selectedDate.slice(4,6) + '/' + selectedDate.slice(6,8)) : '今日';
+    const fmtAmt = (v) => (v == null || !Number.isFinite(Number(v))) ? '—' : (Number(v) >= 10000 ? (Number(v) / 10000).toFixed(1) + '万亿' : Number(v).toFixed(0) + '亿');
+    const dateLabel = actualDate ? (actualDate.slice(4, 6) + '/' + actualDate.slice(6, 8)) : '今日';
     labelEl.textContent = dateLabel + ': ' + fmtAmt(todayAmt)
         + (todayMA10 != null ? '  MA10: ' + fmtAmt(todayMA10) : '');
 
@@ -355,9 +360,9 @@ async function openKlineModal(tsCode, signalData = null, signalDate = null) {
     const ma10InfoEl = document.getElementById('ma10StrategyInfo');
     const ma10TextEl = document.getElementById('ma10StrategyText');
     if (signal.strategy === 'ma10_golden_pit') {
-        const flagpole = signal.flagpole_gain ? parseFloat(signal.flagpole_gain).toFixed(1) + '%' : '—';
-        const ma10Ratio = signal.ma10_ratio ? parseFloat(signal.ma10_ratio).toFixed(3) : '—';
-        const volRatio = signal.vol_ratio_to_ma5 ? parseFloat(signal.vol_ratio_to_ma5).toFixed(2) + '倍' : '—';
+        const flagpole = signal.flagpole_gain != null && Number.isFinite(Number(signal.flagpole_gain)) ? Number(signal.flagpole_gain).toFixed(1) + '%' : '—';
+        const ma10Ratio = fmtNum(signal.ma10_ratio, 3);
+        const volRatio = signal.vol_ratio_to_ma5 != null && Number.isFinite(Number(signal.vol_ratio_to_ma5)) ? Number(signal.vol_ratio_to_ma5).toFixed(2) + '倍' : '—';
         ma10TextEl.textContent = `旗杆 ${flagpole} | 回踩MA10 ${ma10Ratio} | 缩量至${volRatio}`;
         ma10InfoEl.classList.remove('hidden');
     } else {
@@ -637,16 +642,16 @@ function renderStockChart(kd, signalDate) {
         const chgAmt = c[1] - prevClose;
         const amtStr = (chgAmt >= 0 ? '+' : '') + chgAmt.toFixed(2);
         // Row1: 开高低 + RS
-        let row1 = `开 <span class="text-white">${c[0].toFixed(2)}</span>  `;
-        row1 += `高 <span class="text-up">${c[3].toFixed(2)}</span>  `;
-        row1 += `低 <span class="text-down">${c[2].toFixed(2)}</span>`;
-        if (kd.rsValues[idx] != null) row1 += `  RS <span class="text-pink-400">${kd.rsValues[idx].toFixed(2)}</span>`;
-        // Row2: 均线+量
+        let row1 = `开 <span class="text-white">${fmtNum(c[0], 2)}</span>  `;
+        row1 += `高 <span class="text-up">${fmtNum(c[3], 2)}</span>  `;
+        row1 += `低 <span class="text-down">${fmtNum(c[2], 2)}</span>`;
+        if (kd.rsValues[idx] != null) row1 += `  RS <span class="text-pink-400">${fmtNum(kd.rsValues[idx], 2)}</span>`;
+        // Row2: 均线+量（明确标注万手）
         let row2 = '';
-        if (kd.ma5[idx] != null)  row2 += `MA5 <span class="text-amber-400">${kd.ma5[idx].toFixed(2)}</span>  `;
-        if (kd.ma10[idx] != null) row2 += `MA10 <span class="text-violet-400">${kd.ma10[idx].toFixed(2)}</span>  `;
-        if (kd.ma20[idx] != null) row2 += `MA20 <span class="text-sky-400">${kd.ma20[idx].toFixed(2)}</span>`;
-        if (kd.volumes[idx] != null) row2 += `  量 <span class="text-slate-400">${(kd.volumes[idx]/10000).toFixed(1)}万</span>`;
+        if (kd.ma5[idx] != null)  row2 += `MA5 <span class="text-amber-400">${fmtNum(kd.ma5[idx], 2)}</span>  `;
+        if (kd.ma10[idx] != null) row2 += `MA10 <span class="text-violet-400">${fmtNum(kd.ma10[idx], 2)}</span>  `;
+        if (kd.ma20[idx] != null) row2 += `MA20 <span class="text-sky-400">${fmtNum(kd.ma20[idx], 2)}</span>`;
+        if (kd.volumes[idx] != null) row2 += `  量 <span class="text-slate-400">${(Number(kd.volumes[idx]) / 10000).toFixed(1)}万手</span>`;
         return { row1, row2, close: c[1], closeCls, chgAmt, amtStr, pctStr, pctCls };
     }
     function setLegend(idx) {

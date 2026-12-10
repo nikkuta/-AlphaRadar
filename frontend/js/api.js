@@ -24,11 +24,25 @@ async function loadData(date) {
     const data = await fetchReportData(date);
     if (data) {
         data._nearestDate = date;
-        data._isExact = true;
+        data._isExact = !!data._hasData;
         return data;
     }
     showError('无法加载数据，请确认已启动 python scripts/serve_local.py');
     return null;
+}
+
+function fmtNum(val, digits = 2, fallback = '—') {
+    if (val == null || val === '') return fallback;
+    const num = Number(val);
+    return Number.isFinite(num) ? num.toFixed(digits) : fallback;
+}
+
+function getLocalTodayIso() {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
 }
 
 
@@ -79,10 +93,11 @@ async function fetchReportData(date) {
         // 合并两类信号（renderSignalPool 内部会 filter）
         const allSignals = [...(data.signals || []), ...(data.ma10_signals || [])];
         return {
+            _hasData: !!data.has_data,
             _hasMacro: !!data.traffic,
             _hasSignals: allSignals.length > 0,
             _nearestDate: data.date,
-            _isExact: true,
+            _isExact: !!data.has_data,
             pipeline: { run_time: data.generated_at || data.date + ' 18:30:00', status: 'ok' },
             indices: data.indices || [],
             traffic: data.traffic || {},
@@ -159,10 +174,10 @@ async function fetchKlineData(tsCode) {
     const dates = klineData.map(r => r.date);
     const klines = klineData.map(r => [r.open, r.close, r.low, r.high]);
     const volumes = klineData.map(r => r.vol);
-    const ma5 = klineData.map(r => r.ma5 || null);
-    const ma10 = klineData.map(r => r.ma10 || null);
-    const ma20 = klineData.map(r => r.ma20 || null);
-    const volMa5 = klineData.map(r => r.vol_ma5 || null);
+    const ma5 = klineData.map(r => (r.ma5 != null ? r.ma5 : null));
+    const ma10 = klineData.map(r => (r.ma10 != null ? r.ma10 : null));
+    const ma20 = klineData.map(r => (r.ma20 != null ? r.ma20 : null));
+    const volMa5 = klineData.map(r => (r.vol_ma5 != null ? r.vol_ma5 : null));
 
     const rsMap = {};
     if (rsData) {

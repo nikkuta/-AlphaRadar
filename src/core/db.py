@@ -11,6 +11,7 @@ Python 内置 sqlite3，零依赖。
   - export_table_csv()  : 导出表为 CSV
 """
 
+import json
 import sqlite3
 import os
 from pathlib import Path
@@ -695,10 +696,19 @@ def upsert_rs_daily(conn: sqlite3.Connection, rows: list):
     )
 
 
+def _norm_iso_date(val) -> str:
+    """将 YYYYMMDD 或 YYYY-MM-DD 统一规范为 YYYY-MM-DD（防雪球表双格式重复记录）。"""
+    s = str(val or "").strip()
+    if len(s) == 8 and s.isdigit():
+        return f"{s[:4]}-{s[4:6]}-{s[6:8]}"
+    return s
+
+
 def upsert_xueqiu_posts(conn: sqlite3.Connection, rows: list):
     """批量插入/更新雪球大V原始动态（按 post_id 主键 UPSERT）。"""
     if not rows:
         return
+    norm_rows = [{**r, "date": _norm_iso_date(r.get("date"))} for r in rows]
     conn.executemany(
         """
         INSERT INTO xueqiu_posts (
@@ -719,7 +729,7 @@ def upsert_xueqiu_posts(conn: sqlite3.Connection, rows: list):
             repost_count=excluded.repost_count,
             fetched_at=excluded.fetched_at
         """,
-        rows,
+        norm_rows,
     )
 
 
@@ -727,6 +737,7 @@ def upsert_xueqiu_summaries(conn: sqlite3.Connection, rows: list):
     """批量插入/更新雪球大V AI 摘要（按 date+user_id 复合主键 UPSERT）。"""
     if not rows:
         return
+    norm_rows = [{**r, "date": _norm_iso_date(r.get("date"))} for r in rows]
     conn.executemany(
         """
         INSERT INTO xueqiu_summaries (
@@ -750,7 +761,7 @@ def upsert_xueqiu_summaries(conn: sqlite3.Connection, rows: list):
             model=excluded.model,
             generated_at=excluded.generated_at
         """,
-        rows,
+        norm_rows,
     )
 
 
@@ -790,7 +801,7 @@ def load_recent_theme_stock_map(
             clusters = parsed.get("clusters", []) if isinstance(parsed, dict) else parsed
             if not isinstance(clusters, list):
                 continue
-        except Exception:
+        except (json.JSONDecodeError, TypeError):
             continue
 
         for c in clusters:

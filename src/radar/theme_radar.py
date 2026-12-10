@@ -108,6 +108,8 @@ def get_top100_by_amount(snapshot_file: Path = None, trade_date: str = "") -> pd
         stale_count = df["is_stale"].sum()
         if stale_count > 0:
             from datetime import datetime
+            df["_drop"] = False
+            df["_penalty"] = False
             try:
                 target_dt = datetime.strptime(trade_date, "%Y%m%d")
                 for idx in df[df["is_stale"]].index:
@@ -118,22 +120,21 @@ def get_top100_by_amount(snapshot_file: Path = None, trade_date: str = "") -> pd
                             df.at[idx, "_drop"] = True
                         elif diff == 1:
                             df.at[idx, "_penalty"] = True
-                    except:
+                    except Exception:
                         pass
-            except:
+            except Exception:
                 pass
 
-            if "_drop" in df.columns:
-                drop_n = df["_drop"].sum()
-                if drop_n > 0:
-                    print(f"[THEME] [DROP] {drop_n} 只数据过期≥2天, 直接剔除")
-                df = df[~df["_drop"]]
-            if "_penalty" in df.columns:
-                penalty_n = df["_penalty"].sum()
-                if penalty_n > 0:
-                    df.loc[df["_penalty"], "amount"] *= 0.7
-                    names = df[df["_penalty"]]["name"].tolist()
-                    print(f"[THEME] [WARN] {penalty_n} 只数据延迟1天, 成交额×0.7: {', '.join(names[:5])}")
+            drop_n = int(df["_drop"].sum())
+            if drop_n > 0:
+                print(f"[THEME] [DROP] {drop_n} 只数据过期>=2天, 直接剔除")
+            df = df[~df["_drop"]]
+            penalty_n = int(df["_penalty"].sum())
+            if penalty_n > 0:
+                df.loc[df["_penalty"], "amount"] *= 0.7
+                names = df[df["_penalty"]]["name"].tolist()
+                print(f"[THEME] [WARN] {penalty_n} 只数据延迟1天, 成交额x0.7: {', '.join(names[:5])}")
+            df = df.drop(columns=["_drop", "_penalty"], errors="ignore")
 
     # 按成交额降序, 取 TOP 100
     df = df.sort_values("amount", ascending=False).head(100).reset_index(drop=True)
@@ -285,6 +286,9 @@ def _load_daily_indicators_price_map(
     for ts_code, items in grouped.items():
         if not items or items[0][1] is None:
             continue
+        # 严格校验最新一行必须是 trade_date，防止缺行时拿前一日价格冒充当日
+        if str(items[0][0]) != str(trade_date):
+            continue
         today_close = float(items[0][1])
         today_pct = 0.0
         if len(items) >= 2 and items[1][1] not in (None, 0):
@@ -376,10 +380,15 @@ def _enrich_clusters(
     cleaned_clusters = []
     for c in cluster_list:
         kept_stocks = []
+        seen_codes = set()
         for s in (c.get("stocks") or []):
-            code = s.get("code", "")
+            code = str(s.get("code", "")).strip()
             if not code:
                 continue
+            code6 = code.split(".")[0]
+            if code6 in seen_codes:
+                continue
+            seen_codes.add(code6)
 
             # SACRED: 主线雷达集群只允许 TOP100 股票。
             # AI 可能基于产业联想引入非 TOP100 关联票，必须在此过滤，防止前端展示无数据来源的股票。
@@ -415,18 +424,19 @@ def _enrich_clusters(
     return cleaned_clusters
 
 
-def compute_3d_labels(top100: pd.DataFrame, conn) -> list:
+def compute_3d_labels(top100: pd.DataFrame, conn, trade_date: str = "") -> list:
     """为 TOP 100 每只股票计算三维标签。
 
     1. 历史霸榜值: 近 5 天上榜次数
     2. K线情绪底色
     3. 趋势海拔
     """
+    target_date = trade_date or TRADE_DATE
     codes = top100["ts_code"].tolist()
 
     # ── 霸榜值查询 (SQLite → 冷启动) ──
     print("[THEME] 查询霸榜值...")
-    dominance = _query_dominance_sqlite(conn, codes, TRADE_DATE)
+    dominance = _query_dominance_sqlite(conn, codes, target_date)
     source = "SQLite"
 
     if not dominance:
@@ -453,8 +463,8 @@ def compute_3d_labels(top100: pd.DataFrame, conn) -> list:
         # 维度2: K线情绪
         mood = _compute_kline_mood(row.to_dict())
 
-        # 维度3: 趋势海拔
-        alt_label, alt_pct = _compute_altitude(ts_code)
+        # 维度3: 趋势海拔（显式透传 target_date，避免依赖全局变量）
+        alt_label, alt_pct = _compute_altitude(ts_code, trade_date=target_date)
 
         labeled.append({
             "rank": int(row.get("rank", 0)),
@@ -616,12 +626,10 @@ def call_ai_clustering(labeled_top100: list) -> dict:
 
 def run_theme_radar(trade_date: str = None, dry_run: bool = False):
     """主线雷达主流程。"""
+    global TRADE_DATE, DRY_RUN
     if trade_date:
-        global TRADE_DATE
         TRADE_DATE = trade_date
-    if dry_run:
-        global DRY_RUN
-        DRY_RUN = True
+    DRY_RUN = bool(dry_run)
 
     print(f"\n{'='*60}")
     print(f"AlphaRadar V1 — 主线雷达  [{TRADE_DATE}]")
@@ -640,7 +648,7 @@ def run_theme_radar(trade_date: str = None, dry_run: bool = False):
 
         # 2. 三维标签
         print("\n[THEME] Step 2: 三维标签计算...")
-        labeled = compute_3d_labels(top100, conn)
+        labeled = compute_3d_labels(top100, conn, trade_date=TRADE_DATE)
         print(f"  {len(labeled)} 只股票标签完成")
 
         # 打印 TOP 20 摘要
@@ -678,6 +686,14 @@ def run_theme_radar(trade_date: str = None, dry_run: bool = False):
                 conn, TRADE_DATE, cluster_list, labeled,
                 get_snapshot_file_for_date(TRADE_DATE)
             )
+            # 后置门槛复核：剔除非 TOP100 幻觉股后，主线类集群若不足 3 只则降级为轮动噪音
+            for c in cluster_list:
+                if c.get("cluster_type") in ("今日绝对主线", "新主线发车") and len(c.get("stocks") or []) < 3:
+                    print(
+                        f"[THEME] [WARN] 集群 '{c.get('cluster_name', '?')}' 清洗后仅剩 "
+                        f"{len(c.get('stocks') or [])} 只 (<3)，降级为'轮动/诱多噪音'"
+                    )
+                    c["cluster_type"] = "轮动/诱多噪音"
             # 写回清洗后的集群，避免非 TOP100 幻觉集群被持久化到 SQLite
             clusters["clusters"] = cluster_list
 
@@ -728,7 +744,8 @@ def run_theme_radar(trade_date: str = None, dry_run: bool = False):
         if not DRY_RUN:
             print(f"\n[THEME] Step 4: 写入 SQLite...")
 
-            # 4a: TOP 100 历史 (霸榜值累积)
+            # 4a: TOP 100 历史 (霸榜值累积) — 同事务先清当日旧行再写，保证重跑完全幂等
+            conn.execute("DELETE FROM top_100_history WHERE date = ?", (TRADE_DATE,))
             history_rows = []
             for s in labeled:
                 history_rows.append({

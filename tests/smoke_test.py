@@ -286,6 +286,156 @@ class TestExDividendDetection(unittest.TestCase):
         )
 
 
+class TestBatch1P0Regressions(unittest.TestCase):
+    """覆盖 P0 审计修复：主线打通 JSON 解析、五关 NaN 拦截、冷启动 MA10 返回 None"""
+
+    def test_load_recent_theme_stock_map_parses_json(self):
+        import json
+        import sqlite3
+        from core.db import load_recent_theme_stock_map
+
+        conn = sqlite3.connect(":memory:")
+        conn.execute("CREATE TABLE ai_radar_reports (date TEXT PRIMARY KEY, theme_clusters TEXT)")
+        payload = {
+            "clusters": [
+                {
+                    "cluster_name": "AI算力",
+                    "cluster_type": "今日绝对主线",
+                    "stocks": [{"code": "300308.SZ", "name": "中际旭创"}],
+                }
+            ]
+        }
+        conn.execute(
+            "INSERT INTO ai_radar_reports (date, theme_clusters) VALUES (?, ?)",
+            ("20260701", json.dumps(payload, ensure_ascii=False)),
+        )
+        res = load_recent_theme_stock_map(conn, "20260701", lookback_days=3)
+        conn.close()
+        self.assertIn("300308", res)
+        self.assertTrue(res["300308"]["is_main_theme"])
+        self.assertEqual(res["300308"]["cluster_name"], "AI算力")
+
+    def test_momentum_filter_blocks_nan_penetration(self):
+        from engine.strategies import MomentumCoarseFilter
+
+        n = 110
+        closes = np.linspace(10.0, 20.0, n)
+        df = pd.DataFrame({
+            "ts_code": ["000001.SZ"] * n,
+            "trade_date": pd.date_range("2024-01-01", periods=n, freq="D").strftime("%Y%m%d"),
+            "open": closes - 0.5,
+            "high": closes + 0.1,
+            "low": closes - 0.6,
+            "close": closes,
+            "vol": [10000.0] * (n - 1) + [20000.0],
+            "amount": [800000.0] * n,
+            "pct_chg": [1.0] * (n - 1) + [5.0],
+        })
+        df.loc[n - 1, "close"] = np.nan
+        res = MomentumCoarseFilter.scan(df)
+        self.assertFalse(res["is_breakout"])
+        self.assertEqual(res["details"]["step_failed"], "Data Integrity")
+
+    def test_width_ma10_cold_start_returns_none(self):
+        import sqlite3
+        from radar.market_radar import get_count_250y_ma10, get_width_50_ma10
+        from radar.gate_logic import compute_breadth_gate
+
+        conn = sqlite3.connect(":memory:")
+        conn.execute("CREATE TABLE market_breadth (date TEXT PRIMARY KEY, count_250y INTEGER, width_50 REAL)")
+        conn.execute("INSERT INTO market_breadth VALUES ('20260701', 50, 45.0)")
+        c_ma10 = get_count_250y_ma10(conn, days=10, trade_date="20260701")
+        w_ma10 = get_width_50_ma10(conn, days=10, trade_date="20260701")
+        conn.close()
+        self.assertIsNone(c_ma10)
+        self.assertIsNone(w_ma10)
+        gate = compute_breadth_gate(50, c_ma10, 45.0, w_ma10)
+        self.assertEqual(gate["gate"], "CLOSED")
+        self.assertEqual(gate["broken_leg"], "insufficient")
+
+
+class TestBatch2EngineAndDataRegressions(unittest.TestCase):
+    """覆盖 Batch 2 审计修复：宽度停牌/次新分母、cummin 旗杆、涨停阈值、双零 wyckoff、OHLC+vol 假数据"""
+
+    def test_market_breadth_excludes_suspended_and_sub50_from_width50(self):
+        from engine.indicators import compute_market_breadth
+        dates = pd.date_range("2025-01-01", periods=60, freq="B").strftime("%Y%m%d").tolist()
+        target = dates[-1]
+        # 1) 正常老股（站上 MA50）
+        df_old = pd.DataFrame({
+            "trade_date": dates,
+            "close": np.linspace(10.0, 20.0, 60),
+            "pct_chg": [1.0] * 60,
+        })
+        # 2) 上市仅 20 天的次新股（不应进入 width_50 分母）
+        df_new = pd.DataFrame({
+            "trade_date": dates[-20:],
+            "close": np.linspace(10.0, 12.0, 20),
+            "pct_chg": [0.5] * 20,
+        })
+        # 3) 当日停牌股（最后一条日期早于 target，不应进入涨跌与宽度）
+        df_susp = pd.DataFrame({
+            "trade_date": dates[:-3],
+            "close": np.linspace(20.0, 10.0, 57),
+            "pct_chg": [-5.0] * 57,
+        })
+        b = compute_market_breadth([("000001.SZ", df_old), ("000002.SZ", df_new), ("000003.SZ", df_susp)], target)
+        self.assertEqual(b["advance_count"], 2)
+        self.assertEqual(b["decline_count"], 0)
+        self.assertAlmostEqual(b["width_50"], 100.0, delta=0.01)
+
+    def test_ma10_pit_cummin_allows_dip_then_rally_flagpole(self):
+        from engine.strategy_ma10_pit import MA10GoldenPitFilter
+        n = 25
+        # 前面处于高位 16，第 13 天探底 10，第 21 天拉升至 14.5（+45% 有效先低后高旗杆），末尾温和回踩 MA10
+        closes = [16.0] * 12 + [10.0, 10.5, 11.2, 12.0, 12.8, 13.5, 14.0, 14.5, 14.2, 13.9, 13.6, 13.5, 13.4]
+        df = pd.DataFrame({
+            "ts_code": ["000001.SZ"] * n,
+            "trade_date": pd.date_range("2025-01-01", periods=n, freq="B").strftime("%Y%m%d"),
+            "open": closes,
+            "high": [c + 0.2 for c in closes],
+            "low": [c - 0.2 for c in closes],
+            "close": closes,
+            "vol": [10000.0] * (n - 1) + [5000.0],
+            "amount": [1000000.0] * n,
+            "pct_chg": [0.0] * (n - 1) + [-0.7],
+        })
+        res = MA10GoldenPitFilter.scan(df)
+        self.assertTrue(res["is_golden_pit"], f"期望通过黄金坑，实际失败原因: {res['details']}")
+
+    def test_limit_up_threshold_covers_bj_and_st(self):
+        from engine.indicators import get_limit_up_threshold
+        self.assertAlmostEqual(get_limit_up_threshold("000001.SZ", "平安银行"), 9.8)
+        self.assertAlmostEqual(get_limit_up_threshold("300308.SZ", "中际旭创"), 19.5)
+        self.assertAlmostEqual(get_limit_up_threshold("830799.BJ", "艾融软件"), 29.5)
+        self.assertAlmostEqual(get_limit_up_threshold("000004.SZ", "*ST国华"), 4.8)
+
+    def test_wyckoff_both_zero_returns_neutral(self):
+        from engine.feature_extractor import extract_vcp_features
+        n = 105
+        df = pd.DataFrame({
+            "ts_code": ["000001.SZ"] * n,
+            "trade_date": pd.date_range("2024-01-01", periods=n, freq="D").strftime("%Y%m%d"),
+            "open": [10.0] * n,
+            "high": [10.0] * n,
+            "low": [10.0] * n,
+            "close": [10.0] * n,
+            "vol": [1000.0] * n,
+            "amount": [10000.0] * n,
+            "pct_chg": [0.0] * n,
+        })
+        feat = extract_vcp_features(df)
+        self.assertAlmostEqual(feat["wyckoff_ratio"], 1.0, delta=0.01)
+
+    def test_stale_ohlc_with_different_volume_not_false_positive(self):
+        from core.ex_div_logic import is_stale_ohlc_row
+        prev = {"open": 1.50, "high": 1.51, "low": 1.49, "close": 1.50, "vol": 12000.0}
+        curr_real = {"open": 1.50, "high": 1.51, "low": 1.49, "close": 1.50, "vol": 18500.0}
+        curr_fake = {"open": 1.50, "high": 1.51, "low": 1.49, "close": 1.50, "vol": 12000.0}
+        self.assertFalse(is_stale_ohlc_row(curr_real, prev))
+        self.assertTrue(is_stale_ohlc_row(curr_fake, prev))
+
+
 # ═══════════════════════════════════════════════════════════════════════
 #  快速模式筛选
 # ═══════════════════════════════════════════════════════════════════════
@@ -315,8 +465,9 @@ def main():
             TestRSFormula, TestVolRatio, TestBreadthGate,
             TestOHLCStaleDetection, TestFeatureExtractorInvariants,
             TestMA10GoldenPit, TestExDividendDetection,
+            TestBatch1P0Regressions, TestBatch2EngineAndDataRegressions,
         ])
-        print("[SMOKE] 完整模式：运行全部 7 项测试\n")
+        print("[SMOKE] 完整模式：运行全部 9 项测试\n")
 
     runner = unittest.TextTestRunner(verbosity=2)
     result = runner.run(suite)

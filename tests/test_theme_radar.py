@@ -314,6 +314,29 @@ class TestGetTop100ByAmountDateValidation(unittest.TestCase):
         result = get_top100_by_amount(today, "20260702")
         self.assertEqual(len(result), 2)
 
+    def test_stale_rows_drop_and_penalty_without_nan_crash(self):
+        """含 is_stale=True 行时，过期>=2天剔除、延迟1天成交额x0.7，且不得因 NaN 崩溃。"""
+        dated = self.tmp_dir / "snapshot_20260705.csv"
+        df = pd.DataFrame({
+            "ts_code": ["000001.SZ", "000002.SZ", "000003.SZ"],
+            "name": ["正常股", "延迟1天股", "过期2天股"],
+            "open": [10.0, 20.0, 30.0],
+            "high": [11.0, 21.0, 31.0],
+            "low": [9.0, 19.0, 29.0],
+            "close": [10.5, 20.5, 30.5],
+            "amount": [1_000_000.0, 1_000_000.0, 2_000_000.0],
+            "vol": [100_000.0, 100_000.0, 200_000.0],
+            "pct_chg": [2.0, 1.0, 3.0],
+            "data_date": ["20260705", "20260704", "20260702"],
+            "is_stale": [False, True, True],
+        })
+        df.to_csv(dated, index=False, encoding="utf-8-sig")
+        result = get_top100_by_amount(dated, "20260705")
+        self.assertEqual(len(result), 2)
+        self.assertNotIn("000003.SZ", result["ts_code"].tolist())
+        penalized = result[result["ts_code"] == "000002.SZ"].iloc[0]
+        self.assertAlmostEqual(float(penalized["amount"]), 700_000.0, delta=1.0)
+
 
 if __name__ == "__main__":
     unittest.main()

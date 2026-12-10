@@ -64,15 +64,13 @@ def audit_file(csv_path: Path) -> dict:
             wd = pd.to_datetime(d).weekday()
             result["weekend_rows"].append((d, weekday_names[wd]))
 
-    # ── 检测 2: 相邻行 OHLC 全等 ──
+    # ── 检测 2: 相邻行 OHLC(+vol) 全等 ──
+    from core.ex_div_logic import is_stale_ohlc_row
     dup_indices = []
     for i in range(1, len(df)):
-        curr = df.iloc[i]
-        prev = df.iloc[i - 1]
-        if (abs(float(curr["open"]) - float(prev["open"])) < OHLC_TOL
-                and abs(float(curr["high"]) - float(prev["high"])) < OHLC_TOL
-                and abs(float(curr["low"]) - float(prev["low"])) < OHLC_TOL
-                and abs(float(curr["close"]) - float(prev["close"])) < OHLC_TOL):
+        curr = df.iloc[i].to_dict()
+        prev = df.iloc[i - 1].to_dict()
+        if is_stale_ohlc_row(curr, prev, tolerance=OHLC_TOL):
             result["ohlc_dup_rows"].append((curr["trade_date"], prev["trade_date"]))
             dup_indices.append(i)
 
