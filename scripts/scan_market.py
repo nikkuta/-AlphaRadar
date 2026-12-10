@@ -498,7 +498,12 @@ def main():
                     for fd in missing_dates:
                         bd = compute_market_breadth(all_stock_data, fd)
                         upsert_market_breadth(conn, bd)
-                    print(f"  [AUTO-FILL] 已补算 {len(missing_dates)} 天")
+                    print(f"  [AUTO-FILL] 已补算 {len(missing_dates)} 天 market_breadth")
+                    print(
+                        "  [AUTO-FILL] [WARN] 仅补算了 market_breadth，"
+                        "上述日期仍缺失 daily_indicators / rs_daily / market_macro_daily / signals；"
+                        "请运行 python scripts/pipeline.py 触发全链路 gap-fill 补齐"
+                    )
 
             breadth = compute_market_breadth(all_stock_data, END_DATE)
             upsert_market_breadth(conn, breadth)

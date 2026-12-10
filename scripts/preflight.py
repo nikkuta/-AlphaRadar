@@ -197,6 +197,62 @@ def check_l5_xueqiu_gaps(date: str, lookback_days: int = 5) -> tuple[bool, str]:
         return True, f"L5 [WARN] 大V摘要缺口检查失败: {e}"
 
 
+def check_l6_table_date_consistency(
+    date: str,
+    anchor_date: str = "20260610",
+    strict: bool = False,
+    conn=None,
+) -> tuple[bool, str]:
+    """L6: 检查核心表历史日期一致性（market_breadth / market_macro_daily / daily_indicators / index_summary）。
+
+    默认模式返回 WARN（不阻断 pipeline 往下执行 _fill_pipeline_gaps 自愈）；
+    strict=True（手动巡检 --strict）时返回 FAIL 阻断。
+    """
+    owns_conn = conn is None
+    try:
+        if owns_conn:
+            from core.db import get_connection
+            conn = get_connection()
+
+        tables = ("market_breadth", "market_macro_daily", "daily_indicators", "index_summary")
+        date_sets: dict[str, set[str]] = {}
+        for tbl in tables:
+            rows = conn.execute(
+                f"SELECT DISTINCT date FROM {tbl} WHERE date >= ? AND date < ?",
+                (anchor_date, date),
+            ).fetchall()
+            date_sets[tbl] = {str(r[0]) for r in rows}
+
+        union_dates = set().union(*date_sets.values())
+        if not union_dates:
+            return True, f"L6 [OK] {anchor_date} 以来暂无历史核心表记录"
+
+        common_dates = set.intersection(*date_sets.values())
+        diff_dates = sorted(union_dates - common_dates)
+        if not diff_dates:
+            return True, f"L6 [OK] 四大核心表历史日期完全一致 ({len(common_dates)} 天)"
+
+        details = []
+        for tbl in tables:
+            missing = sorted(union_dates - date_sets[tbl])
+            if missing:
+                sample = ", ".join(missing[:5]) + (" ..." if len(missing) > 5 else "")
+                details.append(f"{tbl} 缺 {len(missing)} 天 ({sample})")
+
+        level = "[FAIL]" if strict else "[WARN]"
+        hint = "请补跑缺失日期" if strict else "将由 pipeline.py gap-fill 自动补齐"
+        msg = (
+            f"L6 {level} 核心表历史日期不一致，共 {len(diff_dates)} 天存在断层"
+            f"（{hint}）:\n  - " + "\n  - ".join(details)
+        )
+        return (False if strict else True), msg
+    except Exception as e:
+        return True, f"L6 [WARN] 核心表日期一致性检查失败: {e}"
+    finally:
+        if owns_conn and conn is not None:
+            conn.close()
+
+
 # ═══════════════════════════════════════════════════════════════════════
 #  主入口
 # ═══════════════════════════════════════════════════════════════════════
@@ -206,6 +262,7 @@ def main():
     parser = argparse.ArgumentParser(description="AlphaRadar 管线前置校验")
     parser.add_argument("date", nargs="?", help="目标日期 YYYYMMDD")
     parser.add_argument("--quick", action="store_true", help="仅检查环境配置 (L0)")
+    parser.add_argument("--strict", action="store_true", help="严格模式：L6 核心表日期不一致时阻断退出")
     args = parser.parse_args()
 
     print("[PREFLIGHT] AlphaRadar 管线前置校验开始...\n")
@@ -254,6 +311,15 @@ def main():
         # L5 仅警告，不阻断
     else:
         print("L5 [WARN] 未指定日期，跳过大V摘要缺口检查")
+
+    # L6（需要日期）：核心表历史日期一致性检查
+    if args.date:
+        ok, msg = check_l6_table_date_consistency(args.date, strict=args.strict)
+        print(msg)
+        if not ok:
+            all_pass = False
+    else:
+        print("L6 [WARN] 未指定日期，跳过核心表历史日期一致性检查")
 
     print()
     if all_pass:

@@ -435,6 +435,27 @@ class TestBatch2EngineAndDataRegressions(unittest.TestCase):
         self.assertFalse(is_stale_ohlc_row(curr_real, prev))
         self.assertTrue(is_stale_ohlc_row(curr_fake, prev))
 
+    def test_preflight_l6_table_date_consistency(self):
+        import sqlite3
+        from preflight import check_l6_table_date_consistency
+
+        conn = sqlite3.connect(":memory:")
+        for tbl in ("market_breadth", "market_macro_daily", "daily_indicators", "index_summary"):
+            conn.execute(f"CREATE TABLE {tbl} (date TEXT)")
+            conn.execute(f"INSERT INTO {tbl} VALUES ('20260701')")
+        # 仅 market_breadth 多出一天（模拟半补全断层）
+        conn.execute("INSERT INTO market_breadth VALUES ('20260702')")
+
+        ok_warn, msg_warn = check_l6_table_date_consistency("20260703", strict=False, conn=conn)
+        self.assertTrue(ok_warn)
+        self.assertIn("[WARN]", msg_warn)
+        self.assertIn("20260702", msg_warn)
+
+        ok_strict, msg_strict = check_l6_table_date_consistency("20260703", strict=True, conn=conn)
+        self.assertFalse(ok_strict)
+        self.assertIn("[FAIL]", msg_strict)
+        conn.close()
+
 
 # ═══════════════════════════════════════════════════════════════════════
 #  快速模式筛选
