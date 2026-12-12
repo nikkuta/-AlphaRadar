@@ -487,8 +487,235 @@ def compute_3d_labels(top100: pd.DataFrame, conn, trade_date: str = "") -> list:
 #  4c: AI 语义聚类
 # ═══════════════════════════════════════════════════════════════════════════════
 
-def _build_clustering_prompt(labeled_top100: list) -> str:
-    """构建 AI 聚类 Prompt (V3.0 设计文档对齐版)。"""
+# 固定概念板块白名单（用于 TOP100 跨日概念热力图，每只股票只打一次主概念并持久化，杜绝跨日漂移）
+FIXED_CONCEPT_WHITELIST = [
+    "半导体设备与材料",
+    "国产AI算力芯片",
+    "晶圆制造与封测",
+    "存储芯片",
+    "北美AI算力/光模块",
+    "PCB与铜缆高速连接",
+    "华为算力/鸿蒙信创",
+    "AI应用/大模型/网安",
+    "消费电子与端侧AI",
+    "机器人/人形机器人",
+    "新能源汽车与锂电",
+    "光伏风电与储能",
+    "创新药与医药医疗",
+    "白酒与食品饮料",
+    "家用电器与家居",
+    "银行/保险/高股息",
+    "电力/煤炭/石油石化",
+    "黄金与有色金属",
+    "券商与金融科技",
+    "军工与商业航天",
+    "化工与新材料",
+    "地产/基建/交通运输",
+    "其他/独立逻辑",
+]
+
+
+def sync_top100_fixed_concepts(conn, stocks: list[tuple[str, str]]) -> int:
+    """为尚未入库的 TOP100 股票分配唯一固定概念并持久化至 stock_concept_tags(source='top100_fixed')。
+
+    已存在记录的股票绝不覆盖，保证同一股票跨日概念分类 100% 稳定。
+    """
+    if not conn or not stocks or not DEEPSEEK_API_KEY:
+        return 0
+
+    existing = {
+        r[0]
+        for r in conn.execute(
+            "SELECT DISTINCT ts_code FROM stock_concept_tags WHERE source = 'top100_fixed'"
+        ).fetchall()
+    }
+    missing = []
+    seen = set()
+    for code, name in stocks:
+        if code and code not in existing and code not in seen:
+            seen.add(code)
+            missing.append((code, name or code))
+
+    if not missing:
+        return 0
+
+    import urllib.request
+
+    whitelist_str = "、".join(FIXED_CONCEPT_WHITELIST)
+    valid_set = set(FIXED_CONCEPT_WHITELIST)
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    written = 0
+
+    # 分批调用（每批最多 60 只，防止超长截断）
+    batch_size = 60
+    for i in range(0, len(missing), batch_size):
+        batch = missing[i : i + batch_size]
+        stock_lines = "\n".join(f"{code} {name}" for code, name in batch)
+        prompt = f"""请将以下 A 股股票按市场主流游资/机构认知，分别归入且仅归入下面白名单中的 1 个最核心概念板块：
+
+白名单（必须严格一字不差地从以下列表中选择）：
+{whitelist_str}
+
+待分类股票：
+{stock_lines}
+
+严格返回 JSON 对象（键为 ts_code，值为白名单中的概念名，不要输出任何解释）：
+{{"688012.SH": "半导体设备与材料"}}"""
+
+        url = f"{DEEPSEEK_BASE_URL}/v1/chat/completions"
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {DEEPSEEK_API_KEY}",
+        }
+        payload = json.dumps(
+            {
+                "model": DEEPSEEK_MODEL,
+                "messages": [
+                    {"role": "system", "content": "你是 A 股概念板块分类器，只返回标准 JSON 对象。"},
+                    {"role": "user", "content": prompt},
+                ],
+                "temperature": 0.1,
+                "max_tokens": 2500,
+                "thinking": {"type": "disabled"},
+            }
+        ).encode("utf-8")
+
+        try:
+            req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
+            with urllib.request.urlopen(req, timeout=API_TIMEOUT) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+            content = body["choices"][0]["message"]["content"].strip()
+            if "```" in content:
+                content = content.split("```")[1]
+                if content.startswith("json"):
+                    content = content[4:]
+            mapping = json.loads(content)
+            name_map = dict(batch)
+            rows_to_insert = []
+            for code, raw_tag in mapping.items():
+                if code not in name_map:
+                    continue
+                tag = raw_tag if raw_tag in valid_set else "其他/独立逻辑"
+                rows_to_insert.append(
+                    (code, name_map[code], tag, raw_tag, 0.9, "top100_fixed", now_str, 1, "fixed_whitelist")
+                )
+            if rows_to_insert:
+                conn.executemany(
+                    """
+                    INSERT OR IGNORE INTO stock_concept_tags
+                    (ts_code, name, tag, raw_tag, confidence, source, generated_at, version, reason)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    rows_to_insert,
+                )
+                conn.commit()
+                written += len(rows_to_insert)
+        except Exception as e:
+            print(f"[THEME] [WARN] 固定概念增量打标失败 (batch {i//batch_size + 1}): {e}")
+
+    if written:
+        print(f"  stock_concept_tags(top100_fixed): 新增 {written} 只股票固定主概念")
+    return written
+
+
+def _build_5d_continuity_context(conn, labeled_top100: list, trade_date: str) -> str:
+    """构建近 5 日 TOP100 跨日股票池迁徙上下文（不附 L3 行业词，避免干扰 AI 用市场概念板块语言做跨日聚类）。"""
+    if not conn or not labeled_top100 or not trade_date:
+        return ""
+    try:
+        prev_date_rows = conn.execute(
+            "SELECT DISTINCT date FROM top_100_history WHERE date < ? ORDER BY date DESC LIMIT 4",
+            (trade_date,),
+        ).fetchall()
+        prev_dates = [r[0] for r in reversed(prev_date_rows)]
+        if not prev_dates:
+            return ""
+
+        ph = ",".join("?" for _ in prev_dates)
+        hist_rows = conn.execute(
+            f"SELECT date, ts_code, name, amount, pct_chg FROM top_100_history WHERE date IN ({ph}) ORDER BY date ASC, amount DESC",
+            prev_dates,
+        ).fetchall()
+
+        by_date: dict[str, list[tuple]] = {d: [] for d in prev_dates}
+        for r in hist_rows:
+            by_date[r[0]].append((r[1], r[2], r[3] or 0.0, r[4] or 0.0))
+
+        all_dates = prev_dates + [trade_date]
+        by_date[trade_date] = [
+            (s["ts_code"], s["name"], float(s.get("amount") or 0.0), float(s.get("pct_chg") or 0.0))
+            for s in labeled_top100
+        ]
+
+        # 计算日间重合度与常驻核心股
+        overlaps = []
+        prev_set = None
+        freq_map: dict[str, dict] = {}
+        for d in all_dates:
+            items = by_date[d]
+            cur_set = {x[0] for x in items}
+            if prev_set is not None:
+                overlaps.append(f"{d[4:6]}/{d[6:8]}重合{len(cur_set & prev_set)}只")
+            prev_set = cur_set
+            for code, name, amt, pct in items:
+                if code not in freq_map:
+                    freq_map[code] = {"name": name, "days": 0, "pct": pct, "amt": amt}
+                freq_map[code]["days"] += 1
+                freq_map[code]["pct"] = pct
+                freq_map[code]["amt"] = amt
+
+        # 读取前 3 日 AI 已识别的概念主线，辅助跨日题材延续/退潮对照
+        radar_dates = prev_dates[-3:]
+        r_ph = ",".join("?" for _ in radar_dates)
+        radar_rows = conn.execute(
+            f"SELECT date, theme_clusters FROM ai_radar_reports WHERE date IN ({r_ph}) ORDER BY date ASC",
+            radar_dates,
+        ).fetchall()
+        prior_themes = []
+        for rd, raw in radar_rows:
+            try:
+                obj = json.loads(raw or "{}")
+                c_str = "、".join(
+                    f"{c.get('cluster_name', '')}[{c.get('cluster_type', '')}]"
+                    for c in obj.get("clusters", [])[:5]
+                )
+                if c_str:
+                    prior_themes.append(f"  - {rd[4:6]}/{rd[6:8]}: {c_str}")
+            except Exception:
+                pass
+
+        min_days = min(4, len(all_dates))
+        core = sorted(
+            [v for v in freq_map.values() if v["days"] >= min_days],
+            key=lambda x: (x["days"], x["amt"]),
+            reverse=True,
+        )[:15]
+        core_str = "、".join(f"{x['name']}({x['days']}天,{x['pct']:+.1f}%)" for x in core)
+
+        last_set = {x[0] for x in by_date[trade_date]}
+        yest_items = by_date[prev_dates[-1]]
+        yest_set = {x[0] for x in yest_items}
+        entered = [x for x in by_date[trade_date] if x[0] not in yest_set][:10]
+        exited = [x for x in yest_items if x[0] not in last_set][:10]
+        ent_str = "、".join(f"{x[1]}({x[3]:+.1f}%)" for x in entered)
+        ext_str = "、".join(f"{x[1]}" for x in exited)
+
+        lines = [
+            f"## 附：近 {len(all_dates)} 日 TOP100 跨日资金迁徙（请完全按市场概念板块聚类归纳，严禁照搬申万/东财行业名）",
+            f"- 日间重合度: {', '.join(overlaps)}",
+            *([f"- 前 {len(prior_themes)} 日概念主线演变:"] + prior_themes if prior_themes else []),
+            f"- 近{len(all_dates)}日常驻核心股(>={min_days}天): {core_str or '无'}",
+            f"- 今日新进 TOP100: {ent_str or '无'}",
+            f"- 今日掉出 TOP100: {ext_str or '无'}",
+        ]
+        return "\n".join(lines)
+    except Exception as e:
+        print(f"[THEME] [WARN] 构建近5日跨日上下文失败: {e}")
+        return ""
+
+
+def _build_clustering_prompt(labeled_top100: list, continuity_context: str = "") -> str:
+    """构建 AI 聚类 Prompt (V3.0 设计文档对齐版 + V3.19 跨日资金迁徙上下文)。"""
 
     # 压缩数据为紧凑文本 (含成交额, 方便 AI 判断 15 亿门槛; Tushare amount 单位为千元，1e5 千元 = 1 亿)
     lines = []
@@ -501,10 +728,11 @@ def _build_clustering_prompt(labeled_top100: list) -> str:
         )
 
     data_text = "\n".join(lines)
+    extra_ctx = f"\n\n{continuity_context}\n" if continuity_context else ""
 
     prompt = f"""你是 A 股顶级量化私募的盘后分析大脑。请基于游资视角的当前产业逻辑（无视死板申万分类），对以下带标签的 TOP 100 数据进行语义聚类。你必须严格遵守以下四大维度的规则：
 
-{data_text}
+{data_text}{extra_ctx}
 
 ## 规则一: 聚类定性规则 (判定它是谁)
 
@@ -538,6 +766,7 @@ def _build_clustering_prompt(labeled_top100: list) -> str:
 
 {{
   "market_summary": "一句话概括今天 TOP 100 的资金扎堆偏好。",
+  "cross_day_summary": "2~3句大白话：基于近5日TOP100常驻核心股、前3日主线延续与今日新进/掉出标的，直接按市场概念板块（如国产替代、华为算力、北美AI光模块、高股息红利、消费家电等）归类总结：当前资金是在持续强化哪条概念主线、从哪个概念退潮、还是无序大风车轮动。严禁出现“数字芯片设计”“通信网络设备”“IT服务”等死板行业分类词。",
   "clusters": [
     {{
       "cluster_name": "北美 AI 光模块",
@@ -561,13 +790,13 @@ def _build_clustering_prompt(labeled_top100: list) -> str:
     return prompt
 
 
-def call_ai_clustering(labeled_top100: list) -> dict:
+def call_ai_clustering(labeled_top100: list, continuity_context: str = "") -> dict:
     """调用 DeepSeek API 进行 AI 语义聚类。"""
     if not DEEPSEEK_API_KEY:
         print("[THEME] DEEPSEEK_API_KEY 未配置, 跳过 AI 聚类")
         return {}
 
-    prompt = _build_clustering_prompt(labeled_top100)
+    prompt = _build_clustering_prompt(labeled_top100, continuity_context=continuity_context)
 
     if DRY_RUN:
         print("\n[THEME] === AI 聚类 Prompt ===")
@@ -664,9 +893,10 @@ def run_theme_radar(trade_date: str = None, dry_run: bool = False):
                 f"{s['altitude_label']:>10}"
             )
 
-        # 3. AI 聚类
+        # 3. AI 聚类（注入近 5 日 TOP100 跨日资金迁徙上下文）
         print(f"\n[THEME] Step 3: AI 语义聚类...")
-        clusters = call_ai_clustering(labeled)
+        continuity_ctx = _build_5d_continuity_context(conn, labeled, TRADE_DATE)
+        clusters = call_ai_clustering(labeled, continuity_context=continuity_ctx)
 
         if clusters and "error" not in clusters:
             print(f"  [OK] AI 聚类完成")
@@ -757,6 +987,23 @@ def run_theme_radar(trade_date: str = None, dry_run: bool = False):
                 })
             upsert_top_100_history(conn, history_rows)
             print(f"  top_100_history: {len(history_rows)} 行写入")
+
+            # 4a-2: 增量补齐 TOP100 新面孔的固定主概念（只增不改，保证跨日概念热力图零漂移）
+            sync_top100_fixed_concepts(conn, [(s["ts_code"], s["name"]) for s in labeled])
+            # 自动维护提醒：若当日 TOP100 中落入“其他/独立逻辑” >= 10 只，提示可能出现新大主线需扩充白名单
+            other_cnt = conn.execute(
+                """
+                SELECT COUNT(*) FROM top_100_history t
+                JOIN stock_concept_tags s ON t.ts_code = s.ts_code
+                WHERE t.date = ? AND s.source = 'top100_fixed' AND s.tag = '其他/独立逻辑'
+                """,
+                (TRADE_DATE,),
+            ).fetchone()[0]
+            if other_cnt >= 10:
+                print(
+                    f"  [WARN] 当日 TOP100 中 '其他/独立逻辑' 达 {other_cnt} 只 (>=10)，"
+                    "可能出现新大题材，建议检查 src/radar/theme_radar.py 中的 FIXED_CONCEPT_WHITELIST"
+                )
 
             # 4b: AI 雷达报告（AI 调用失败时不覆盖已有有效报告）
             if clusters and "error" not in clusters:

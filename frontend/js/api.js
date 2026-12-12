@@ -106,6 +106,8 @@ async function fetchReportData(date) {
             style: data.style || {},
             market_summary: data.market_summary || 'AI 总结暂未生成',
             theme_clusters: data.theme_clusters || null,
+            top100_continuity: data.top100_continuity || null,
+            signal_feedback: data.signal_feedback || null,
             signal_pool_summary: data.signal_pool_summary || '信号池 AI 总结暂未生成',
             signals: allSignals,
             xueqiu_summaries: data.xueqiu_summaries || [],

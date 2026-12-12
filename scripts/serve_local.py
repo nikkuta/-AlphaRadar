@@ -241,6 +241,203 @@ def _read_rs_data(conn, ts_codes: list[str], date: str, days: int = 250) -> dict
     return rs
 
 
+def _read_signal_feedback(conn, date: str, window_days: int = 15) -> dict:
+    """计算截至 date 近 N 个交易日信号池的 T+1 / T+3 真实赚钱效应（含样本数 N）。"""
+    date_rows = conn.execute(
+        "SELECT date FROM market_macro_daily WHERE date <= ? ORDER BY date DESC LIMIT ?",
+        (date, window_days),
+    ).fetchall()
+    dates = [r[0] for r in reversed(date_rows)]
+    if len(dates) < 2:
+        return {"window_days": len(dates), "start_date": dates[0] if dates else date, "end_date": date, "strategies": {}}
+
+    ph = ",".join("?" for _ in dates)
+    sigs = conn.execute(
+        f"""
+        SELECT date, ts_code, close, strategy
+        FROM signals
+        WHERE date IN ({ph}) AND is_hidden = 0
+        """,
+        dates,
+    ).fetchall()
+
+    codes = sorted({r[1] for r in sigs})
+    close_map: dict[tuple[str, str], float] = {}
+    if codes:
+        c_ph = ",".join("?" for _ in codes)
+        di_rows = conn.execute(
+            f"SELECT date, ts_code, close FROM daily_indicators WHERE date IN ({ph}) AND ts_code IN ({c_ph})",
+            dates + codes,
+        ).fetchall()
+        close_map = {(r[0], r[1]): r[2] for r in di_rows}
+
+    idx_rows = conn.execute(
+        f"SELECT date, close FROM index_summary WHERE date IN ({ph}) AND ts_code = '000985.CSI'",
+        dates,
+    ).fetchall()
+    idx_close = {r[0]: r[1] for r in idx_rows}
+    date_idx = {d: i for i, d in enumerate(dates)}
+
+    buckets: dict[str, dict] = {}
+    for d, code, entry_close, strat in sigs:
+        if d == date or not entry_close or entry_close <= 0:
+            continue
+        i = date_idx.get(d)
+        if i is None:
+            continue
+        if strat not in buckets:
+            buckets[strat] = {"t1_ret": [], "t1_ex": [], "t3_ret": [], "t3_ex": []}
+        b0 = idx_close.get(d)
+        if i + 1 < len(dates):
+            d1 = dates[i + 1]
+            c1 = close_map.get((d1, code))
+            b1 = idx_close.get(d1)
+            if c1 is not None:
+                r1 = (c1 / entry_close - 1.0) * 100.0
+                buckets[strat]["t1_ret"].append(r1)
+                if b0 and b1:
+                    buckets[strat]["t1_ex"].append(r1 - (b1 / b0 - 1.0) * 100.0)
+        if i + 3 < len(dates):
+            d3 = dates[i + 3]
+            c3 = close_map.get((d3, code))
+            b3 = idx_close.get(d3)
+            if c3 is not None:
+                r3 = (c3 / entry_close - 1.0) * 100.0
+                buckets[strat]["t3_ret"].append(r3)
+                if b0 and b3:
+                    buckets[strat]["t3_ex"].append(r3 - (b3 / b0 - 1.0) * 100.0)
+
+    def _agg(rets: list[float], exs: list[float]) -> dict:
+        n = len(rets)
+        if n == 0:
+            return {"count": 0, "win_rate": None, "avg_ret": None, "avg_excess": None, "low_sample": True}
+        return {
+            "count": n,
+            "win_rate": round(sum(1 for x in rets if x > 0) / n * 100.0, 1),
+            "avg_ret": round(sum(rets) / n, 2),
+            "avg_excess": round(sum(exs) / len(exs), 2) if exs else None,
+            "low_sample": n < 5,
+        }
+
+    strategies = {
+        strat: {"t1": _agg(b["t1_ret"], b["t1_ex"]), "t3": _agg(b["t3_ret"], b["t3_ex"])}
+        for strat, b in buckets.items()
+    }
+    return {
+        "window_days": len(dates),
+        "start_date": dates[0],
+        "end_date": dates[-1],
+        "strategies": strategies,
+    }
+
+
+def _read_top100_continuity(conn, date: str, window_days: int = 5) -> dict:
+    """计算近 5 日 TOP100 跨日重合度与东财 L3 行业连续霸榜矩阵（确定性，不依赖 AI 命名）。"""
+    date_rows = conn.execute(
+        "SELECT DISTINCT date FROM top_100_history WHERE date <= ? ORDER BY date DESC LIMIT ?",
+        (date, window_days),
+    ).fetchall()
+    dates = [r[0] for r in reversed(date_rows)]
+    if not dates:
+        return {"dates": [], "overlaps": [], "industries": [], "persistent_core": []}
+
+    ph = ",".join("?" for _ in dates)
+    rows = conn.execute(
+        f"""
+        SELECT t.date, t.ts_code, t.name, t.amount, t.pct_chg,
+               COALESCE(NULLIF(si.industry_l3, ''), NULLIF(si.industry_l2, ''), NULLIF(si.industry_l1, ''), '未知') AS ind,
+               COALESCE(
+                   (SELECT sct.tag FROM stock_concept_tags sct
+                    WHERE sct.ts_code = t.ts_code AND sct.source = 'top100_fixed' LIMIT 1),
+                   '未归类'
+               ) AS concept
+        FROM top_100_history t
+        LEFT JOIN stock_industries si ON t.ts_code = si.ts_code
+        WHERE t.date IN ({ph})
+        ORDER BY t.date ASC, t.amount DESC
+        """,
+        dates,
+    ).fetchall()
+
+    by_date: dict[str, list[tuple]] = {d: [] for d in dates}
+    for r in rows:
+        by_date[r[0]].append(r)
+
+    overlaps = []
+    prev_codes: set[str] | None = None
+    ind_day_counts: dict[str, dict[str, int]] = {}
+    concept_day_counts: dict[str, dict[str, int]] = {}
+    freq_map: dict[str, dict] = {}
+
+    for d in dates:
+        items = by_date.get(d, [])
+        codes = {x[1] for x in items}
+        ov = len(codes & prev_codes) if prev_codes is not None else None
+        prev_codes = codes
+        overlaps.append({"date": d, "overlap": ov, "total": len(items)})
+
+        for _, code, name, amt, pct, ind, concept in items:
+            if ind not in ind_day_counts:
+                ind_day_counts[ind] = {}
+            ind_day_counts[ind][d] = ind_day_counts[ind].get(d, 0) + 1
+
+            if concept and concept != "未归类":
+                if concept not in concept_day_counts:
+                    concept_day_counts[concept] = {}
+                concept_day_counts[concept][d] = concept_day_counts[concept].get(d, 0) + 1
+
+            if code not in freq_map:
+                freq_map[code] = {
+                    "ts_code": code,
+                    "name": name,
+                    "ind": concept if (concept and concept != "未归类") else ind,
+                    "days": 0,
+                    "pct_chg": pct,
+                    "amount": amt or 0.0,
+                }
+            freq_map[code]["days"] += 1
+            freq_map[code]["pct_chg"] = pct
+            freq_map[code]["amount"] = amt or 0.0
+
+    def _build_matrix(day_counts: dict[str, dict[str, int]], limit: int = 8) -> list[dict]:
+        last_d = dates[-1]
+        prev_d = dates[-2] if len(dates) >= 2 else None
+        out = []
+        for label, dmap in day_counts.items():
+            counts = [dmap.get(d, 0) for d in dates]
+            today_cnt = dmap.get(last_d, 0)
+            prev_cnt = dmap.get(prev_d, 0) if prev_d else 0
+            out.append(
+                {
+                    "name": label,
+                    "counts": counts,
+                    "total": sum(counts),
+                    "today_count": today_cnt,
+                    "delta": today_cnt - prev_cnt if prev_d else 0,
+                }
+            )
+        out.sort(key=lambda x: (x["today_count"], x["total"]), reverse=True)
+        return out[:limit]
+
+    industries = _build_matrix(ind_day_counts, limit=8)
+    concepts = _build_matrix(concept_day_counts, limit=10)
+
+    min_days = min(4, len(dates))
+    persistent_core = sorted(
+        [v for v in freq_map.values() if v["days"] >= min_days],
+        key=lambda x: (x["days"], x["amount"]),
+        reverse=True,
+    )[:8]
+
+    return {
+        "dates": dates,
+        "overlaps": overlaps,
+        "concepts": concepts,
+        "industries": industries,
+        "persistent_core": persistent_core,
+    }
+
+
 def get_available_dates() -> list[str]:
     """返回 SQLite 中已有数据的全部交易日列表（降序）。"""
     conn = get_connection()
@@ -263,6 +460,8 @@ def build_report_payload(date: str) -> dict:
         signals = _read_signals(conn, date, "MomentumCoarseFilter")
         ma10_signals = _read_signals(conn, date, "ma10_golden_pit")
         xueqiu = _read_xueqiu_summaries(conn, date)
+        signal_feedback = _read_signal_feedback(conn, date, window_days=15)
+        top100_continuity = _read_top100_continuity(conn, date, window_days=5)
 
         # 打通近 3 日主线雷达 -> 信号池（只读展示字段，不参与打分）
         theme_map = load_recent_theme_stock_map(conn, date, lookback_days=3)
@@ -328,6 +527,8 @@ def build_report_payload(date: str) -> dict:
             },
             "market_summary": ai_radar["market_summary"],
             "theme_clusters": ai_radar["theme_clusters"],
+            "top100_continuity": top100_continuity,
+            "signal_feedback": signal_feedback,
             "signal_pool_summary": signal_pool_summary,
             "signals": signals,
             "ma10_signals": ma10_signals,

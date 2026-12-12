@@ -607,7 +607,11 @@ INDEX_LIST = {
 |------|------|------|
 | `scripts/scan_market.py` | 核心管线入口 | ✅ |
 | `scripts/pipeline.py` | 完整流水线（V3.17：扫描→雪球→雷达→AI→飞书推送） | ✅ |
-| `scripts/serve_local.py` | 本地 Web 复盘服务（直连 SQLite）🆕 V3.17 | ✅ |
+| `scripts/serve_local.py` | 本地 Web 复盘服务（直连 SQLite；V3.19 新增信号池 15 日 T+1/T+3 反馈与 TOP100 近 5 日 L3 行业/重合度）🆕 V3.17+ | ✅ |
+| `scripts/export_review_context.py` | 多日复盘确定性上下文导出（只读 SQLite）🆕 V3.19 | ✅ |
+| `scripts/push_review_feishu.py` | 复盘精简纪要飞书推送封装 🆕 V3.19 | ✅ |
+| `.agents/skills/alpha-daily-review/SKILL.md` | 工作区盘后多日深度复盘 Skill 🆕 V3.19 | ✅ |
+| `config/watchlist.json` | 持仓与关注股相对强弱体检清单 🆕 V3.19 | ✅ |
 | `scripts/send_report.py` | 飞书机器人分条推送（4 条卡片：大盘/主线/选股/大V）🆕 V3.16 | ✅ |
 | ~~`scripts/generate_report_html.py`~~ | ~~本地离线 HTML 报告生成~~ | ❌ V3.17 已删除 |
 | ~~`scripts/query_history.py`~~ | ~~本地历史查询~~ | ❌ V3.17 已删除 |
@@ -636,7 +640,7 @@ INDEX_LIST = {
 | ~~`src/ai/sentiment_summarizer.py`~~ | ~~Agent D 私域情绪摘要员~~ | ❌ V3.16 已删除 |
 | `src/radar/market_radar.py` | 大盘宽度闸门 + 风格 Delta (V3.15+) | ✅ |
 | `src/radar/gate_logic.py` | 双指标宽度闸门 `compute_breadth_gate` (V3.15) | ✅ |
-| `src/radar/theme_radar.py` | 主线雷达 (V3.0) | ✅ |
+| `src/radar/theme_radar.py` | 主线雷达 (V3.0；V3.19 新增近 5 日跨日概念总结 `cross_day_summary` 与只增不改固定概念白名单 `FIXED_CONCEPT_WHITELIST`，写入 `stock_concept_tags` `source='top100_fixed'`；新股自动增量打标，当日“其他/独立逻辑”≥10 只时自动 `[WARN]` 提醒扩充白名单) | ✅ |
 | `src/engine/strategies.py` | 筛选策略 | ✅ |
 | `src/engine/strategy_ma10_pit.py` | MA10 极致缩量黄金坑 🆕 V3.14 | ✅ |
 | `src/engine/indicators.py` | 技术指标+市场宽度 | ✅ |

@@ -260,6 +260,33 @@
         <p id="marketSummary" class="text-sm text-slate-400 leading-relaxed">加载中...</p>
     </div>
 </section>
+<!-- 2B. 近 5 日 TOP100 资金聚焦与跨日主线演变 -->
+<section id="layer-top100-continuity" class="mb-4 sm:mb-5">
+    <div class="glass-card rounded-xl p-3 sm:p-4 space-y-3">
+        <div class="flex items-center justify-between flex-wrap gap-2">
+            <h3 class="text-xs sm:text-sm font-semibold text-slate-300">🔥 近 5 日资金迁徙与主线连续性</h3>
+            <div class="flex items-center gap-2">
+                <div id="top100OverlapBadges" class="flex items-center gap-1.5 text-[11px] font-mono text-slate-400"></div>
+                <button type="button" id="toggleL3MatrixBtn" onclick="toggleL3Matrix()"
+                    class="text-[11px] text-slate-400 hover:text-sky-400 transition-colors cursor-pointer">
+                    热力图 ▾
+                </button>
+            </div>
+        </div>
+        <p id="crossDaySummaryText" class="text-sm text-slate-300 leading-relaxed"></p>
+        <div id="top100CoreStocks" class="text-[11px] text-slate-400 leading-relaxed"></div>
+        <div id="top100HeatmapsWrap" class="grid grid-cols-1 lg:grid-cols-2 gap-3 pt-2 border-t border-slate-700/40">
+            <div class="overflow-x-auto text-xs text-slate-400">
+                <div class="text-[11px] font-semibold text-sky-300 mb-1.5">概念板块热力图（固定主概念 · 零漂移）</div>
+                <div id="top100ConceptMatrix">加载中...</div>
+            </div>
+            <div class="overflow-x-auto text-xs text-slate-400">
+                <div class="text-[11px] font-semibold text-slate-400 mb-1.5">L3 细分行业热力图（东财固定口径）</div>
+                <div id="top100MatrixContainer">加载中...</div>
+            </div>
+        </div>
+    </div>
+</section>
 <section id="layer-warroom" class="space-y-3 sm:space-y-4">
     <div class="flex items-center justify-between">
         <h2 class="text-sm sm:text-base font-bold text-slate-200">📡 主线雷达 · 战情室</h2>
@@ -280,6 +307,18 @@
 <!-- Tab 3：选股 — 信号池 + K线                                -->
 <!-- ═══════════════════════════════════════════════════════════ -->
 <div id="tab-选股" class="tab-panel">
+<!-- 近期信号池赚钱效应温度计（近 15 日 T+1 / T+3 真实溢价） -->
+<section id="layer-signal-feedback" class="mb-4 sm:mb-5">
+    <div class="glass-card rounded-xl p-3 sm:p-4 space-y-2.5">
+        <div class="flex items-center justify-between flex-wrap gap-2">
+            <h3 class="text-xs sm:text-sm font-semibold text-slate-300">🌡️ 近期信号池赚钱效应（T+1 / T+3 真实溢价）</h3>
+            <span id="signalFeedbackWindow" class="text-[11px] font-mono text-slate-500">--</span>
+        </div>
+        <div id="signalFeedbackBody" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs text-slate-400">加载中...</div>
+        <div id="signalFeedbackVerdict" class="hidden text-xs leading-relaxed px-3 py-2 rounded-lg border"></div>
+    </div>
+</section>
+
 <!-- 信号池 AI 总结 -->
 <section id="layer-signal-pool-summary" class="mb-4 sm:mb-5">
     <div class="glass-card rounded-xl p-3 sm:p-4 space-y-3">

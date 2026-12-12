@@ -116,6 +116,8 @@ AlphaRadar/
 │   ├── pipeline.py                 # 每日盘后主流程编排
 │   ├── scan_market.py              # 全市场扫描
 │   ├── serve_local.py              # 🆕 V3.17 本地 Web 复盘服务（直连 SQLite）
+│   ├── export_review_context.py    # 🆕 V3.19 多日复盘确定性上下文导出（只读）
+│   ├── push_review_feishu.py       # 🆕 V3.19 复盘精简纪要飞书推送封装
 │   ├── send_report.py              # 🆕 V3.16 飞书机器人分条推送（4 条卡片）
 │   ├── preflight.py                # 管线前置校验
 │   ├── pre-commit                  # Git hook 模板

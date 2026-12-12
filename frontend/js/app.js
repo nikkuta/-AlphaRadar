@@ -178,7 +178,9 @@ function renderAll(data) {
     renderBreadthCharts(data.breadth, currentDate);
     renderAmountChart(data.amountHistory, currentDate);
     renderMarketSummary(data.market_summary);
+    renderTop100Continuity(data.top100_continuity, data.theme_clusters);
     renderWarRoom(parseThemeClusters(data.theme_clusters));
+    renderSignalFeedback(data.signal_feedback, data.traffic);
     renderSignalPoolSummary(data.signal_pool_summary);
     renderSignalPool(data.signals);
 }
@@ -383,6 +385,212 @@ function renderMarketSummary(text) {
     document.getElementById('marketSummary').textContent = text || 'AI 总结暂未生成';
 }
 
+function toggleL3Matrix() {
+    const box = document.getElementById('top100HeatmapsWrap');
+    const btn = document.getElementById('toggleL3MatrixBtn');
+    if (!box || !btn) return;
+    box.classList.toggle('hidden');
+    btn.textContent = box.classList.contains('hidden') ? '热力图 ▸' : '热力图 ▾';
+}
+
+function _renderHeatmapTable(dates, rows, colLabel) {
+    if (!rows || rows.length === 0) {
+        return '<span class="text-slate-500">暂无数据</span>';
+    }
+    const fmtDay = d => `${d.slice(4, 6)}/${d.slice(6, 8)}`;
+    const headCols = dates.map(d => `<th class="text-center px-1.5 py-1.5 font-mono text-slate-400 font-medium">${fmtDay(d)}</th>`).join('');
+    const rowsHtml = rows.map(ind => {
+        const cells = (ind.counts || []).map(cnt => {
+            let cls = 'text-slate-600';
+            if (cnt >= 10) cls = 'bg-red-500/25 text-red-200 font-semibold';
+            else if (cnt >= 6) cls = 'bg-amber-500/20 text-amber-200 font-medium';
+            else if (cnt >= 3) cls = 'bg-sky-500/15 text-sky-300';
+            else if (cnt > 0) cls = 'text-slate-300';
+            return `<td class="text-center px-1.5 py-1 font-mono rounded ${cls}">${cnt || '-'}</td>`;
+        }).join('');
+        const deltaStr = ind.delta > 0
+            ? `<span class="text-up">+${ind.delta}</span>`
+            : (ind.delta < 0 ? `<span class="text-down">${ind.delta}</span>` : '<span class="text-slate-500">0</span>');
+        return `<tr class="border-t border-slate-700/40">
+            <td class="px-1.5 py-1 text-slate-200 whitespace-nowrap">${escapeHtml(ind.name)}</td>
+            ${cells}
+            <td class="text-right px-1.5 py-1 font-mono">${deltaStr}</td>
+        </tr>`;
+    }).join('');
+    return `
+        <table class="w-full text-xs">
+            <thead>
+                <tr class="text-slate-500">
+                    <th class="text-left px-1.5 py-1.5 font-medium">${colLabel}</th>
+                    ${headCols}
+                    <th class="text-right px-1.5 py-1.5 font-medium">较前日</th>
+                </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+        </table>`;
+}
+
+function renderTop100Continuity(cont, rawThemeClusters) {
+    const badgesEl = document.getElementById('top100OverlapBadges');
+    const summaryEl = document.getElementById('crossDaySummaryText');
+    const conceptEl = document.getElementById('top100ConceptMatrix');
+    const matrixEl = document.getElementById('top100MatrixContainer');
+    const coreEl = document.getElementById('top100CoreStocks');
+    if (!matrixEl) return;
+
+    // 提取 AI 跨日资金迁徙大白话解读（来自 theme_clusters.cross_day_summary）
+    let crossSummary = '';
+    if (rawThemeClusters) {
+        try {
+            const parsed = typeof rawThemeClusters === 'string' ? JSON.parse(rawThemeClusters) : rawThemeClusters;
+            crossSummary = (parsed && parsed.cross_day_summary) ? String(parsed.cross_day_summary).trim() : '';
+        } catch (e) {
+            crossSummary = '';
+        }
+    }
+    if (summaryEl) {
+        if (crossSummary) {
+            summaryEl.textContent = crossSummary;
+            summaryEl.className = 'text-sm text-slate-200 leading-relaxed';
+        } else {
+            summaryEl.textContent = '历史日期尚未生成 AI 跨日主线解读（新跑管线或修复该日主线雷达后自动显示）。';
+            summaryEl.className = 'text-xs text-slate-500 leading-relaxed';
+        }
+    }
+
+    if (!cont || !cont.dates || cont.dates.length === 0) {
+        if (badgesEl) badgesEl.innerHTML = '';
+        if (conceptEl) conceptEl.innerHTML = '<span class="text-slate-500">暂无近 5 日 TOP100 数据</span>';
+        matrixEl.innerHTML = '<span class="text-slate-500">暂无近 5 日 TOP100 数据</span>';
+        if (coreEl) coreEl.innerHTML = '';
+        return;
+    }
+
+    if (badgesEl) {
+        const lastOv = cont.overlaps && cont.overlaps.length > 0 ? cont.overlaps[cont.overlaps.length - 1] : null;
+        if (lastOv && lastOv.overlap !== null && lastOv.overlap !== undefined) {
+            const ovCls = lastOv.overlap >= 70
+                ? 'bg-red-500/15 text-red-300 border-red-500/30'
+                : (lastOv.overlap >= 55 ? 'bg-amber-500/15 text-amber-300 border-amber-500/30' : 'bg-slate-700/60 text-slate-300 border-slate-600/40');
+            const ovLabel = lastOv.overlap >= 70 ? '资金聚焦' : (lastOv.overlap >= 55 ? '温和轮动' : '大风车洗牌');
+            badgesEl.innerHTML = `<span class="px-2 py-0.5 rounded-full border ${ovCls}">日重合 ${lastOv.overlap}/${lastOv.total} · ${ovLabel}</span>`;
+        } else {
+            badgesEl.innerHTML = '';
+        }
+    }
+
+    if (conceptEl) {
+        conceptEl.innerHTML = _renderHeatmapTable(cont.dates, cont.concepts, '概念板块');
+    }
+    matrixEl.innerHTML = _renderHeatmapTable(cont.dates, cont.industries, 'L3 细分行业');
+
+    if (coreEl) {
+        const core = cont.persistent_core || [];
+        if (core.length > 0) {
+            const tags = core.map(s => {
+                const pct = Number(s.pct_chg || 0);
+                const pCls = pct >= 0 ? 'text-up' : 'text-down';
+                return `<span class="inline-block mr-2 mb-1 px-1.5 py-0.5 rounded bg-slate-800/80 border border-slate-700/60 text-slate-300">${escapeHtml(s.name)} <span class="text-slate-500">${escapeHtml(s.ind)}</span> <span class="font-mono ${pCls}">${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%</span></span>`;
+            }).join('');
+            coreEl.innerHTML = `<span class="text-slate-500 mr-1.5">近5日常驻核心:</span>${tags}`;
+        } else {
+            coreEl.innerHTML = '';
+        }
+    }
+}
+
+function renderSignalFeedback(fb, traffic) {
+    const winEl = document.getElementById('signalFeedbackWindow');
+    const bodyEl = document.getElementById('signalFeedbackBody');
+    const verdictEl = document.getElementById('signalFeedbackVerdict');
+    if (!bodyEl) return;
+
+    if (!fb || !fb.strategies || Object.keys(fb.strategies).length === 0) {
+        if (winEl) winEl.textContent = '--';
+        bodyEl.innerHTML = '<div class="text-slate-500">近 15 个交易日暂无已结算的历史信号样本</div>';
+        if (verdictEl) verdictEl.classList.add('hidden');
+        return;
+    }
+
+    const fmtD = d => d ? `${d.slice(4, 6)}/${d.slice(6, 8)}` : '--';
+    if (winEl) {
+        winEl.textContent = `${fmtD(fb.start_date)} ~ ${fmtD(fb.end_date)} (${fb.window_days}日)`;
+    }
+
+    const labelMap = {
+        MomentumCoarseFilter: '五关突破信号池',
+        ma10_golden_pit: 'MA10 黄金坑',
+    };
+
+    const fmtStat = (title, st) => {
+        if (!st || !st.count) {
+            return `<div class="bg-slate-800/40 rounded-lg p-2 border border-slate-700/40 opacity-60">
+                <div class="text-[11px] text-slate-500">${title}</div>
+                <div class="text-slate-500 mt-0.5">暂无样本 (N=0)</div>
+            </div>`;
+        }
+        const muted = st.low_sample ? 'opacity-65 border-slate-700/40' : 'border-slate-700/70';
+        const retCls = st.avg_ret >= 0 ? 'text-up' : 'text-down';
+        const exCls = (st.avg_excess || 0) >= 0 ? 'text-up' : 'text-down';
+        const warn = st.low_sample ? '<span class="ml-1 px-1 py-0.2 rounded bg-slate-700 text-slate-300 text-[10px]">样本不足</span>' : '';
+        return `<div class="bg-slate-800/60 rounded-lg p-2 border ${muted}">
+            <div class="flex items-center justify-between text-[11px] text-slate-400">
+                <span>${title}${warn}</span>
+                <span class="font-mono text-slate-500">N=${st.count}</span>
+            </div>
+            <div class="mt-1 flex items-baseline gap-2.5 font-mono">
+                <span class="text-sm font-bold text-slate-200">胜率 ${st.win_rate}%</span>
+                <span class="${retCls}">均收 ${st.avg_ret >= 0 ? '+' : ''}${st.avg_ret}%</span>
+                ${st.avg_excess !== null ? `<span class="${exCls} text-[11px]">超额 ${st.avg_excess >= 0 ? '+' : ''}${st.avg_excess}%</span>` : ''}
+            </div>
+        </div>`;
+    };
+
+    const keys = ['MomentumCoarseFilter', 'ma10_golden_pit'].filter(k => fb.strategies[k]);
+    Object.keys(fb.strategies).forEach(k => { if (!keys.includes(k)) keys.push(k); });
+
+    bodyEl.innerHTML = keys.map(k => {
+        const s = fb.strategies[k];
+        return `<div class="space-y-1.5">
+            <div class="text-xs font-semibold text-slate-300">${escapeHtml(labelMap[k] || k)}</div>
+            <div class="grid grid-cols-2 gap-2">
+                ${fmtStat('T+1 反馈', s.t1)}
+                ${fmtStat('T+3 反馈', s.t3)}
+            </div>
+        </div>`;
+    }).join('');
+
+    // 确定性白话解读与操作指导（以五关突破主策略为准，严格对齐 breadth_gate）
+    if (verdictEl) {
+        const mainStrat = fb.strategies.MomentumCoarseFilter || fb.strategies[keys[0]];
+        const t1 = mainStrat?.t1;
+        const t3 = mainStrat?.t3;
+        const gateClosed = traffic && traffic.breadth_gate === 'CLOSED';
+        const gateSuffix = gateClosed ? '（当前宽度闸门 CLOSED，仍强制禁止开新仓）' : '';
+
+        let cls = 'bg-slate-800/60 border-slate-700/60 text-slate-300';
+        let text = '';
+        if (!t1 || t1.count < 5) {
+            text = `⚪ 样本稀疏（近15日仅 ${t1?.count || 0} 只已结算信号）：统计参考度偏低，说明市场缺乏趋势突破标的，保持耐心观望。${gateSuffix}`;
+        } else if (t1.win_rate < 45 || t1.avg_ret < 0) {
+            cls = 'bg-red-500/10 border-red-500/30 text-red-200';
+            text = `🔴 突破负反馈：近15日买突破次日胜率仅 ${t1.win_rate}%（均收 ${t1.avg_ret >= 0 ? '+' : ''}${t1.avg_ret}%），当前环境严重不适配追突破，严禁追高。${gateSuffix}`;
+        } else if (t1.win_rate >= 55 && t3 && t3.count >= 5 && t3.avg_ret >= 2.0 && t3.avg_ret >= t1.avg_ret) {
+            cls = 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200';
+            text = `🟢 突破顺风（接力强）：次日胜率 ${t1.win_rate}% 且 3 日均收扩大至 +${t3.avg_ret}%，市场认可突破接力，可按纪律执行买点。${gateSuffix}`;
+        } else {
+            cls = 'bg-amber-500/10 border-amber-500/30 text-amber-200';
+            const t3Note = (t3 && t3.count >= 5)
+                ? `但 3 日胜率 ${t3.win_rate}% / 均收 ${t3.avg_ret >= 0 ? '+' : ''}${t3.avg_ret}%，冲高后易回吐`
+                : '持续接力偏弱';
+            text = `🟡 接力一般（防一日游）：次日虽有小幅正溢价（胜率 ${t1.win_rate}%，均收 +${t1.avg_ret}%），${t3Note}，不宜盲目追高或重仓格局。${gateSuffix}`;
+        }
+        verdictEl.className = `text-xs leading-relaxed px-3 py-2 rounded-lg border ${cls}`;
+        verdictEl.textContent = text;
+        verdictEl.classList.remove('hidden');
+    }
+}
+
 // ── 2. 中腰部战情室：主线雷达卡片流 ───────────────────
 // ── 2b. 信号池 AI 总结（三段式：总览 / 强势概念 / 选股启示） ──
 function renderSignalPoolSummary(summary) {
@@ -515,19 +723,6 @@ function renderClusterCards(clusters, container) {
             </div>
         </div>`;
     }).join('');
-
-    // 非主线卡片默认折叠（主线=今日绝对主线 / 新主线发车）
-    container.querySelectorAll('.glass-card').forEach(card => {
-        const isMainline = card.querySelector('.tag-mainline, .tag-emerging');
-        if (!isMainline) {
-            const stocks = card.querySelector('.cluster-stocks');
-            const toggle = card.querySelector('.cluster-toggle');
-            if (stocks && toggle) {
-                stocks.classList.add('collapsed');
-                toggle.textContent = '▸';
-            }
-        }
-    });
 }
 
 function toggleClusterStocks(el) {
