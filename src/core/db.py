@@ -295,6 +295,18 @@ CREATE INDEX IF NOT EXISTS idx_si_l2 ON stock_industries(industry_l2);
 CREATE INDEX IF NOT EXISTS idx_si_l3 ON stock_industries(industry_l3);
 """
 
+# V3.19 TOP100 固定主概念表（与 stock_concept_tags 多标签表解耦，避免 (ts_code, tag) 主键冲突）
+_SQL_TOP100_FIXED_CONCEPTS = """
+CREATE TABLE IF NOT EXISTS top100_fixed_concepts (
+    ts_code         TEXT PRIMARY KEY,
+    name            TEXT,
+    concept         TEXT NOT NULL,
+    raw_concept     TEXT,
+    updated_at      TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_tfc_concept ON top100_fixed_concepts(concept);
+"""
+
 _SQL_INDEXES = """
 CREATE INDEX IF NOT EXISTS idx_signals_date ON signals(date);
 CREATE INDEX IF NOT EXISTS idx_signals_code ON signals(ts_code);
@@ -342,7 +354,17 @@ def init_db():
             + _SQL_XUEQIU_SUMMARIES
             + _SQL_STOCK_CONCEPT_TAGS
             + _SQL_STOCK_INDUSTRIES
+            + _SQL_TOP100_FIXED_CONCEPTS
             + _SQL_INDEXES
+        )
+        # ── 迁移: 将旧 stock_concept_tags(source='top100_fixed') 数据幂等迁移至独立表 ──
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO top100_fixed_concepts (ts_code, name, concept, raw_concept, updated_at)
+            SELECT ts_code, name, tag, raw_tag, generated_at
+            FROM stock_concept_tags
+            WHERE source = 'top100_fixed'
+            """
         )
         # ── 迁移: 为已存在的表添加新字段 ──
         cols_breadth = [r[1] for r in conn.execute("PRAGMA table_info(market_breadth)").fetchall()]

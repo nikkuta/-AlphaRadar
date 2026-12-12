@@ -307,14 +307,14 @@
 <!-- Tab 3：选股 — 信号池 + K线                                -->
 <!-- ═══════════════════════════════════════════════════════════ -->
 <div id="tab-选股" class="tab-panel">
-<!-- 近期信号池赚钱效应温度计（近 15 日 T+1 / T+3 真实溢价） -->
+<!-- 近期信号池赚钱效应温度计（近 15 日隔日溢价与 3 日实盘接力） -->
 <section id="layer-signal-feedback" class="mb-4 sm:mb-5">
     <div class="glass-card rounded-xl p-3 sm:p-4 space-y-2.5">
         <div class="flex items-center justify-between flex-wrap gap-2">
-            <h3 class="text-xs sm:text-sm font-semibold text-slate-300">🌡️ 近期信号池赚钱效应（T+1 / T+3 真实溢价）</h3>
+            <h3 class="text-xs sm:text-sm font-semibold text-slate-300">🌡️ 近期信号池赚钱效应（隔日溢价 · 次日开盘→T+3 实盘接力）</h3>
             <span id="signalFeedbackWindow" class="text-[11px] font-mono text-slate-500">--</span>
         </div>
-        <div id="signalFeedbackBody" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs text-slate-400">加载中...</div>
+        <div id="signalFeedbackBody" class="grid grid-cols-1 xl:grid-cols-2 gap-2.5 text-xs text-slate-400">加载中...</div>
         <div id="signalFeedbackVerdict" class="hidden text-xs leading-relaxed px-3 py-2 rounded-lg border"></div>
     </div>
 </section>

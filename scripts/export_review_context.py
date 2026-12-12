@@ -22,6 +22,7 @@ sys.path.insert(0, str(PROJECT_ROOT))
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from core.db import DB_PATH  # noqa: E402
+from radar.review_metrics import compute_signal_feedback, compute_top100_continuity  # noqa: E402
 
 
 BENCHMARK_NAMES = {
@@ -113,193 +114,32 @@ def _fetch_macro_series(conn: sqlite3.Connection, dates: list[str]) -> list[dict
 
 
 def _fetch_signal_feedback(conn: sqlite3.Connection, dates: list[str], end_date: str) -> dict:
-    """计算近 N 日信号池的 T+1 / T+3 真实反馈与当日新出信号。"""
-    placeholders = ",".join("?" for _ in dates)
-    sigs = conn.execute(
-        f"""
-        SELECT date, ts_code, name, industry, close, pct_chg, vol_ratio, rs_strength, strategy, scoring_json
-        FROM signals
-        WHERE date IN ({placeholders})
-        ORDER BY date ASC, rs_strength DESC
-        """,
-        dates,
-    ).fetchall()
-
-    # 获取所有涉及交易日（升序）用于算 T+1 / T+3 索引
-    date_to_idx = {d: i for i, d in enumerate(dates)}
-
-    # 批量查出相关股票在 dates 内的收盘价
-    codes = sorted({r[1] for r in sigs})
-    close_map: dict[tuple[str, str], float] = {}
-    if codes:
-        c_ph = ",".join("?" for _ in codes)
-        di_rows = conn.execute(
-            f"SELECT date, ts_code, close FROM daily_indicators WHERE date IN ({placeholders}) AND ts_code IN ({c_ph})",
-            dates + codes,
-        ).fetchall()
-        close_map = {(r[0], r[1]): r[2] for r in di_rows}
-
-    # 中证全指收盘价作为超额基准
-    idx_rows = conn.execute(
-        f"SELECT date, close FROM index_summary WHERE date IN ({placeholders}) AND ts_code = '000985.CSI'",
-        dates,
-    ).fetchall()
-    idx_close_map = {r[0]: r[1] for r in idx_rows}
-
-    stats_by_strategy: dict[str, dict] = {}
-    today_signals = []
-
-    for r in sigs:
-        d, code, name, ind, entry_close, pct, vol_r, rs, strat, s_json = r
-        if d == end_date:
-            concepts = []
-            try:
-                parsed = json.loads(s_json or "{}")
-                concepts = parsed.get("concepts", []) or parsed.get("tags", [])
-            except Exception:
-                concepts = []
-            today_signals.append(
-                {
-                    "ts_code": code,
-                    "name": name,
-                    "industry": ind,
-                    "strategy": strat,
-                    "pct_chg": pct,
-                    "vol_ratio": vol_r,
-                    "rs_strength": rs,
-                    "concepts": concepts[:4],
-                }
-            )
-            continue
-
-        if strat not in stats_by_strategy:
-            stats_by_strategy[strat] = {"t1_rets": [], "t1_excess": [], "t3_rets": [], "t3_excess": []}
-
-        i = date_to_idx.get(d)
-        if i is None or not entry_close or entry_close <= 0:
-            continue
-
-        b0 = idx_close_map.get(d)
-        if i + 1 < len(dates):
-            d1 = dates[i + 1]
-            c1 = close_map.get((d1, code))
-            b1 = idx_close_map.get(d1)
-            if c1 is not None:
-                ret1 = (c1 / entry_close - 1.0) * 100.0
-                stats_by_strategy[strat]["t1_rets"].append(ret1)
-                if b0 and b1:
-                    stats_by_strategy[strat]["t1_excess"].append(ret1 - (b1 / b0 - 1.0) * 100.0)
-
-        if i + 3 < len(dates):
-            d3 = dates[i + 3]
-            c3 = close_map.get((d3, code))
-            b3 = idx_close_map.get(d3)
-            if c3 is not None:
-                ret3 = (c3 / entry_close - 1.0) * 100.0
-                stats_by_strategy[strat]["t3_rets"].append(ret3)
-                if b0 and b3:
-                    stats_by_strategy[strat]["t3_excess"].append(ret3 - (b3 / b0 - 1.0) * 100.0)
-
+    """计算近 N 日信号池的隔日溢价 / 3日溢价 / 次日开盘实盘接力反馈（统一调用 review_metrics）。"""
+    fb = compute_signal_feedback(conn, dates, end_date)
     summary = {}
-    for strat, bucket in stats_by_strategy.items():
-        t1 = bucket["t1_rets"]
-        t3 = bucket["t3_rets"]
+    for strat, st in fb["strategies"].items():
+        t1, t3, t1o = st["t1"], st["t3"], st["t1o_t3c"]
         summary[strat] = {
-            "t1_count": len(t1),
-            "t1_win_rate": round(sum(1 for x in t1 if x > 0) / len(t1) * 100, 1) if t1 else None,
-            "t1_avg_ret": round(sum(t1) / len(t1), 2) if t1 else None,
-            "t1_avg_excess": round(sum(bucket["t1_excess"]) / len(bucket["t1_excess"]), 2)
-            if bucket["t1_excess"]
-            else None,
-            "t3_count": len(t3),
-            "t3_win_rate": round(sum(1 for x in t3 if x > 0) / len(t3) * 100, 1) if t3 else None,
-            "t3_avg_ret": round(sum(t3) / len(t3), 2) if t3 else None,
-            "t3_avg_excess": round(sum(bucket["t3_excess"]) / len(bucket["t3_excess"]), 2)
-            if bucket["t3_excess"]
-            else None,
+            "t1_count": t1["count"],
+            "t1_win_rate": t1["win_rate"],
+            "t1_avg_ret": t1["avg_ret"],
+            "t1_avg_excess": t1["avg_excess"],
+            "t3_count": t3["count"],
+            "t3_win_rate": t3["win_rate"],
+            "t3_avg_ret": t3["avg_ret"],
+            "t3_avg_excess": t3["avg_excess"],
+            "t1o_t3c_count": t1o["count"],
+            "t1o_t3c_win_rate": t1o["win_rate"],
+            "t1o_t3c_avg_ret": t1o["avg_ret"],
+            "t1o_t3c_avg_excess": t1o["avg_excess"],
         }
-
-    return {"strategy_stats": summary, "today_signals": today_signals}
+    return {"strategy_stats": summary, "today_signals": fb["today_signals"]}
 
 
 def _fetch_top100_continuity(conn: sqlite3.Connection, dates: list[str]) -> dict:
-    """计算近 5 日 TOP100 重合度、行业分布及 AI 主线聚类。"""
+    """计算近 5 日 TOP100 重合度、行业分布及 AI 主线聚类（统一调用 review_metrics）。"""
     recent_dates = dates[-5:] if len(dates) >= 5 else dates
-    placeholders = ",".join("?" for _ in recent_dates)
-
-    rows = conn.execute(
-        f"""
-        SELECT t.date, t.ts_code, t.name, t.amount, t.pct_chg,
-               COALESCE(NULLIF(si.industry_l3, ''), NULLIF(si.industry_l2, ''), NULLIF(si.industry_l1, ''), '未知') AS ind
-        FROM top_100_history t
-        LEFT JOIN stock_industries si ON t.ts_code = si.ts_code
-        WHERE t.date IN ({placeholders})
-        ORDER BY t.date ASC, t.amount DESC
-        """,
-        recent_dates,
-    ).fetchall()
-
-    by_date: dict[str, list[tuple]] = {d: [] for d in recent_dates}
-    for r in rows:
-        by_date[r[0]].append(r)
-
-    daily_stats = []
-    prev_codes: set[str] | None = None
-    freq_map: dict[str, dict] = {}
-    for d in recent_dates:
-        items = by_date.get(d, [])
-        codes = {x[1] for x in items}
-        overlap = len(codes & prev_codes) if prev_codes is not None else None
-        prev_codes = codes
-
-        ind_counts: dict[str, dict] = {}
-        for _, code, name, amt, pct, ind in items:
-            if ind not in ind_counts:
-                ind_counts[ind] = {"count": 0, "amount": 0.0}
-            ind_counts[ind]["count"] += 1
-            ind_counts[ind]["amount"] += (amt or 0.0)
-            if code not in freq_map:
-                freq_map[code] = {"ts_code": code, "name": name, "ind": ind, "days": 0, "last_pct": pct, "last_amt": amt or 0.0}
-            freq_map[code]["days"] += 1
-            freq_map[code]["last_pct"] = pct
-            freq_map[code]["last_amt"] = amt or 0.0
-        top_inds = sorted(ind_counts.items(), key=lambda kv: (kv[1]["count"], kv[1]["amount"]), reverse=True)[:6]
-
-        daily_stats.append(
-            {
-                "date": d,
-                "count": len(items),
-                "overlap_with_prev": overlap,
-                "top_industries": [f"{k}({v['count']}只)" for k, v in top_inds],
-            }
-        )
-
-    # 近 5 日常驻核心股（上榜 >= 4 天，按最新成交额排序取前 12）
-    min_days = min(4, len(recent_dates))
-    persistent_core = sorted(
-        [v for v in freq_map.values() if v["days"] >= min_days],
-        key=lambda x: (x["days"], x["last_amt"]),
-        reverse=True,
-    )[:12]
-
-    # 当日新进 / 掉出 TOP100 异动股（各取前 8）
-    entered_today = []
-    exited_today = []
-    if len(recent_dates) >= 2:
-        last_items = by_date.get(recent_dates[-1], [])
-        prev_items = by_date.get(recent_dates[-2], [])
-        last_set = {x[1] for x in last_items}
-        prev_set = {x[1] for x in prev_items}
-        entered_today = [
-            {"ts_code": x[1], "name": x[2], "ind": x[5], "pct_chg": x[4]}
-            for x in last_items
-            if x[1] not in prev_set
-        ][:8]
-        exited_today = [
-            {"ts_code": x[1], "name": x[2], "ind": x[5], "prev_pct_chg": x[4]}
-            for x in prev_items
-            if x[1] not in last_set
-        ][:8]
+    cont = compute_top100_continuity(conn, recent_dates, core_limit=12)
 
     # 最近 3 日 AI 主线雷达摘要
     radar_dates = recent_dates[-3:]
@@ -327,10 +167,10 @@ def _fetch_top100_continuity(conn: sqlite3.Connection, dates: list[str]) -> dict
             pass
 
     return {
-        "daily_stats": daily_stats,
-        "persistent_core": persistent_core,
-        "entered_today": entered_today,
-        "exited_today": exited_today,
+        "daily_stats": cont["daily_stats"],
+        "persistent_core": cont["persistent_core"],
+        "entered_today": cont["entered_today"],
+        "exited_today": cont["exited_today"],
         "radar_summaries": radar_summaries,
     }
 
@@ -496,15 +336,16 @@ def render_markdown(ctx: dict) -> str:
         )
 
     lines.append("")
-    lines.append("## 2. 近期信号池真实反馈（T+1 / T+3 赚钱效应温度计）")
+    lines.append("## 2. 近期信号池真实反馈（隔日溢价 / 3日溢价 / 次日开盘实盘接力）")
     stats = ctx["signal_feedback"]["strategy_stats"]
     if not stats:
         lines.append("- 窗口期内无历史信号样本。")
     else:
         for strat, s in stats.items():
             lines.append(
-                f"- **{strat}**: T+1 样本 {s['t1_count']} 只 (胜率 {s['t1_win_rate']}%, 均收益 {s['t1_avg_ret']}%, 超额 {s['t1_avg_excess']}%) | "
-                f"T+3 样本 {s['t3_count']} 只 (胜率 {s['t3_win_rate']}%, 均收益 {s['t3_avg_ret']}%, 超额 {s['t3_avg_excess']}%)"
+                f"- **{strat}**: T+1隔日溢价 N={s['t1_count']} (胜率 {s['t1_win_rate']}%, 均收 {s['t1_avg_ret']}%, 超额 {s['t1_avg_excess']}%) | "
+                f"T+3收盘溢价 N={s['t3_count']} (胜率 {s['t3_win_rate']}%, 均收 {s['t3_avg_ret']}%, 超额 {s['t3_avg_excess']}%) | "
+                f"实盘(T+1开->T+3收) N={s['t1o_t3c_count']} (胜率 {s['t1o_t3c_win_rate']}%, 均收 {s['t1o_t3c_avg_ret']}%, 超额 {s['t1o_t3c_avg_excess']}%)"
             )
 
     today_sigs = ctx["signal_feedback"]["today_signals"]

@@ -515,23 +515,55 @@ FIXED_CONCEPT_WHITELIST = [
 ]
 
 
-def sync_top100_fixed_concepts(conn, stocks: list[tuple[str, str]]) -> int:
-    """为尚未入库的 TOP100 股票分配唯一固定概念并持久化至 stock_concept_tags(source='top100_fixed')。
+def sync_top100_fixed_concepts(
+    conn,
+    stocks: list[tuple[str, str]] | None = None,
+    retag_other: bool = False,
+) -> int:
+    """为尚未入库的 TOP100 股票分配唯一固定概念并持久化至独立表 top100_fixed_concepts。
 
-    已存在记录的股票绝不覆盖，保证同一股票跨日概念分类 100% 稳定。
+    默认已存在记录的股票绝不覆盖，保证同一股票跨日概念分类 100% 稳定；
+    当人工扩充 FIXED_CONCEPT_WHITELIST 后，可传 retag_other=True 仅重标
+    当前落入“其他/独立逻辑”的股票。
     """
-    if not conn or not stocks or not DEEPSEEK_API_KEY:
+    if not conn or not DEEPSEEK_API_KEY:
         return 0
 
-    existing = {
-        r[0]
-        for r in conn.execute(
-            "SELECT DISTINCT ts_code FROM stock_concept_tags WHERE source = 'top100_fixed'"
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS top100_fixed_concepts (
+            ts_code         TEXT PRIMARY KEY,
+            name            TEXT,
+            concept         TEXT NOT NULL,
+            raw_concept     TEXT,
+            updated_at      TEXT
+        )
+        """
+    )
+
+    if retag_other:
+        existing = {
+            r[0]
+            for r in conn.execute(
+                "SELECT ts_code FROM top100_fixed_concepts WHERE concept != '其他/独立逻辑'"
+            ).fetchall()
+        }
+        other_rows = conn.execute(
+            "SELECT ts_code, name FROM top100_fixed_concepts WHERE concept = '其他/独立逻辑'"
         ).fetchall()
-    }
+        candidate_stocks = list(stocks or []) + [(r[0], r[1] or r[0]) for r in other_rows]
+    else:
+        if not stocks:
+            return 0
+        existing = {
+            r[0]
+            for r in conn.execute("SELECT ts_code FROM top100_fixed_concepts").fetchall()
+        }
+        candidate_stocks = list(stocks)
+
     missing = []
     seen = set()
-    for code, name in stocks:
+    for code, name in candidate_stocks:
         if code and code not in existing and code not in seen:
             seen.add(code)
             missing.append((code, name or code))
@@ -545,6 +577,19 @@ def sync_top100_fixed_concepts(conn, stocks: list[tuple[str, str]]) -> int:
     valid_set = set(FIXED_CONCEPT_WHITELIST)
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     written = 0
+    write_sql = (
+        """
+        INSERT OR REPLACE INTO top100_fixed_concepts
+        (ts_code, name, concept, raw_concept, updated_at)
+        VALUES (?, ?, ?, ?, ?)
+        """
+        if retag_other
+        else """
+        INSERT OR IGNORE INTO top100_fixed_concepts
+        (ts_code, name, concept, raw_concept, updated_at)
+        VALUES (?, ?, ?, ?, ?)
+        """
+    )
 
     # 分批调用（每批最多 60 只，防止超长截断）
     batch_size = 60
@@ -597,24 +642,18 @@ def sync_top100_fixed_concepts(conn, stocks: list[tuple[str, str]]) -> int:
                     continue
                 tag = raw_tag if raw_tag in valid_set else "其他/独立逻辑"
                 rows_to_insert.append(
-                    (code, name_map[code], tag, raw_tag, 0.9, "top100_fixed", now_str, 1, "fixed_whitelist")
+                    (code, name_map[code], tag, raw_tag, now_str)
                 )
             if rows_to_insert:
-                conn.executemany(
-                    """
-                    INSERT OR IGNORE INTO stock_concept_tags
-                    (ts_code, name, tag, raw_tag, confidence, source, generated_at, version, reason)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    rows_to_insert,
-                )
+                conn.executemany(write_sql, rows_to_insert)
                 conn.commit()
                 written += len(rows_to_insert)
         except Exception as e:
             print(f"[THEME] [WARN] 固定概念增量打标失败 (batch {i//batch_size + 1}): {e}")
 
     if written:
-        print(f"  stock_concept_tags(top100_fixed): 新增 {written} 只股票固定主概念")
+        action_label = "重标/新增" if retag_other else "新增"
+        print(f"  top100_fixed_concepts: {action_label} {written} 只股票固定主概念")
     return written
 
 
@@ -994,15 +1033,16 @@ def run_theme_radar(trade_date: str = None, dry_run: bool = False):
             other_cnt = conn.execute(
                 """
                 SELECT COUNT(*) FROM top_100_history t
-                JOIN stock_concept_tags s ON t.ts_code = s.ts_code
-                WHERE t.date = ? AND s.source = 'top100_fixed' AND s.tag = '其他/独立逻辑'
+                JOIN top100_fixed_concepts s ON t.ts_code = s.ts_code
+                WHERE t.date = ? AND s.concept = '其他/独立逻辑'
                 """,
                 (TRADE_DATE,),
             ).fetchone()[0]
             if other_cnt >= 10:
                 print(
                     f"  [WARN] 当日 TOP100 中 '其他/独立逻辑' 达 {other_cnt} 只 (>=10)，"
-                    "可能出现新大题材，建议检查 src/radar/theme_radar.py 中的 FIXED_CONCEPT_WHITELIST"
+                    "可能出现新大题材，建议扩充 FIXED_CONCEPT_WHITELIST 后运行 "
+                    "python src/radar/theme_radar.py --retag-other"
                 )
 
             # 4b: AI 雷达报告（AI 调用失败时不覆盖已有有效报告）
@@ -1043,4 +1083,13 @@ def run_theme_radar(trade_date: str = None, dry_run: bool = False):
 # ═══════════════════════════════════════════════════════════════════════════════
 
 if __name__ == "__main__":
-    run_theme_radar(dry_run=DRY_RUN)
+    if "--retag-other" in sys.argv:
+        init_db()
+        _conn = get_connection()
+        try:
+            n = sync_top100_fixed_concepts(_conn, stocks=[], retag_other=True)
+            print(f"[THEME] [OK] 重标 '其他/独立逻辑' 完成，更新 {n} 只")
+        finally:
+            _conn.close()
+    else:
+        run_theme_radar(dry_run=DRY_RUN)

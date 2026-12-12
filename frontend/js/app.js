@@ -553,9 +553,10 @@ function renderSignalFeedback(fb, traffic) {
         const s = fb.strategies[k];
         return `<div class="space-y-1.5">
             <div class="text-xs font-semibold text-slate-300">${escapeHtml(labelMap[k] || k)}</div>
-            <div class="grid grid-cols-2 gap-2">
-                ${fmtStat('T+1 反馈', s.t1)}
-                ${fmtStat('T+3 反馈', s.t3)}
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                ${fmtStat('T+1 隔日溢价', s.t1)}
+                ${fmtStat('T+3 收盘溢价', s.t3)}
+                ${fmtStat('T+1开→T+3收', s.t1o_t3c)}
             </div>
         </div>`;
     }).join('');
@@ -565,6 +566,7 @@ function renderSignalFeedback(fb, traffic) {
         const mainStrat = fb.strategies.MomentumCoarseFilter || fb.strategies[keys[0]];
         const t1 = mainStrat?.t1;
         const t3 = mainStrat?.t3;
+        const exec3 = mainStrat?.t1o_t3c;
         const gateClosed = traffic && traffic.breadth_gate === 'CLOSED';
         const gateSuffix = gateClosed ? '（当前宽度闸门 CLOSED，仍强制禁止开新仓）' : '';
 
@@ -574,16 +576,26 @@ function renderSignalFeedback(fb, traffic) {
             text = `⚪ 样本稀疏（近15日仅 ${t1?.count || 0} 只已结算信号）：统计参考度偏低，说明市场缺乏趋势突破标的，保持耐心观望。${gateSuffix}`;
         } else if (t1.win_rate < 45 || t1.avg_ret < 0) {
             cls = 'bg-red-500/10 border-red-500/30 text-red-200';
-            text = `🔴 突破负反馈：近15日买突破次日胜率仅 ${t1.win_rate}%（均收 ${t1.avg_ret >= 0 ? '+' : ''}${t1.avg_ret}%），当前环境严重不适配追突破，严禁追高。${gateSuffix}`;
-        } else if (t1.win_rate >= 55 && t3 && t3.count >= 5 && t3.avg_ret >= 2.0 && t3.avg_ret >= t1.avg_ret) {
+            text = `🔴 突破负反馈：近15日突破隔日溢价胜率仅 ${t1.win_rate}%（均收 ${t1.avg_ret >= 0 ? '+' : ''}${t1.avg_ret}%），当前环境严重不适配追突破，严禁追高。${gateSuffix}`;
+        } else if (
+            t1.win_rate >= 55 &&
+            t3 && t3.count >= 5 && t3.avg_ret >= 2.0 && t3.avg_ret >= t1.avg_ret &&
+            (!exec3 || exec3.count < 5 || exec3.avg_ret > 0)
+        ) {
             cls = 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200';
-            text = `🟢 突破顺风（接力强）：次日胜率 ${t1.win_rate}% 且 3 日均收扩大至 +${t3.avg_ret}%，市场认可突破接力，可按纪律执行买点。${gateSuffix}`;
+            const execNote = (exec3 && exec3.count >= 5)
+                ? `，次日开盘买→T+3 实盘均收 ${exec3.avg_ret >= 0 ? '+' : ''}${exec3.avg_ret}%`
+                : '';
+            text = `🟢 突破顺风（接力强）：隔日溢价胜率 ${t1.win_rate}% 且 3 日均收扩大至 +${t3.avg_ret}%${execNote}，市场认可突破接力，可按纪律执行买点。${gateSuffix}`;
         } else {
             cls = 'bg-amber-500/10 border-amber-500/30 text-amber-200';
-            const t3Note = (t3 && t3.count >= 5)
-                ? `但 3 日胜率 ${t3.win_rate}% / 均收 ${t3.avg_ret >= 0 ? '+' : ''}${t3.avg_ret}%，冲高后易回吐`
-                : '持续接力偏弱';
-            text = `🟡 接力一般（防一日游）：次日虽有小幅正溢价（胜率 ${t1.win_rate}%，均收 +${t1.avg_ret}%），${t3Note}，不宜盲目追高或重仓格局。${gateSuffix}`;
+            let t3Note = '持续接力偏弱';
+            if (exec3 && exec3.count >= 5 && exec3.avg_ret < 0) {
+                t3Note = `但次日开盘追买→T+3 实盘均收 ${exec3.avg_ret}%（谨防高开低走陷阱）`;
+            } else if (t3 && t3.count >= 5) {
+                t3Note = `但 3 日收盘胜率 ${t3.win_rate}% / 均收 ${t3.avg_ret >= 0 ? '+' : ''}${t3.avg_ret}%，冲高后易回吐`;
+            }
+            text = `🟡 接力一般（防一日游）：隔日溢价虽有小幅正反馈（胜率 ${t1.win_rate}%，均收 +${t1.avg_ret}%），${t3Note}，不宜盲目追高或重仓格局。${gateSuffix}`;
         }
         verdictEl.className = `text-xs leading-relaxed px-3 py-2 rounded-lg border ${cls}`;
         verdictEl.textContent = text;
